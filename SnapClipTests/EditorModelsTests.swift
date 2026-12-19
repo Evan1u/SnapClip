@@ -84,6 +84,44 @@ final class EditorModelsTests: XCTestCase {
     XCTAssertEqual(snapshot.mosaic.nominalBrushWidth, 24)
     XCTAssertEqual(snapshot.mosaic.renderedBrushWidthInPixels, 96)
     XCTAssertEqual(snapshot.mosaic.renderedPixelScaleInPixels, 48)
+    XCTAssertEqual(snapshot.mosaic.mode, .blackout)
+  }
+
+  func testMosaicModeIsCarriedIntoSnapshot() {
+    styleStore.setMosaicMode(.pixelate)
+    XCTAssertEqual(styleStore.styleSnapshot(scale: 2).mosaic.mode, .pixelate)
+  }
+
+  func testMosaicTipPreviewSizeMatchesPaintedSize() {
+    // Retina in-place editor: 2 px per point, canvas shows 0.5 pt per px.
+    let tip = MosaicBrushGeometry.displayTipSize(
+      nominalBrushWidth: 24,
+      pointsToImageScale: 2,
+      viewPointsPerModelPixel: 0.5
+    )
+    XCTAssertEqual(tip, 24)
+
+    let style = styleStore.styleSnapshot(scale: 2).mosaic
+    let painted = MosaicBrushGeometry.coveredPath(
+      points: [CGPoint(x: 100, y: 100)],
+      width: style.renderedBrushWidthInPixels * 0.5,
+      mode: .blackout
+    ).boundingBoxOfPath
+    XCTAssertEqual(painted.width, tip, accuracy: 0.001)
+    XCTAssertEqual(painted.height, tip, accuracy: 0.001)
+  }
+
+  func testBlackoutStrokeCoversSquareEnds() {
+    let path = MosaicBrushGeometry.coveredPath(
+      points: [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0)],
+      width: 20,
+      mode: .blackout
+    )
+    let box = path.boundingBoxOfPath
+    XCTAssertEqual(box.minX, -10, accuracy: 0.001)
+    XCTAssertEqual(box.maxX, 110, accuracy: 0.001)
+    XCTAssertTrue(path.contains(CGPoint(x: -9, y: 9)))
+    XCTAssertTrue(path.contains(CGPoint(x: 109, y: -9)))
   }
 
   func testStyleStoreKeepsOnlyNominalValuesAcrossSessions() {

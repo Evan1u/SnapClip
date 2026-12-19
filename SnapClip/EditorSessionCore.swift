@@ -276,6 +276,7 @@ final class EditorSessionCore {
       strokeWidth: styleStore.strokeDefaults.nominalLineWidth,
       strokeColor: styleStore.strokeDefaults.color,
       mosaicWidth: styleStore.mosaicDefaults.nominalBrushWidth,
+      mosaicMode: styleStore.mosaicDefaults.mode,
       textFontDesign: styleStore.textDefaults.fontDesign,
       textFontSize: styleStore.textDefaults.nominalFontSize,
       textRotation: styleStore.textDefaults.rotationDegrees,
@@ -296,6 +297,9 @@ final class EditorSessionCore {
       canvas.updateSelectedShapeStroke(color: color)
     case .mosaicWidth(let width):
       styleStore.setMosaicNominalBrushWidth(width)
+      canvas.refreshMosaicCursor()
+    case .mosaicMode(let mode):
+      styleStore.setMosaicMode(mode)
       canvas.refreshMosaicCursor()
     case .textFont(let design):
       styleStore.setTextFontDesign(design)
