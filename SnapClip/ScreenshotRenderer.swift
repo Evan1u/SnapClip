@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// CIContext is expensive to create (it sets up a Metal device and caches);
 /// Apple recommends creating one and reusing it.
 enum SharedCIContext {
-  nonisolated(unsafe) static let shared = CIContext(options: [.workingColorSpace: NSNull()])
+  static let shared = CIContext(options: [.workingColorSpace: NSNull()])
 }
 
 enum ScreenshotRendererError: LocalizedError, Equatable {
