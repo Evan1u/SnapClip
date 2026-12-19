@@ -11,6 +11,13 @@ final class AppModel: ObservableObject {
     static let shortcutDefaultsVersion = "shortcutDefaultsVersion"
   }
 
+  /// A shortcut change that was rejected, kept with the row it belongs to so
+  /// Settings can show the message beside that recorder.
+  struct ShortcutError: Equatable {
+    let action: HotKeyAction
+    let message: String
+  }
+
   private static let currentShortcutDefaultsVersion = 2
 
   let history: HistoryStore
@@ -24,6 +31,7 @@ final class AppModel: ObservableObject {
   @Published private(set) var hotKeyPermissionRequired = false
   @Published private(set) var interactiveShortcut: HotKeyShortcut
   @Published private(set) var mainDisplayShortcut: HotKeyShortcut
+  @Published private(set) var shortcutError: ShortcutError?
   @Published private(set) var soundEnabled: Bool
   @Published private(set) var launchAtLoginEnabled = false
   @Published private(set) var loginItemRequiresApproval = false
@@ -310,7 +318,9 @@ final class AppModel: ObservableObject {
   func updateShortcut(_ shortcut: HotKeyShortcut, for action: HotKeyAction) {
     let other = action == .interactiveCapture ? mainDisplayShortcut : interactiveShortcut
     guard shortcut != other else {
-      showError(HotKeyRegistrationError.duplicateShortcut.localizedDescription)
+      let message = HotKeyRegistrationError.duplicateShortcut.localizedDescription
+      shortcutError = ShortcutError(action: action, message: message)
+      showError(message)
       return
     }
 
@@ -327,6 +337,7 @@ final class AppModel: ObservableObject {
         .mainDisplayCapture: newMainDisplay,
       ])
       hotKeyPermissionRequired = false
+      shortcutError = nil
       switch action {
       case .interactiveCapture:
         interactiveShortcut = shortcut
@@ -337,6 +348,11 @@ final class AppModel: ObservableObject {
       }
       showFeedback("快捷键已更新")
     } catch {
+      if Self.isPermissionError(error) {
+        shortcutError = nil
+      } else {
+        shortcutError = ShortcutError(action: action, message: error.localizedDescription)
+      }
       handleHotKeyError(error)
     }
   }
@@ -406,6 +422,7 @@ final class AppModel: ObservableObject {
       saveShortcut(.mainDisplayDefault, key: PreferenceKey.mainDisplayShortcut)
       setSoundEnabled(true)
       hotKeyPermissionRequired = false
+      shortcutError = nil
       showFeedback("已恢复默认设置")
     } catch {
       handleHotKeyError(error)
@@ -432,6 +449,7 @@ final class AppModel: ObservableObject {
         .mainDisplayCapture: mainDisplayShortcut,
       ])
       hotKeyPermissionRequired = false
+      shortcutError = nil
       showFeedback("快捷键已启用")
     } catch {
       handleHotKeyError(error)
@@ -502,13 +520,16 @@ final class AppModel: ObservableObject {
   }
 
   private func handleHotKeyError(_ error: Error) {
-    if let registrationError = error as? HotKeyRegistrationError,
-      registrationError == .accessibilityPermissionRequired
-        || registrationError == .eventTapCreationFailed
-    {
+    if Self.isPermissionError(error) {
       hotKeyPermissionRequired = true
     }
     showError(error.localizedDescription)
+  }
+
+  private static func isPermissionError(_ error: Error) -> Bool {
+    guard let registrationError = error as? HotKeyRegistrationError else { return false }
+    return registrationError == .accessibilityPermissionRequired
+      || registrationError == .eventTapCreationFailed
   }
 
   private func saveShortcut(_ shortcut: HotKeyShortcut, key: String) {

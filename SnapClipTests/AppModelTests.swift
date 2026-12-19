@@ -362,6 +362,58 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(model.statusMessage, "已恢复默认设置")
   }
 
+  func testDuplicateShortcutReportsErrorOnTheEditedRow() {
+    let hotKeys = StubHotKeyService()
+    let model = makeModel(clipboard: StubClipboardService(), hotKeys: hotKeys)
+    model.start()
+    let configurationCount = hotKeys.configurations.count
+
+    model.updateShortcut(.interactiveDefault, for: .mainDisplayCapture)
+
+    XCTAssertEqual(model.shortcutError?.action, .mainDisplayCapture)
+    XCTAssertEqual(
+      model.shortcutError?.message,
+      HotKeyRegistrationError.duplicateShortcut.localizedDescription
+    )
+    XCTAssertEqual(model.mainDisplayShortcut, .mainDisplayDefault)
+    XCTAssertEqual(hotKeys.configurations.count, configurationCount)
+    XCTAssertTrue(model.statusIsError)
+  }
+
+  func testSuccessfulShortcutChangeClearsRowError() {
+    let model = makeModel(clipboard: StubClipboardService())
+    model.start()
+    model.updateShortcut(.interactiveDefault, for: .mainDisplayCapture)
+    XCTAssertNotNil(model.shortcutError)
+
+    let custom = HotKeyShortcut(
+      keyCode: 13,
+      modifiers: HotKeyModifier.command | HotKeyModifier.option,
+      keyLabel: "W"
+    )
+    model.updateShortcut(custom, for: .mainDisplayCapture)
+
+    XCTAssertNil(model.shortcutError)
+    XCTAssertEqual(model.mainDisplayShortcut, custom)
+  }
+
+  func testPermissionFailureUsesNoticeInsteadOfRowError() {
+    let hotKeys = StubHotKeyService()
+    let model = makeModel(clipboard: StubClipboardService(), hotKeys: hotKeys)
+    model.start()
+    hotKeys.nextError = HotKeyRegistrationError.accessibilityPermissionRequired
+
+    let custom = HotKeyShortcut(
+      keyCode: 13,
+      modifiers: HotKeyModifier.command | HotKeyModifier.option,
+      keyLabel: "W"
+    )
+    model.updateShortcut(custom, for: .interactiveCapture)
+
+    XCTAssertNil(model.shortcutError)
+    XCTAssertTrue(model.hotKeyPermissionRequired)
+  }
+
   func testRestoreDefaultsRollsBackWhenRegistrationFails() throws {
     let defaults = UserDefaults(suiteName: UUID().uuidString)!
     defaults.set(2, forKey: "shortcutDefaultsVersion")
