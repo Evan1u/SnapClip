@@ -79,14 +79,83 @@ struct EditorTextStyle: Equatable, Sendable {
   var color: RGBAColor
 }
 
+/// How the redaction brush hides content.
+enum MosaicMode: Equatable, Sendable {
+  /// Solid black, square-tipped brush. Default: nothing of the original
+  /// content survives, unlike pixelation.
+  case blackout
+  /// Classic pixelation (CIPixellate) with a round brush.
+  case pixelate
+}
+
 struct MosaicStyleDefaults: Equatable, Sendable {
   var nominalBrushWidth: CGFloat
+  var mode: MosaicMode = .blackout
 }
 
 struct MosaicStyle: Equatable, Sendable {
   var nominalBrushWidth: CGFloat
   var renderedBrushWidthInPixels: CGFloat
   var renderedPixelScaleInPixels: CGFloat
+  var mode: MosaicMode = .blackout
+}
+
+/// Single source of truth for the redaction brush footprint. The canvas
+/// preview, the brush cursor and the exported PNG all use these values so
+/// that what is previewed is exactly what gets written.
+enum MosaicBrushGeometry {
+  /// Outline of the area covered by a brush stroke, in the caller's
+  /// coordinate space (points are already mapped, `width` in the same units).
+  static func coveredPath(points: [CGPoint], width: CGFloat, mode: MosaicMode) -> CGPath {
+    let path = CGMutablePath()
+    guard let first = points.first, width > 0 else { return path }
+    if points.count == 1 || points.allSatisfy({ $0 == first }) {
+      // A single click: stroking a zero-length path draws nothing reliably,
+      // so emit the brush tip directly.
+      let tip = CGRect(
+        x: first.x - width / 2,
+        y: first.y - width / 2,
+        width: width,
+        height: width
+      )
+      switch mode {
+      case .blackout:
+        path.addRect(tip)
+      case .pixelate:
+        path.addEllipse(in: tip)
+      }
+      return path
+    }
+    path.move(to: first)
+    for point in points.dropFirst() {
+      path.addLine(to: point)
+    }
+    switch mode {
+    case .blackout:
+      return path.copy(
+        strokingWithWidth: width,
+        lineCap: .square,
+        lineJoin: .miter,
+        miterLimit: 2
+      )
+    case .pixelate:
+      return path.copy(
+        strokingWithWidth: width,
+        lineCap: .round,
+        lineJoin: .round,
+        miterLimit: 10
+      )
+    }
+  }
+
+  /// On-screen diameter / side of the brush tip, in view points.
+  static func displayTipSize(
+    nominalBrushWidth: CGFloat,
+    pointsToImageScale: CGFloat,
+    viewPointsPerModelPixel: CGFloat
+  ) -> CGFloat {
+    nominalBrushWidth * pointsToImageScale * viewPointsPerModelPixel
+  }
 }
 
 /// A value snapshot of the app-run style defaults, usable by the pure reducer.
@@ -144,6 +213,10 @@ final class EditorToolStyleStore {
     mosaicDefaults.nominalBrushWidth = value
   }
 
+  func setMosaicMode(_ mode: MosaicMode) {
+    mosaicDefaults.mode = mode
+  }
+
   func renderedStrokeStyle(scale: CGFloat) -> EditorStrokeStyle {
     EditorStrokeStyle(
       nominalLineWidth: strokeDefaults.nominalLineWidth,
@@ -166,7 +239,8 @@ final class EditorToolStyleStore {
     MosaicStyle(
       nominalBrushWidth: mosaicDefaults.nominalBrushWidth,
       renderedBrushWidthInPixels: mosaicDefaults.nominalBrushWidth * scale,
-      renderedPixelScaleInPixels: (mosaicDefaults.nominalBrushWidth / 2) * scale
+      renderedPixelScaleInPixels: (mosaicDefaults.nominalBrushWidth / 2) * scale,
+      mode: mosaicDefaults.mode
     )
   }
 

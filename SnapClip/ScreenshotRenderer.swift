@@ -5,6 +5,12 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+/// CIContext is expensive to create (it sets up a Metal device and caches);
+/// Apple recommends creating one and reusing it.
+enum SharedCIContext {
+  static let shared = CIContext(options: [.workingColorSpace: NSNull()])
+}
+
 enum ScreenshotRendererError: LocalizedError, Equatable {
   case invalidImage
 
@@ -118,37 +124,39 @@ struct ScreenshotRenderer: ScreenshotRendering {
 
     var pixelatedCache: [CGFloat: CGImage] = [:]
     for case .mosaic(let annotation) in annotations {
-      let pixelScale = max(1, annotation.style.renderedPixelScaleInPixels)
-      let pixelated: CGImage
-      if let cached = pixelatedCache[pixelScale] {
-        pixelated = cached
-      } else {
-        guard let created = Self.pixelated(sourceImage, scale: pixelScale) else {
-          continue
-        }
-        pixelated = created
-        pixelatedCache[pixelScale] = created
-      }
+      let covered = MosaicBrushGeometry.coveredPath(
+        points: annotation.points.map(modelPoint),
+        width: annotation.style.renderedBrushWidthInPixels,
+        mode: annotation.style.mode
+      )
+      guard !covered.isEmpty else { continue }
 
-      context.saveGState()
-      let path = CGMutablePath()
-      guard let first = annotation.points.first else {
+      switch annotation.style.mode {
+      case .blackout:
+        context.saveGState()
+        context.addPath(covered)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fillPath()
         context.restoreGState()
-        continue
+      case .pixelate:
+        let pixelScale = max(1, annotation.style.renderedPixelScaleInPixels)
+        let pixelated: CGImage
+        if let cached = pixelatedCache[pixelScale] {
+          pixelated = cached
+        } else {
+          guard let created = Self.pixelated(sourceImage, scale: pixelScale) else {
+            continue
+          }
+          pixelated = created
+          pixelatedCache[pixelScale] = created
+        }
+        context.saveGState()
+        context.addPath(covered)
+        context.clip()
+        let croppedPixelated = pixelated.cropping(to: cropImageRect) ?? pixelated
+        context.draw(croppedPixelated, in: outputRect)
+        context.restoreGState()
       }
-      path.move(to: modelPoint(first))
-      for point in annotation.points.dropFirst() {
-        path.addLine(to: modelPoint(point))
-      }
-      context.addPath(path)
-      context.setLineWidth(annotation.style.renderedBrushWidthInPixels)
-      context.setLineCap(.round)
-      context.setLineJoin(.round)
-      context.replacePathWithStrokedPath()
-      context.clip()
-      let croppedPixelated = pixelated.cropping(to: cropImageRect) ?? pixelated
-      context.draw(croppedPixelated, in: outputRect)
-      context.restoreGState()
     }
 
     for annotation in annotations {
@@ -232,8 +240,7 @@ struct ScreenshotRenderer: ScreenshotRendering {
     filter.setValue(input, forKey: kCIInputImageKey)
     filter.setValue(Double(scale), forKey: kCIInputScaleKey)
     guard let output = filter.outputImage else { return nil }
-    let context = CIContext(options: [.workingColorSpace: NSNull()])
-    return context.createCGImage(output, from: output.extent)
+    return SharedCIContext.shared.createCGImage(output, from: output.extent)
   }
 
   private static func encodePNG(_ image: CGImage) throws -> Data {

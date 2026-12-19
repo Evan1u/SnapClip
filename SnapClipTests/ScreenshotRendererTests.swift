@@ -157,6 +157,36 @@ final class ScreenshotRendererTests: XCTestCase {
     XCTAssertEqual(color?.redComponent ?? 0, 1, accuracy: 0.1)
   }
 
+  func testBlackoutMosaicPaintsSolidBlackSquareTip() async throws {
+    let source = try makePNG(width: 40, height: 40, color: .init(red: 1, green: 1, blue: 1))
+    let style = MosaicStyle(
+      nominalBrushWidth: 10,
+      renderedBrushWidthInPixels: 10,
+      renderedPixelScaleInPixels: 5,
+      mode: .blackout
+    )
+    let output = try await ScreenshotRenderer().render(
+      sourcePNG: source,
+      cropRect: CGRect(x: 0, y: 0, width: 40, height: 40),
+      annotations: [
+        .mosaic(MosaicAnnotation(id: UUID(), points: [CGPoint(x: 20, y: 20)], style: style))
+      ]
+    )
+
+    let bitmap = try makeBitmap(output)
+    // Square tip: the corners of the 10 px tip are covered (a round tip would
+    // leave them white), and nothing outside it is touched.
+    for (x, y) in [(20, 20), (16, 16), (23, 16), (16, 23), (23, 23)] {
+      let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+      XCTAssertEqual(color?.redComponent ?? 1, 0, accuracy: 0.05, "(\(x),\(y))")
+      XCTAssertEqual(color?.greenComponent ?? 1, 0, accuracy: 0.05, "(\(x),\(y))")
+    }
+    for (x, y) in [(13, 20), (27, 20), (20, 13), (20, 27)] {
+      let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+      XCTAssertEqual(color?.redComponent ?? 0, 1, accuracy: 0.05, "(\(x),\(y))")
+    }
+  }
+
   func testRenderDrawsShapeLineArrowAndTextWithoutCrashing() async throws {
     let source = try makePNG(width: 40, height: 30, color: .init(red: 0.9, green: 0.9, blue: 0.9))
     let stroke = EditorStrokeStyle(

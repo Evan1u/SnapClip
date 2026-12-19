@@ -112,25 +112,44 @@ final class EditorCanvasView: NSView {
   }
 
   private func mosaicCursor() -> NSCursor? {
-    let nominalWidth = styleStore.mosaicDefaults.nominalBrushWidth
-    let pixelWidth = nominalWidth * interactionState.pointsToImageScale
-    let diameter = max(pixelWidth * viewport.viewPointsPerModelPixel, 8)
-    let size = NSSize(width: diameter + 4, height: diameter + 4)
+    let mode = styleStore.mosaicDefaults.mode
+    // Exactly the footprint the stroke will cover on screen; no minimum size
+    // and no padding, so the preview matches the painted result.
+    let tip = MosaicBrushGeometry.displayTipSize(
+      nominalBrushWidth: styleStore.mosaicDefaults.nominalBrushWidth,
+      pointsToImageScale: interactionState.pointsToImageScale,
+      viewPointsPerModelPixel: viewport.viewPointsPerModelPixel
+    )
+    guard tip > 0 else { return nil }
+    let lineWidth: CGFloat = 1
+    // The outline is drawn centred on the tip edge; give it room so it is
+    // not clipped, while the outline's centre line stays on the true edge.
+    let size = NSSize(width: ceil(tip + lineWidth * 2), height: ceil(tip + lineWidth * 2))
     let center = CGPoint(x: size.width / 2, y: size.height / 2)
+    let tipRect = NSRect(
+      x: center.x - tip / 2,
+      y: center.y - tip / 2,
+      width: tip,
+      height: tip
+    )
     let image = NSImage(size: size, flipped: false) { _ in
-      let circle = NSBezierPath(
-        ovalIn: NSRect(
-          x: center.x - diameter / 2,
-          y: center.y - diameter / 2,
-          width: diameter,
-          height: diameter
-        )
-      )
-      circle.lineWidth = 1.5
-      NSColor.black.withAlphaComponent(0.75).setStroke()
-      NSColor.white.withAlphaComponent(0.35).setFill()
-      circle.fill()
-      circle.stroke()
+      let outline = mode == .blackout
+        ? NSBezierPath(rect: tipRect)
+        : NSBezierPath(ovalIn: tipRect)
+      outline.lineWidth = lineWidth
+      (mode == .blackout
+        ? NSColor.black.withAlphaComponent(0.45)
+        : NSColor.white.withAlphaComponent(0.35)).setFill()
+      outline.fill()
+      NSColor.white.withAlphaComponent(0.9).setStroke()
+      outline.stroke()
+      // Thin dark inner ring keeps the outline visible on light content.
+      let inner = mode == .blackout
+        ? NSBezierPath(rect: tipRect.insetBy(dx: lineWidth, dy: lineWidth))
+        : NSBezierPath(ovalIn: tipRect.insetBy(dx: lineWidth, dy: lineWidth))
+      inner.lineWidth = lineWidth
+      NSColor.black.withAlphaComponent(0.6).setStroke()
+      inner.stroke()
       return true
     }
     return NSCursor(image: image, hotSpot: center)
@@ -671,22 +690,28 @@ final class EditorCanvasView: NSView {
   }
 
   private func drawMosaicPreview(_ mosaic: MosaicAnnotation) {
-    guard let first = mosaic.points.first else { return }
     guard let cgContext = NSGraphicsContext.current?.cgContext else { return }
-    let path = CGMutablePath()
-    path.move(to: viewport.viewPoint(fromModel: first))
-    for point in mosaic.points.dropFirst() {
-      path.addLine(to: viewport.viewPoint(fromModel: point))
-    }
-    if let pixellated = pixellatedPreview(scale: mosaic.style.renderedPixelScaleInPixels) {
+    let covered = MosaicBrushGeometry.coveredPath(
+      points: mosaic.points.map { viewport.viewPoint(fromModel: $0) },
+      width: viewport.displayLineWidth(
+        fromModelWidth: mosaic.style.renderedBrushWidthInPixels
+      ),
+      mode: mosaic.style.mode
+    )
+    guard !covered.isEmpty else { return }
+
+    switch mosaic.style.mode {
+    case .blackout:
+      cgContext.saveGState()
+      cgContext.addPath(covered)
+      cgContext.setFillColor(CGColor(gray: 0, alpha: 1))
+      cgContext.fillPath()
+      cgContext.restoreGState()
+    case .pixelate:
+      guard let pixellated = pixellatedPreview(scale: mosaic.style.renderedPixelScaleInPixels)
+      else { return }
       NSGraphicsContext.saveGraphicsState()
-      cgContext.addPath(path)
-      cgContext.setLineWidth(
-        viewport.lineWidth(fromModel: mosaic.style.renderedBrushWidthInPixels)
-      )
-      cgContext.setLineCap(.round)
-      cgContext.setLineJoin(.round)
-      cgContext.replacePathWithStrokedPath()
+      cgContext.addPath(covered)
       cgContext.clip()
       let sourceRect = interactionState.isCropModeActive
         ? interactionState.originalPixelBounds
@@ -705,7 +730,7 @@ final class EditorCanvasView: NSView {
           operation: .sourceOver,
           fraction: 1,
           respectFlipped: true,
-          hints: [.interpolation: NSImageInterpolation.high]
+          hints: [.interpolation: NSImageInterpolation.none]
         )
       }
       NSGraphicsContext.restoreGraphicsState()
@@ -728,8 +753,7 @@ final class EditorCanvasView: NSView {
     filter.setValue(input, forKey: kCIInputImageKey)
     filter.setValue(Double(key), forKey: kCIInputScaleKey)
     guard let output = filter.outputImage else { return nil }
-    let context = CIContext(options: [.workingColorSpace: NSNull()])
-    guard let result = context.createCGImage(output, from: output.extent) else {
+    guard let result = SharedCIContext.shared.createCGImage(output, from: output.extent) else {
       return nil
     }
     let representation = NSBitmapImageRep(cgImage: result)

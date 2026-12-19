@@ -15,6 +15,7 @@ struct EditorToolbarModel {
   var strokeWidth: CGFloat = 4
   var strokeColor: RGBAColor = .coral
   var mosaicWidth: CGFloat = 24
+  var mosaicMode: MosaicMode = .blackout
   var textFontDesign: EditorFontDesign = .system
   var textFontSize: CGFloat = 18
   var textRotation: Double = 0
@@ -28,6 +29,7 @@ enum EditorStyleMenuAction: Equatable {
   case strokeWidth(CGFloat)
   case strokeColor(RGBAColor)
   case mosaicWidth(CGFloat)
+  case mosaicMode(MosaicMode)
   case textFont(EditorFontDesign)
   case textFontSize(CGFloat)
   case textRotation(Double)
@@ -320,19 +322,72 @@ private struct EditorToolStylePanel: View {
   }
 
   private var mosaicMenu: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 8) {
+      HStack(spacing: 2) {
+        mosaicModeButton(.blackout, title: "涂黑")
+        mosaicModeButton(.pixelate, title: "像素化")
+      }
+      .padding(2)
+      .background(Color.black.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+
       ForEach([CGFloat(12), 24, 40], id: \.self) { width in
         Button {
           onAction(.mosaicWidth(width))
           onDismiss()
         } label: {
-          Circle()
-            .fill(Color.black.opacity(0.75))
-            .frame(width: width, height: width)
+          // Swatch is drawn at the brush's real on-screen size and shape.
+          mosaicSwatch(width: width)
+            .frame(width: 44, height: 44)
+            .background(
+              RoundedRectangle(cornerRadius: 6)
+                .fill(
+                  width == model.mosaicWidth
+                    ? Color.accentColor.opacity(0.18)
+                    : Color.clear
+                )
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help("\(Int(width)) pt")
       }
     }
+  }
+
+  @ViewBuilder
+  private func mosaicSwatch(width: CGFloat) -> some View {
+    switch model.mosaicMode {
+    case .blackout:
+      Rectangle()
+        .fill(Color.black)
+        .frame(width: width, height: width)
+    case .pixelate:
+      Circle()
+        .fill(Color.black.opacity(0.75))
+        .frame(width: width, height: width)
+    }
+  }
+
+  private func mosaicModeButton(_ mode: MosaicMode, title: String) -> some View {
+    Button {
+      onAction(.mosaicMode(mode))
+    } label: {
+      Text(title)
+        .font(.system(size: 12, weight: mode == model.mosaicMode ? .semibold : .regular))
+        .frame(height: 24)
+        .padding(.horizontal, 8)
+        .background(
+          RoundedRectangle(cornerRadius: 5)
+            .fill(mode == model.mosaicMode ? Color.white.opacity(0.9) : Color.clear)
+            .shadow(
+              color: .black.opacity(mode == model.mosaicMode ? 0.12 : 0),
+              radius: 1,
+              y: 0.5
+            )
+        )
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 
   private var ocrMenu: some View {
