@@ -274,8 +274,19 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       [weak self] event in
       guard
         let self,
-        self.panels.contains(where: { $0 === event.window })
+        let eventWindow = event.window
       else {
+        return event
+      }
+
+      // The tool style popover is a child window and may hold key focus.
+      if event.type == .keyDown, self.phase == .editing,
+        self.panels.contains(where: { eventWindow.isSameOrDescendant(of: $0) }),
+        self.editorPresentation?.core.handleUndoShortcut(event) == true
+      {
+        return nil
+      }
+      guard self.panels.contains(where: { $0 === eventWindow }) else {
         return event
       }
 

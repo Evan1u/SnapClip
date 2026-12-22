@@ -514,6 +514,7 @@ struct EditorInteractionState: Equatable, Sendable {
   var pendingTextRotationOriginalDegrees: Double?
   var pendingResizeUndo: EditorUndoRecord?
   private(set) var undoStack: [EditorUndoRecord]
+  private(set) var redoStack: [EditorUndoRecord]
   private(set) var contentRevision: UInt64
 
   var isCropModeActive: Bool {
@@ -522,6 +523,10 @@ struct EditorInteractionState: Equatable, Sendable {
 
   var canUndo: Bool {
     isCropModeActive || !undoStack.isEmpty
+  }
+
+  var canRedo: Bool {
+    !isCropModeActive && !redoStack.isEmpty
   }
 
   init(
@@ -543,19 +548,28 @@ struct EditorInteractionState: Equatable, Sendable {
     self.pendingTextRotationOriginalDegrees = nil
     self.pendingResizeUndo = nil
     self.undoStack = []
+    self.redoStack = []
     self.contentRevision = 0
   }
 
   // MARK: Undo
 
-  private mutating func pushUndoSnapshot() {
-    undoStack.append(
-      EditorUndoRecord(
-        appliedCropRect: crop.appliedCropRect,
-        annotations: annotations,
-        selectedObjectID: selectedObjectID
-      )
+  private var currentRecord: EditorUndoRecord {
+    EditorUndoRecord(
+      appliedCropRect: crop.appliedCropRect,
+      annotations: annotations,
+      selectedObjectID: selectedObjectID
     )
+  }
+
+  private mutating func pushUndoSnapshot() {
+    recordUndo(currentRecord)
+  }
+
+  /// Every new edit goes through here so it also invalidates the redo history.
+  private mutating func recordUndo(_ record: EditorUndoRecord) {
+    undoStack.append(record)
+    redoStack.removeAll()
   }
 
   mutating func undo() {
@@ -564,6 +578,17 @@ struct EditorInteractionState: Equatable, Sendable {
       return
     }
     guard let record = undoStack.popLast() else { return }
+    redoStack.append(currentRecord)
+    restore(record)
+  }
+
+  mutating func redo() {
+    guard canRedo, let record = redoStack.popLast() else { return }
+    undoStack.append(currentRecord)
+    restore(record)
+  }
+
+  private mutating func restore(_ record: EditorUndoRecord) {
     crop.appliedCropRect = record.appliedCropRect
     annotations = record.annotations
     selectedObjectID = record.selectedObjectID
@@ -601,7 +626,7 @@ struct EditorInteractionState: Equatable, Sendable {
   mutating func endResize() {
     guard let pending = pendingResizeUndo else { return }
     pendingResizeUndo = nil
-    undoStack.append(pending)
+    recordUndo(pending)
     contentRevision &+= 1
   }
 
@@ -645,6 +670,7 @@ struct EditorInteractionState: Equatable, Sendable {
     else {
       return false
     }
+    let previous = currentRecord
     let changed: Bool
     switch annotations[index] {
     case .rectangle(var value):
@@ -671,7 +697,7 @@ struct EditorInteractionState: Equatable, Sendable {
       return false
     }
     guard changed else { return false }
-    pushUndoSnapshot()
+    recordUndo(previous)
     contentRevision &+= 1
     return true
   }
@@ -777,7 +803,7 @@ struct EditorInteractionState: Equatable, Sendable {
     else {
       return
     }
-    undoStack.append(pending)
+    recordUndo(pending)
     contentRevision &+= 1
   }
 

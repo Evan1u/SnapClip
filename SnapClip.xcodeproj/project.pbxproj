@@ -25,6 +25,7 @@
 		A0000000000000000000010F /* ScreenshotRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000000E /* ScreenshotRenderer.swift */; };
 		A00000000000000000000110 /* EditorCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000000F /* EditorCanvasView.swift */; };
 		A00000000000000000000118 /* EditorToolbarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000010 /* EditorToolbarView.swift */; };
+		A00000000000000000000EE1 /* EditorUndoShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000EE0 /* EditorUndoShortcut.swift */; };
 		B1000000000000000000000001 /* OCRExecutionGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000A1 /* OCRExecutionGate.swift */; };
 		B2000000000000000000000001 /* EditorWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000000A1 /* EditorWindowController.swift */; };
 		B3000000000000000000000001 /* LiveTextAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3000000000000000000000A1 /* LiveTextAnalysis.swift */; };
@@ -83,6 +84,7 @@
 		A0000000000000000000000E /* ScreenshotRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotRenderer.swift; sourceTree = "<group>"; };
 		A0000000000000000000000F /* EditorCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorCanvasView.swift; sourceTree = "<group>"; };
 		A00000000000000000000010 /* EditorToolbarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorToolbarView.swift; sourceTree = "<group>"; };
+		A00000000000000000000EE0 /* EditorUndoShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorUndoShortcut.swift; sourceTree = "<group>"; };
 		B1000000000000000000000A1 /* OCRExecutionGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRExecutionGate.swift; sourceTree = "<group>"; };
 		B2000000000000000000000A1 /* EditorWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorWindowController.swift; sourceTree = "<group>"; };
 		B3000000000000000000000A1 /* LiveTextAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTextAnalysis.swift; sourceTree = "<group>"; };
@@ -159,6 +161,7 @@
 				A0000000000000000000000E /* ScreenshotRenderer.swift */,
 				A0000000000000000000000F /* EditorCanvasView.swift */,
 				A00000000000000000000010 /* EditorToolbarView.swift */,
+				A00000000000000000000EE0 /* EditorUndoShortcut.swift */,
 				B1000000000000000000000A1 /* OCRExecutionGate.swift */,
 				B2000000000000000000000A1 /* EditorWindowController.swift */,
 				B3000000000000000000000A1 /* LiveTextAnalysis.swift */,
@@ -332,6 +335,7 @@
 				A0000000000000000000010F /* ScreenshotRenderer.swift in Sources */,
 				A00000000000000000000110 /* EditorCanvasView.swift in Sources */,
 				A00000000000000000000118 /* EditorToolbarView.swift in Sources */,
+				A00000000000000000000EE1 /* EditorUndoShortcut.swift in Sources */,
 				B1000000000000000000000001 /* OCRExecutionGate.swift in Sources */,
 				B2000000000000000000000001 /* EditorWindowController.swift in Sources */,
 				B3000000000000000000000001 /* LiveTextAnalysis.swift in Sources */,

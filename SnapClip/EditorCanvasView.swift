@@ -71,6 +71,8 @@ final class EditorCanvasView: NSView {
   )
   private var inlineEditor: NSTextView?
   private var inlineTextAnnotationID: UUID?
+  /// Typing history for the current inline editor, separate from annotations.
+  private var inlineUndoManager = UndoManager()
   private var pendingTextOrigin: CGPoint?
   private var pendingTextWidthInPixels: CGFloat?
   private let ocrSelectionView: EditorOCRSelectionView
@@ -265,6 +267,46 @@ final class EditorCanvasView: NSView {
     interactionState.undo()
     needsDisplay = true
     onStateChanged?()
+  }
+
+  func redo() {
+    guard inlineEditor == nil else { return }
+    interactionState.redo()
+    needsDisplay = true
+    onStateChanged?()
+  }
+
+  /// Handles the keyboard shortcut. While typing it steps through the typed
+  /// text instead of discarding the whole text box. Returns false when the
+  /// event should be left to the input method.
+  func performUndoShortcut(_ shortcut: EditorUndoShortcut) -> Bool {
+    if let inlineEditor {
+      guard !inlineEditor.hasMarkedText() else { return false }
+      switch shortcut {
+      case .undo:
+        if inlineUndoManager.canUndo {
+          inlineUndoManager.undo()
+        } else if inlineEditor.string.isEmpty {
+          cancelInlineText()
+        }
+      case .redo:
+        if inlineUndoManager.canRedo {
+          inlineUndoManager.redo()
+        }
+      }
+      return true
+    }
+
+    // Changing history in the middle of a drag would corrupt that drag.
+    guard interactionState.creationDraft == nil, activeResize == nil, !isRotatingText
+    else {
+      return true
+    }
+    switch shortcut {
+    case .undo: undo()
+    case .redo: redo()
+    }
+    return true
   }
 
   func commitPendingInlineText() {
@@ -1604,7 +1646,8 @@ final class EditorCanvasView: NSView {
     let frame = NSRect(x: viewPoint.x, y: viewPoint.y, width: width, height: 32)
     let textView = NSTextView(frame: frame)
     textView.isRichText = false
-    textView.allowsUndo = false
+    textView.allowsUndo = true
+    inlineUndoManager = UndoManager()
     textView.font = EditorTextLayout.font(
       for: style.fontDesign,
       size: style.renderedFontSizeInPixels * viewport.viewPointsPerModelPixel
@@ -1635,7 +1678,8 @@ final class EditorCanvasView: NSView {
     pendingTextWidthInPixels = annotation.frame.width
     let textView = NSTextView(frame: viewRect)
     textView.isRichText = false
-    textView.allowsUndo = false
+    textView.allowsUndo = true
+    inlineUndoManager = UndoManager()
     textView.string = annotation.text
     textView.font = EditorTextLayout.font(
       for: annotation.style.fontDesign,
@@ -1762,6 +1806,10 @@ final class EditorCanvasView: NSView {
 }
 
 extension EditorCanvasView: NSTextViewDelegate {
+  func undoManager(for view: NSTextView) -> UndoManager? {
+    inlineUndoManager
+  }
+
   func textDidChange(_ notification: Notification) {
     guard
       inlineEditor != nil,
