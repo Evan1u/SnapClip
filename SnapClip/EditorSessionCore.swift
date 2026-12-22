@@ -227,6 +227,15 @@ final class EditorSessionCore {
     return true
   }
 
+  /// Returns true when the key event was an undo/redo shortcut and is consumed.
+  func handleUndoShortcut(_ event: NSEvent) -> Bool {
+    guard session != nil, let shortcut = EditorUndoShortcut(event: event) else {
+      return false
+    }
+    guard renderTask == nil, !toolbarModel.model.isFrozen else { return true }
+    return canvas.performUndoShortcut(shortcut)
+  }
+
   // MARK: Toolbar state
 
   func handleRightClick() {

@@ -102,11 +102,16 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
       guard
         let self,
         let window = self.window,
-        event.window === window,
-        event.keyCode == 53
+        let eventWindow = event.window
       else {
         return event
       }
+      if eventWindow.isSameOrDescendant(of: window),
+        self.core?.handleUndoShortcut(event) == true
+      {
+        return nil
+      }
+      guard eventWindow === window, event.keyCode == 53 else { return event }
       if let core = self.core, core.handleEscape() {
         return nil
       }

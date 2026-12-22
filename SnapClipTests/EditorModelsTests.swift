@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import XCTest
 
@@ -236,6 +237,117 @@ final class EditorModelsTests: XCTestCase {
     XCTAssertEqual(state.annotations.count, 1)
     XCTAssertEqual(state.annotations.first?.id, id)
     XCTAssertEqual(state.contentRevision, 2)
+  }
+
+  private func drawRectangle(_ state: inout EditorInteractionState, at origin: CGFloat) {
+    state.pointerDown(
+      at: CGPoint(x: origin, y: origin), metrics: metrics(), styleSnapshot: snapshot())
+    state.pointerDragged(to: CGPoint(x: origin + 40, y: origin + 40))
+    state.pointerUp(at: CGPoint(x: origin + 40, y: origin + 40))
+  }
+
+  func testUndoThenRedoStepsThroughAnnotations() {
+    var state = makeState(tool: .rectangle)
+    drawRectangle(&state, at: 10)
+    drawRectangle(&state, at: 100)
+    let drawn = state.annotations
+    XCTAssertEqual(drawn.count, 2)
+    XCTAssertFalse(state.canRedo)
+
+    state.undo()
+    state.undo()
+    XCTAssertTrue(state.annotations.isEmpty)
+    XCTAssertFalse(state.canUndo)
+
+    state.redo()
+    XCTAssertEqual(state.annotations, Array(drawn.prefix(1)))
+    state.redo()
+    XCTAssertEqual(state.annotations, drawn)
+    XCTAssertFalse(state.canRedo)
+
+    state.undo()
+    XCTAssertEqual(state.annotations.count, 1)
+  }
+
+  func testNewEditClearsRedo() {
+    var state = makeState(tool: .rectangle)
+    drawRectangle(&state, at: 10)
+    state.undo()
+    XCTAssertTrue(state.canRedo)
+    drawRectangle(&state, at: 100)
+    XCTAssertFalse(state.canRedo)
+    let annotations = state.annotations
+    state.redo()
+    XCTAssertEqual(state.annotations, annotations)
+  }
+
+  func testUndoAndRedoRestoreStrokeStyle() {
+    var state = makeState(tool: .rectangle)
+    drawRectangle(&state, at: 10)
+    let original = state.annotations
+    XCTAssertTrue(state.updateSelectedShapeStroke(nominalLineWidth: 8))
+    let changed = state.annotations
+
+    state.undo()
+    XCTAssertEqual(state.annotations, original)
+    state.redo()
+    XCTAssertEqual(state.annotations, changed)
+  }
+
+  func testUndoShortcutMatching() {
+    func match(
+      _ characters: String?, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags
+    ) -> EditorUndoShortcut? {
+      EditorUndoShortcut(characters: characters, keyCode: keyCode, modifiers: modifiers)
+    }
+    XCTAssertEqual(match("z", 6, .command), .undo)
+    XCTAssertEqual(match("z", 6, [.command, .capsLock]), .undo)
+    XCTAssertEqual(match("y", 16, .command), .redo)
+    XCTAssertEqual(match("Z", 6, [.command, .shift]), .redo)
+    XCTAssertEqual(match("я", 6, .command), .undo)
+    XCTAssertNil(match("z", 6, []))
+    XCTAssertNil(match("z", 6, [.command, .option]))
+    XCTAssertNil(match("c", 8, .command))
+  }
+
+  func testUndoShortcutEventsDriveTheEditorSession() throws {
+    let canvas = EditorCanvasView(
+      frame: CGRect(x: 0, y: 0, width: 200, height: 200),
+      sourcePixelSize: CGSize(width: 200, height: 200),
+      styleStore: EditorToolStyleStore()
+    )
+    let core = EditorSessionCore(canvas: canvas)
+    let bitmap = try XCTUnwrap(
+      NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 200, pixelsHigh: 200,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    try core.begin(
+      pngData: XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+      pixelSize: CGSize(width: 200, height: 200),
+      capturedAt: Date(),
+      target: .newCapture(capturedAt: Date()),
+      sourceRevision: 0,
+      pointsToImageScale: 1
+    )
+    var state = canvas.snapshotInteractionState()
+    state.setActiveTool(.rectangle)
+    drawRectangle(&state, at: 10)
+    canvas.setInteractionState(state)
+
+    func press(_ key: String, _ keyCode: UInt16) throws -> Bool {
+      core.handleUndoShortcut(
+        try XCTUnwrap(
+          NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil, characters: key,
+            charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode)))
+    }
+    XCTAssertTrue(try press("z", 6))
+    XCTAssertTrue(canvas.snapshotInteractionState().annotations.isEmpty)
+    XCTAssertTrue(try press("y", 16))
+    XCTAssertEqual(canvas.snapshotInteractionState().annotations.count, 1)
+    XCTAssertFalse(try press("c", 8))
   }
 
   func testSelectedShapeStyleChangeProducesOneUndoPerAction() {
