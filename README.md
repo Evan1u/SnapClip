@@ -74,15 +74,16 @@ macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统�
 <!-- downloads:start -->
 | 平台 | 下载 | 系统要求 |
 |---|---|---|
-| **macOS** | [**SnapClip-v1.5.1-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v1.5.1/SnapClip-v1.5.1-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v1.5.1/SnapClip-v1.5.1-arm64.zip) | Apple 芯片，macOS 14 或更高 |
-| **Windows** | 随 v2.0.0 提供 | x64，Windows 10 1809 或更高 |
+| **macOS** | [**SnapClip-v2.0.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.0.0/SnapClip-v2.0.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.0.0/SnapClip-v2.0.0-arm64.zip) | Apple 芯片，macOS 14 或更高 |
+| **Windows** | [**SnapClip-v2.0.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.0.0/SnapClip-v2.0.0-windows-x64.exe) | x64，Windows 10 1809 或更高 |
 
 <details>
 <summary>SHA-256 校验值</summary>
 
 ```text
-8140d003b0b9f3d6517936c63f3c0fb0df9a332096688f6bac25561949f1b9d3  SnapClip-v1.5.1-arm64.dmg
-0d867d44dbc6c2cc4cb67dc53fe21beea7fe2bd96f6daf3d83bc781e5aa4437e  SnapClip-v1.5.1-arm64.zip
+82f07abae71b84e3fa7ad8c8284ab2158e225fed588fc5828cefca8c01715bfb  SnapClip-v2.0.0-arm64.dmg
+0e03a2d49819f94f98f44594ce092d72bc15f802fd6074db169f749e2298a9d9  SnapClip-v2.0.0-arm64.zip
+9047a2dd0f7bb3861c0f0708eb0ff526f19bca221f465af798dbc1b3248659e5  SnapClip-v2.0.0-windows-x64.exe
 ```
 
 </details>
