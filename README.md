@@ -75,7 +75,7 @@ macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统�
 | 平台 | 下载 | 系统要求 |
 |---|---|---|
 | **macOS** | [**SnapClip-v1.5.1-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v1.5.1/SnapClip-v1.5.1-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v1.5.1/SnapClip-v1.5.1-arm64.zip) | Apple 芯片，macOS 14 或更高 |
-| **Windows** | 随 v1.6.0 提供 | x64，Windows 10 1809 或更高 |
+| **Windows** | 随 v2.0.0 提供 | x64，Windows 10 1809 或更高 |
 
 <details>
 <summary>SHA-256 校验值</summary>
