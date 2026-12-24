@@ -755,15 +755,23 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     let capturedAt = Date()
     let controller = LongCaptureController(
       region: region,
-      deliver: { [weak self] data in
-        self?.sessionDelegate?.editorDidRequestCommit(
-          EditorOutput(
-            target: .newCapture(capturedAt: capturedAt),
-            pngData: data,
-            contentChanged: true,
-            ocrCache: .clear
+      deliver: { [weak self] data, destination in
+        guard let delegate = self?.sessionDelegate else {
+          return .rejected(message: "无法提交截图。")
+        }
+        switch destination {
+        case .editor:
+          return delegate.editorDidRequestWindow(pngData: data, capturedAt: capturedAt)
+        case .clipboard:
+          return delegate.editorDidRequestCommit(
+            EditorOutput(
+              target: .newCapture(capturedAt: capturedAt),
+              pngData: data,
+              contentChanged: true,
+              ocrCache: .clear
+            )
           )
-        ) ?? .rejected(message: "无法提交截图。")
+        }
       },
       onClose: { [weak self] isFinished in
         guard let self else { return }

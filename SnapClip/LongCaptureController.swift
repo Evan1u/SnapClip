@@ -1,9 +1,14 @@
 import AppKit
 import SwiftUI
 
+enum LongCaptureDestination: Equatable {
+  case clipboard
+  case editor
+}
+
 enum LongCaptureLayout {
-  static let panelSize = CGSize(width: 188, height: 322)
-  static let spacing: CGFloat = 14
+  static let panelSize = CGSize(width: 188, height: 440)
+  static let spacing: CGFloat = 8
 
   /// Next to the region when there is room, otherwise inside its lower right
   /// corner. The panel is hidden from the capture either way.
@@ -33,7 +38,8 @@ final class LongCaptureViewModel: ObservableObject {
   @Published var preview: CGImage?
   @Published var width = 0
   @Published var height = 0
-  @Published var message = "在选区里上下滚动"
+  /// Only shown when there is something to say.
+  @Published var message: String? = "在选区里上下滚动"
   @Published var needsAttention = false
   @Published var isFinishing = false
 
@@ -49,74 +55,104 @@ final class LongCaptureViewModel: ObservableObject {
       break
     case .unchanged:
       // Back at the last joined position after scrolling too far.
-      if needsAttention { show("已接上，可以继续滚动") }
+      if needsAttention { show(nil) }
     case .moved:
-      show("正在拼接，滚完点完成")
+      show(nil)
     case .lost:
       show("没接上，请往回滚一点", needsAttention: true)
     case .full:
-      show("已到最大长度，请点完成", needsAttention: true)
+      show("已到最大长度", needsAttention: true)
     }
   }
 
-  func show(_ message: String, needsAttention: Bool = false) {
+  func show(_ message: String?, needsAttention: Bool = false) {
     self.message = message
     self.needsAttention = needsAttention
   }
 }
 
+/// Just the joined picture with three buttons under it, no window around them.
 struct LongCapturePanelView: View {
+  static let previewSize = CGSize(width: 160, height: 300)
+
   @ObservedObject var model: LongCaptureViewModel
+  let onEdit: () -> Void
   let onCancel: () -> Void
   let onFinish: () -> Void
   @Environment(\.colorScheme) private var colorScheme
 
+  private var canFinish: Bool { !model.isFinishing && model.height > 0 }
+
   var body: some View {
     VStack(spacing: SnapClipDesign.spaceS) {
-      ZStack {
-        RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous)
-          .fill(SnapClipDesign.surface(for: colorScheme))
-        if let preview = model.preview {
-          Image(decorative: preview, scale: 2)
-            .resizable()
-            .scaledToFit()
-        }
+      Spacer(minLength: 0)
+
+      if let preview = model.preview {
+        Image(decorative: preview, scale: 2)
+          .resizable()
+          .aspectRatio(contentMode: .fit)
+          .frame(maxWidth: Self.previewSize.width, maxHeight: Self.previewSize.height)
+          .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
+          .accessibilityLabel("长截图预览，高 \(model.height) 像素")
       }
-      .frame(width: 156, height: 190)
-      .clipShape(RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous))
-      .accessibilityLabel("长截图预览")
 
-      Text(model.height > 0 ? "\(model.width) × \(model.height)" : " ")
-        .font(SnapClipDesign.metadata)
-        .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
+      if let message = model.message {
+        Text(message)
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(.white)
+          .multilineTextAlignment(.center)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
+          .background(
+            model.needsAttention
+              ? SnapClipDesign.accentStrong
+              : SnapClipDesign.graphiteStrong.opacity(0.88),
+            in: RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous)
+          )
+      }
 
-      Text(model.message)
-        .font(SnapClipDesign.caption)
-        .foregroundStyle(
-          model.needsAttention
-            ? SnapClipDesign.accent
-            : SnapClipDesign.textPrimary(for: colorScheme)
+      HStack(spacing: 4) {
+        button("编辑", symbol: "pencil", isEnabled: canFinish, action: onEdit)
+        button("取消（Esc）", symbol: "xmark", isEnabled: true, action: onCancel)
+        button(
+          "完成（回车）", symbol: "checkmark", isEnabled: canFinish,
+          color: SnapClipDesign.accent, action: onFinish
         )
-        .lineLimit(2)
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity, minHeight: 28)
-
-      HStack(spacing: SnapClipDesign.spaceS) {
-        Button("取消", action: onCancel)
-          .buttonStyle(SettingsSecondaryButtonStyle())
-        Button("完成", action: onFinish)
-          .buttonStyle(SettingsPrimaryButtonStyle())
-          .disabled(model.isFinishing || model.height == 0)
       }
+      .padding(4)
+      .background(
+        SnapClipDesign.background(for: colorScheme),
+        in: RoundedRectangle(cornerRadius: SnapClipDesign.radiusM, style: .continuous)
+      )
+      .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
     }
-    .padding(SnapClipDesign.spaceSM)
+    .padding(10)
     .frame(
       width: LongCaptureLayout.panelSize.width,
       height: LongCaptureLayout.panelSize.height
     )
-    .background(SnapClipDesign.background(for: colorScheme))
-    .clipShape(RoundedRectangle(cornerRadius: SnapClipDesign.radiusM, style: .continuous))
     .foregroundStyle(SnapClipDesign.textPrimary(for: colorScheme))
+  }
+
+  private func button(
+    _ title: String,
+    symbol: String,
+    isEnabled: Bool,
+    color: Color? = nil,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(color ?? SnapClipDesign.textPrimary(for: colorScheme))
+        .opacity(isEnabled ? 1 : 0.4)
+        .frame(width: 40, height: 32)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(!isEnabled)
+    .help(title)
+    .accessibilityLabel(title)
   }
 }
 
@@ -179,7 +215,7 @@ private final class LongCapturePanel: NSPanel {
 final class LongCaptureController {
   private let region: LongCaptureRegion
   private let model = LongCaptureViewModel()
-  private let deliver: (Data) -> EditorCommitResult
+  private let deliver: (Data, LongCaptureDestination) -> EditorCommitResult
   private let onClose: (_ isFinished: Bool) -> Void
 
   private var engine: LongCaptureEngine?
@@ -191,7 +227,7 @@ final class LongCaptureController {
 
   init(
     region: LongCaptureRegion,
-    deliver: @escaping (Data) -> EditorCommitResult,
+    deliver: @escaping (Data, LongCaptureDestination) -> EditorCommitResult,
     onClose: @escaping (_ isFinished: Bool) -> Void
   ) {
     self.region = region
@@ -228,7 +264,7 @@ final class LongCaptureController {
     close(isFinished: false)
   }
 
-  private func finish() {
+  private func finish(to destination: LongCaptureDestination) {
     guard let engine, !model.isFinishing, model.height > 0 else { return }
     model.isFinishing = true
     model.show("正在生成图片…")
@@ -248,7 +284,7 @@ final class LongCaptureController {
         guard let self, !Task.isCancelled else { return }
         // Kept so that a failed clipboard write can be tried again.
         finishedData = data
-        switch deliver(data) {
+        switch deliver(data, destination) {
         case .accepted:
           close(isFinished: true)
         case .rejected(let message):
@@ -310,14 +346,15 @@ final class LongCaptureController {
       defer: false
     )
     configure(controlPanel)
-    controlPanel.hasShadow = true
+    controlPanel.hasShadow = false
     controlPanel.onCancel = { [weak self] in self?.cancel() }
-    controlPanel.onFinish = { [weak self] in self?.finish() }
+    controlPanel.onFinish = { [weak self] in self?.finish(to: .clipboard) }
     controlPanel.contentView = NSHostingView(
       rootView: LongCapturePanelView(
         model: model,
+        onEdit: { [weak self] in self?.finish(to: .editor) },
         onCancel: { [weak self] in self?.cancel() },
-        onFinish: { [weak self] in self?.finish() }
+        onFinish: { [weak self] in self?.finish(to: .clipboard) }
       )
     )
     controlPanel.orderFrontRegardless()

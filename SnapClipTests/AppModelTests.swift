@@ -225,6 +225,21 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(model.pinCount, 0)
   }
 
+  func testEditingALongCaptureOpensTheWindowBeforeCopying() {
+    let clipboard = StubClipboardService()
+    let editor = StubEditorController()
+    let model = makeModel(clipboard: clipboard, editor: editor)
+    let capturedAt = Date(timeIntervalSince1970: 100)
+
+    XCTAssertEqual(
+      model.editorDidRequestWindow(pngData: Data([5]), capturedAt: capturedAt), .accepted)
+    XCTAssertEqual(editor.presentedCapture?.pngData, Data([5]))
+    XCTAssertEqual(editor.presentedCapture?.capturedAt, capturedAt)
+    XCTAssertTrue(clipboard.copiedImages.isEmpty)
+    XCTAssertTrue(model.history.items.isEmpty)
+    XCTAssertTrue(model.isEditing)
+  }
+
   func testFailedPinLeavesHistoryUntouched() {
     let pins = StubPinService()
     pins.succeeds = false

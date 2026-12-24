@@ -38,7 +38,7 @@ struct LongCaptureUpdate: Sendable {
 /// Streams the region while the user scrolls and feeds each frame to the
 /// stitcher. Mutable state is only touched on `queue`.
 final class LongCaptureEngine: NSObject, @unchecked Sendable {
-  static let previewSize = CGSize(width: 312, height: 380)
+  static let previewSize = CGSize(width: 320, height: 600)
 
   private let region: LongCaptureRegion
   private let excludesOwnWindows: Bool

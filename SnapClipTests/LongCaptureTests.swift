@@ -79,6 +79,7 @@ final class LongCaptureTests: XCTestCase {
     XCTAssertTrue(model.needsAttention)
     model.apply(update(.unchanged))
     XCTAssertFalse(model.needsAttention)
+    XCTAssertNil(model.message)
     XCTAssertEqual(model.height, 200)
   }
 
@@ -207,13 +208,13 @@ final class LongCaptureTests: XCTestCase {
         outcome: .moved, width: 1600, height: 5230, preview: try samplePreview())
     )
     try render(
-      LongCapturePanelView(model: model, onCancel: {}, onFinish: {}),
+      LongCapturePanelView(model: model, onEdit: {}, onCancel: {}, onFinish: {}),
       name: "long-capture-panel"
     )
     model.apply(
       LongCaptureUpdate(outcome: .lost, width: 1600, height: 5230, preview: nil))
     try render(
-      LongCapturePanelView(model: model, onCancel: {}, onFinish: {})
+      LongCapturePanelView(model: model, onEdit: {}, onCancel: {}, onFinish: {})
         .environment(\.colorScheme, .dark),
       name: "long-capture-panel-lost"
     )
@@ -239,15 +240,15 @@ final class LongCaptureTests: XCTestCase {
   private func samplePreview() throws -> CGImage {
     let context = try XCTUnwrap(
       CGContext(
-        data: nil, width: 312, height: 380, bitsPerComponent: 8, bytesPerRow: 0,
+        data: nil, width: 320, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(),
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
       )
     )
     context.setFillColor(.white)
-    context.fill(CGRect(x: 0, y: 0, width: 312, height: 380))
+    context.fill(CGRect(x: 0, y: 0, width: 320, height: 600))
     context.setFillColor(CGColor(gray: 0.35, alpha: 1))
-    for line in 0..<19 {
+    for line in 0..<30 {
       context.fill(
         CGRect(x: 20, y: line * 20 + 6, width: 120 + line * 53 % 150, height: 8))
     }

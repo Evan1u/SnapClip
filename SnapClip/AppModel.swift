@@ -618,6 +618,15 @@ extension AppModel: EditorSessionDelegate {
     }
   }
 
+  func editorDidRequestWindow(pngData: Data, capturedAt: Date) -> EditorCommitResult {
+    do {
+      try editorController.presentNewCapture(pngData: pngData, capturedAt: capturedAt)
+      return .accepted
+    } catch {
+      return .rejected(message: error.localizedDescription)
+    }
+  }
+
   /// `deliver` returns an error message, in which case history stays as it was.
   private func commit(
     _ output: EditorOutput,
