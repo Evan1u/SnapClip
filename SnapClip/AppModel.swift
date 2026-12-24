@@ -619,12 +619,11 @@ extension AppModel: EditorSessionDelegate {
   }
 
   func editorDidRequestWindow(pngData: Data, capturedAt: Date) -> EditorCommitResult {
-    do {
-      try editorController.presentNewCapture(pngData: pngData, capturedAt: capturedAt)
-      return .accepted
-    } catch {
-      return .rejected(message: error.localizedDescription)
-    }
+    let item = history.insert(pngData: pngData, capturedAt: capturedAt)
+    isEditing = false
+    // Even if the window fails to open, the image is safe in the history.
+    openPreview(item)
+    return .accepted
   }
 
   /// `deliver` returns an error message, in which case history stays as it was.

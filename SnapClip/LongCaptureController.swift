@@ -87,15 +87,6 @@ struct LongCapturePanelView: View {
     VStack(spacing: SnapClipDesign.spaceS) {
       Spacer(minLength: 0)
 
-      if let preview = model.preview {
-        Image(decorative: preview, scale: 2)
-          .resizable()
-          .aspectRatio(contentMode: .fit)
-          .frame(maxWidth: Self.previewSize.width, maxHeight: Self.previewSize.height)
-          .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
-          .accessibilityLabel("长截图预览，高 \(model.height) 像素")
-      }
-
       if let message = model.message {
         Text(message)
           .font(.system(size: 11, weight: .medium))
@@ -109,6 +100,15 @@ struct LongCapturePanelView: View {
               : SnapClipDesign.graphiteStrong.opacity(0.88),
             in: RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous)
           )
+      }
+
+      if let preview = model.preview {
+        Image(decorative: preview, scale: 2)
+          .resizable()
+          .aspectRatio(contentMode: .fit)
+          .frame(maxWidth: Self.previewSize.width, maxHeight: Self.previewSize.height)
+          .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
+          .accessibilityLabel("长截图预览，高 \(model.height) 像素")
       }
 
       HStack(spacing: 4) {

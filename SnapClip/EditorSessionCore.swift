@@ -28,7 +28,7 @@ protocol EditorSessionDelegate: AnyObject {
   /// Keeps the image and floats it on screen without touching the clipboard.
   /// `frame` is in AppKit screen points, nil when it has no place on screen.
   func editorDidRequestPin(_ output: EditorOutput, frame: CGRect?) -> EditorCommitResult
-  /// Continues an uncommitted capture in the editor window.
+  /// Keeps the image and opens it in the editor window, clipboard untouched.
   func editorDidRequestWindow(pngData: Data, capturedAt: Date) -> EditorCommitResult
 }
 
