@@ -1,5 +1,7 @@
 # SnapClip 自动更新脚本实施规格
 
+> 2026-12-24 更新：脚本现已打包进应用，由 `AppUpdater.swift` 通过 `--app-check` 与 `--app-install` 调用，实现应用内自动更新。下文“不在后台联网”“不修改 Swift/Xcode 工程”等限制只描述最初的脚本版本。
+
 ## 目标
 
 为已经安装在 `/Applications/SnapClip.app` 的用户提供一个可审计、可回滚的命令行更新入口。脚本自动发现 `Evan1u/SnapClip` 最新可用的 GitHub Release，下载 Apple Silicon ZIP，完成完整性与应用包校验后替换现有应用。
@@ -30,7 +32,7 @@
 
 1. 使用 GitHub Releases API 获取发布列表，而不是 `/releases/latest`；后者会忽略 SnapClip 当前使用的 Pre-release。按 API `Link` 头翻页，最多读取 10 页；HTTP 非成功、限流或数据不完整均安全失败。
 2. 忽略 Draft，正式版和 Pre-release 使用同一选择规则。只接受 `vMAJOR.MINOR.PATCH` tag，取三段数字语义上最高的版本，而不是依赖 API 返回顺序。
-3. 选中 tag `vX.Y.Z` 后，只接受唯一的 `SnapClip-vX.Y.Z-arm64.zip` 资产；没有或出现重名资产均失败。不自动安装 DMG，也不接受其他命名或架构。
+3. 选中 tag `vX.Y.Z` 后，只接受唯一的 `SnapClip-vX.Y.Z-arm64.zip` 资产；没有该资产的 Release（例如只发布 Windows 版）会被跳过，重名则失败。不自动安装 DMG，也不接受其他命名或架构。
 4. 从已安装应用的 `CFBundleShortVersionString` 读取本地版本。tag 去掉前导 `v` 后必须与应用版本完全相同。三段版本数字不允许无意义前导零，每段最多 9 位；比较时先比较字符串长度、再按字典序比较，避免 shell 整数溢出。
 5. 目标版本不高于本地版本时不替换。允许后续增加显式的 `--force`，但本次不提供隐式降级。
 

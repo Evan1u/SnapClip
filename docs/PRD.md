@@ -33,9 +33,9 @@ SnapClip 解决的是一个更窄的问题：让用户用接近系统截图的�
 
 - 滚动截图、录屏。
 - 截图文件库、跨设备同步或云端存储。
-- ChatGPT、图片搜索或任何网络请求。
+- ChatGPT、图片搜索或除应用更新以外的任何网络请求。
 - 多用户、账号、订阅、分析统计或崩溃上传。
-- 自动更新、Developer ID 公证或 Mac App Store 分发。
+- Developer ID 公证或 Mac App Store 分发。
 - Intel Mac 和 macOS 13 及以下版本。
 - 一次快捷键生成多个显示器截图。
 
@@ -340,7 +340,7 @@ SnapClip 不显示 Dock 图标。菜单栏图标使用 SF Symbol，并有可访�
 - 冻结帧与选区 PNG 只保存在内存中；会话取消、确认或关闭 overlay 时全部释放，不写临时文件。
 - 用户退出时取消新截图会话与 OCR Task，关闭全部 overlay panel，不保存晚到结果。
 - 历史仍只存在内存，不自动写入 Application Support、缓存或用户图片目录；只有用户明确点击“保存”时，所选 PNG 才会持久写入桌面。
-- 不访问网络、不收集日志到远端、不包含第三方 SDK。
+- 除检查和下载更新时访问 GitHub Release 外不访问网络（可关闭自动更新），不收集日志到远端、不包含第三方 SDK。
 - VisionKit 实况文本与 Vision OCR 均完全在本机处理，不新增系统权限、不上传图片，也不持久化空间分析结果。
 - 本地调试日志不得打印 OCR 全文或截图二进制内容。
 - 应用关闭 App Sandbox，面向个人自用签名直装；截图层使用 ScreenCaptureKit，不是 Mac App Store 架构。
