@@ -96,6 +96,22 @@ SnapClip 是一款面向 **Apple Silicon、macOS 14+** 的原生菜单栏截图�
 - 确认后才写剪贴板与历史，取消即全部丢弃。
 - 右键分层退出：先退出当前工具或取消图形选中；空闲选择状态下再次右键，取消截图。裁剪中右键返回编辑。
 
+### 长截图
+
+框选网页、聊天或文档后点“长截图”（或按 `L`），在选区里上下滚动，SnapClip 会边滚边拼：
+
+- 旁边实时显示已拼好的画面和尺寸，回车或“完成”后复制并进入历史，`Esc` 取消；
+- 固定的顶栏、底栏、侧栏和悬浮按钮只保留一份，往回滚也不会重复；
+- 滚得太快接不上时会提示往回滚一点，不会硬拼；最高 30000 像素。
+
+### 贴图
+
+点工具栏的图钉（或按 `P`），截图会按原位置钉在屏幕最前面，方便对照：
+
+- 拖动移动，滚轮缩放，`⌘`+滚轮调透明度，双击或 `Esc` 关闭；
+- `⌘C` 复制、`⌘S` 保存到桌面，右键有完整菜单；菜单栏可一次关闭全部贴图；
+- 贴图会进入历史，但不改剪贴板；历史里的截图也可以直接贴。
+
 ### 三项会话历史
 
 最新优先、最多三张；第 4 张自动淘汰最旧项。重启即清空，没有隐藏的持久化数据库。
@@ -184,7 +200,7 @@ open SnapClip.xcodeproj
 | 权限 | 用途 | SnapClip 不会做什么 |
 |---|---|---|
 | 辅助功能 | 运行期间接管 `⇧⌘3/4`，触发 SnapClip 并阻止系统重复截图 | 不记录其他按键，不修改系统快捷键偏好 |
-| 屏幕录制 | 通过 ScreenCaptureKit 读取屏幕并冻结画面 | 不录音、不持续录屏、不上传截图 |
+| 屏幕录制 | 通过 ScreenCaptureKit 读取屏幕并冻结画面；长截图期间连续读取选区 | 不录音、不在长截图以外持续录屏、不上传截图 |
 
 <details>
 <summary><strong>系统显示已授权，但截图仍被拒绝</strong></summary>
@@ -217,6 +233,7 @@ xcodebuild -project SnapClip.xcodeproj \
 |---|---|
 | 菜单与设置 | SwiftUI `MenuBarExtra(.window)` |
 | 截图 | ScreenCaptureKit 整屏冻结 + SnapClip 自有全屏选区/编辑 overlay |
+| 长截图 | ScreenCaptureKit 视频流 + 本机逐帧拼接 |
 | 编辑器 | AppKit `EditorCanvasView` + 共享 `EditorSessionCore` |
 | 图片内选字 | VisionKit `ImageAnalysisOverlayView` |
 | 整图 OCR | Vision |
