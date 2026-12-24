@@ -90,11 +90,11 @@ impl Image {
         Ok(Image::from_vec(info.width, info.height, bgra))
     }
 
-    /// Averages square blocks; the result has the same size as the input.
-    pub fn pixelated(&self, block: u32) -> Image {
+    /// Averages square blocks into one pixel each, rounding the size up.
+    pub fn blocks(&self, block: u32) -> Image {
         let block = block.max(1) as usize;
         let (w, h) = (self.w as usize, self.h as usize);
-        let mut out = vec![0u8; self.bgra.len()];
+        let mut out = Vec::with_capacity(w.div_ceil(block) * h.div_ceil(block) * 4);
         for by in (0..h).step_by(block) {
             let y1 = (by + block).min(h);
             for bx in (0..w).step_by(block) {
@@ -108,15 +108,21 @@ impl Image {
                     }
                 }
                 let n = ((y1 - by) * (x1 - bx)) as u32;
-                let avg = sum.map(|v| (v / n) as u8);
-                for y in by..y1 {
-                    for px in out[(y * w + bx) * 4..(y * w + x1) * 4].chunks_exact_mut(4) {
-                        px.copy_from_slice(&avg);
-                    }
-                }
+                out.extend(sum.map(|v| (v / n) as u8));
             }
         }
-        Image::from_vec(self.w, self.h, out)
+        Image::from_vec(w.div_ceil(block) as u32, h.div_ceil(block) as u32, out)
+    }
+
+    /// Thumbnail for lists. Very tall pictures show their beginning, because
+    /// all of it would shrink to a sliver.
+    pub fn preview(&self, max_w: u32, max_h: u32) -> Image {
+        let h = (self.w as u64 * max_h as u64 * 2 / max_w as u64).max(1) as u32;
+        if self.h > h * 2 {
+            self.crop(0, 0, self.w, h / 2).thumbnail(max_w, max_h)
+        } else {
+            self.thumbnail(max_w, max_h)
+        }
     }
 
     /// Box-filtered copy that fits in the given size. Never enlarges.
@@ -200,16 +206,19 @@ mod tests {
 
     #[test]
     fn pixelate_flattens_blocks() {
-        let x = gradient(30, 30, 255).pixelated(8);
-        assert_eq!(x.pixel(0, 0), x.pixel(7, 7));
-        assert_ne!(x.pixel(0, 0), x.pixel(8, 0));
-        assert_eq!(x.pixel(29, 29), x.pixel(24, 24));
+        let x = gradient(30, 30, 255).blocks(8);
+        assert_eq!((x.w, x.h), (4, 4));
+        assert_ne!(x.pixel(0, 0), x.pixel(1, 0));
+        let flat = Image::from_vec(9, 9, vec![7; 9 * 9 * 4]).blocks(8);
+        assert_eq!((flat.w, flat.h, flat.pixel(1, 1)), (2, 2, [7; 4]));
     }
 
     #[test]
     fn scaling() {
         let t = gradient(200, 100, 255).thumbnail(50, 50);
         assert_eq!((t.w, t.h), (50, 25));
+        let p = Image::new(100, 5000).preview(336, 210);
+        assert_eq!((p.w, p.h), (100, 62));
         let d = gradient(3, 2, 255).doubled();
         assert_eq!((d.w, d.h, d.pixel(0, 0)), (6, 4, [0, 0, 0, 255]));
     }

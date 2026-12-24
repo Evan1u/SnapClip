@@ -12,7 +12,7 @@ use crate::core::text_edit::{Motion, TextEdit};
 use crate::core::{layout, qr};
 use windows::core::*;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1HwndRenderTarget};
+use windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::UI::Input::Ime::*;
@@ -31,9 +31,9 @@ pub enum Origin {
 
 struct Target {
     rt: ID2D1HwndRenderTarget,
-    frame: ID2D1Bitmap,
+    frame: Tiles,
     /// Only when editing a history item.
-    src: Option<ID2D1Bitmap>,
+    src: Option<Tiles>,
     pix: Pixelated,
 }
 
@@ -69,6 +69,8 @@ pub struct Session {
 enum Btn {
     Tool(Tool),
     Undo,
+    Long,
+    Pin,
     Save,
     Cancel,
     Confirm,
@@ -184,14 +186,22 @@ impl Session {
         let k = sc.mon.scale;
         let (sw, sh) = (sc.frame.w as f32, sc.frame.h as f32);
         // Leave room for the toolbar and style bar.
-        let zoom = ((sw * 0.86) / img.w as f32).min((sh - 260.0 * k) / img.h as f32).clamp(0.02, 1.0);
+        let wide = ((sw * 0.86) / img.w as f32).min(1.0);
+        let fit = wide.min((sh - 260.0 * k) / img.h as f32);
+        // Long screenshots fill the width and scroll instead.
+        let zoom = if fit < wide * 0.4 { wide } else { fit }.max(0.02);
         let bounds = r(0.0, 0.0, img.w as f32, img.h as f32);
         let offset = p(
             ((sw - bounds.w * zoom) / 2.0).round(),
             ((sh - bounds.h * zoom) / 2.0 - 30.0 * k).max(12.0 * k).round(),
         );
+        let scrolls = bounds.h * zoom > sh;
         let ed = Editor::new(bounds, bounds, k / zoom, cx.style);
-        s.phase = Phase::Edit(Box::new(Edit::new(i, ed, img, Origin::Item(id), zoom, offset)));
+        let mut e = Edit::new(i, ed, img, Origin::Item(id), zoom, offset);
+        if scrolls {
+            e.status = Some(("滚轮可以上下移动长图".into(), false));
+        }
+        s.phase = Phase::Edit(Box::new(e));
         s.present(cx);
         Some(s)
     }
@@ -264,6 +274,25 @@ impl Session {
                 None
             }
         }
+    }
+
+    /// Where the current picture is on the desktop, and on which monitor.
+    pub fn on_desktop(&self) -> Option<(R, Monitor)> {
+        let Phase::Edit(e) = &self.phase else { return None };
+        let m = self.screens[e.screen].mon;
+        let b = e.view_rect(e.ed.crop).offset(m.rect.left as f32, m.rect.top as f32);
+        Some((b, m))
+    }
+
+    /// The area for a long screenshot, if one can start from here.
+    pub fn long_area(&self) -> Option<(RECT, Monitor, Stamp)> {
+        match &self.phase {
+            Phase::Edit(e) if e.can_go_long() => {}
+            _ => return None,
+        }
+        let (b, m) = self.on_desktop()?;
+        let rc = RECT { left: b.x as i32, top: b.y as i32, right: b.right() as i32, bottom: b.bottom() as i32 };
+        Some((rc, m, self.stamp))
     }
 
     pub fn untouched_item(&self) -> Option<u64> {
@@ -480,6 +509,10 @@ impl Session {
                 e.right_click(cx, hwnd);
             }
             WM_KEYDOWN => e.key(cx, hwnd, w.0 as u16),
+            WM_MOUSEWHEEL => {
+                let notches = (w.0 >> 16) as u16 as i16 as f32 / WHEEL_DELTA as f32;
+                e.scroll(notches * 120.0 * k, sc.frame.h as f32, k);
+            }
             WM_TIMER if w.0 == CARET_TIMER => e.caret_on = !e.caret_on,
             WM_CHAR => {
                 let t = e.text.as_mut()?;
@@ -536,9 +569,9 @@ impl Session {
         let (w, h) = (sc.frame.w, sc.frame.h);
         if sc.target.is_none() {
             let rt = cx.gfx.window_target(sc.hwnd, w, h, 96.0, true)?;
-            let frame = upload(&rt, &sc.frame, true)?;
+            let frame = Tiles::new(&rt, &sc.frame)?;
             let src = match &self.phase {
-                Phase::Edit(e) if e.screen == i && e.origin != Origin::New => Some(upload(&rt, &e.src, true)?),
+                Phase::Edit(e) if e.screen == i && e.origin != Origin::New => Some(Tiles::new(&rt, &e.src)?),
                 _ => None,
             };
             sc.target = Some(Target { rt, frame, src, pix: Pixelated::default() });
@@ -550,14 +583,14 @@ impl Session {
         unsafe { rt.BeginDraw() };
         let d = Painter::new(&cx.gfx, &rt)?;
         d.transform(scale_offset(1.0, 0.0, 0.0));
-        d.bitmap(&t.frame, screen, Some(screen));
+        d.tiles(&t.frame, screen, screen);
         match &mut self.phase {
             Phase::Select { drag, hover, .. } => {
                 d.rect(screen, 0, 0.28);
                 let dragged = drag.filter(|(m, a, b)| *m == i && a != b).map(|(_, a, b)| R::from_points(a, b));
                 let show = dragged.or(hover.filter(|h| h.0 == i).map(|h| h.1)).and_then(|b| b.intersect(screen));
                 if let Some(b) = show {
-                    d.clip(b, || d.bitmap(&t.frame, screen, Some(screen)));
+                    d.clip(b, || d.tiles(&t.frame, screen, screen));
                     d.dashed(b, ACCENT, 0.9, (1.5 * k).round());
                     let label = format!("{} × {}", b.w.round(), b.h.round());
                     let ty = ty(12.0 * k);
@@ -597,14 +630,18 @@ const TOOLS: [(Tool, &str, &str); 10] = [
     (Tool::Ocr, icons::OCR, "文字识别"),
     (Tool::Qr, icons::QR, "二维码识别"),
 ];
-const ACTIONS: [(Btn, &str, &str); 4] = [
+const ACTIONS: [(Btn, &str, &str); 6] = [
     (Btn::Undo, icons::UNDO, "撤销（Ctrl+Z，重做 Ctrl+Y）"),
+    (Btn::Long, icons::LONG, "长截图（L）"),
+    (Btn::Pin, icons::PIN, "贴在屏幕上（P）"),
     (Btn::Save, icons::SAVE, "保存到桌面（Ctrl+S）"),
     (Btn::Cancel, icons::CLOSE, "取消（Esc）"),
     (Btn::Confirm, icons::CHECK, "完成并复制（双击或回车）"),
 ];
-const BAR_W: f32 = 599.0;
+const BAR_W: f32 = 675.0;
 const BAR_H: f32 = 56.0;
+
+const NO_LONG: &str = "长截图要在标注之前开始，历史图片不支持";
 
 impl Edit {
     fn new(screen: usize, ed: Editor, src: Image, origin: Origin, zoom: f32, offset: P) -> Edit {
@@ -643,6 +680,24 @@ impl Edit {
         r(o.x, o.y, b.w * self.zoom, b.h * self.zoom)
     }
 
+    /// Only a fresh selection is still on the live screen, and annotations
+    /// would have nothing to stick to.
+    fn can_go_long(&self) -> bool {
+        self.origin == Origin::New && self.ed.annotations.is_empty() && self.text.is_none() && self.ed.crop_draft.is_none()
+    }
+
+    /// Moves a picture that is taller than the screen.
+    fn scroll(&mut self, dy: f32, screen: f32, k: f32) {
+        let height = self.ed.bounds.h * self.zoom;
+        if self.origin == Origin::New || height <= screen || self.ed.gesture.is_some() || self.text.is_some() {
+            return;
+        }
+        // The end can be pulled up far enough to clear the toolbar.
+        let end = screen - height - 180.0 * k;
+        self.offset.y = (self.offset.y + dy).clamp(end, 12.0 * k).round();
+        self.status = None;
+    }
+
     /// Grab radius for handles, in model units.
     fn grab(&self, k: f32) -> f32 {
         8.0 * k / self.zoom
@@ -655,6 +710,7 @@ impl Edit {
     fn enabled(&self, b: Btn) -> bool {
         match b {
             Btn::Undo => self.ed.can_undo(),
+            Btn::Long => self.can_go_long(),
             Btn::CopySelected => self.word_sel.is_some(),
             Btn::CopyAll => !self.words.is_empty(),
             _ => true,
@@ -856,6 +912,8 @@ impl Edit {
         match b {
             Btn::Tool(t) => self.switch(cx, hwnd, t),
             Btn::Undo => self.undo(cx, hwnd, false),
+            Btn::Long => cx.cmds.push(Cmd::Long),
+            Btn::Pin => cx.cmds.push(Cmd::Pin),
             Btn::Save => cx.cmds.push(Cmd::SaveEdit),
             Btn::Cancel => cx.cmds.push(Cmd::EndSession),
             Btn::Confirm => cx.cmds.push(Cmd::Confirm),
@@ -1167,6 +1225,14 @@ impl Edit {
             VK_RETURN if self.ed.crop_draft.is_some() => self.ed.set_tool(Tool::Select),
             VK_RETURN => cx.cmds.push(Cmd::Confirm),
             VK_DELETE | VK_BACK => self.ed.delete_selected(),
+            VK_P if !ctrl => cx.cmds.push(Cmd::Pin),
+            VK_L if !ctrl => {
+                if self.can_go_long() {
+                    cx.cmds.push(Cmd::Long);
+                } else {
+                    self.status = Some((NO_LONG.into(), false));
+                }
+            }
             VK_A if ctrl && !self.words.is_empty() => self.word_sel = Some((0, self.words.len() - 1)),
             VK_C if ctrl && self.word_sel.is_some() => self.copy_words(cx),
             VK_C if ctrl && self.ed.tool != Tool::Ocr => cx.cmds.push(Cmd::Confirm),
@@ -1186,11 +1252,11 @@ impl Edit {
         let full = self.view_rect(self.ed.bounds);
         let bmp = t.src.as_ref().unwrap_or(&t.frame);
         if cropping.is_some() && t.src.is_some() {
-            d.bitmap(bmp, full, None);
+            d.tiles(bmp, full, self.ed.bounds);
             d.rect(full, 0, 0.45);
         }
         let from = cropping.unwrap_or(self.ed.crop);
-        d.bitmap(bmp, area, Some(from));
+        d.tiles(bmp, area, from);
 
         // The canvas proper: everything that will be exported.
         let hide = self.text.as_ref().and_then(|t| t.id);
@@ -1240,7 +1306,9 @@ impl Edit {
 
         d.transform(scale_offset(k, 0.0, 0.0));
         let dip = |b: R| r(b.x / k, b.y / k, b.w / k, b.h / k);
-        self.paint_bars(cx, d, dip(area), dip(screen));
+        // The visible part decides where the toolbar goes.
+        let seen = area.intersect(screen).unwrap_or(area);
+        self.paint_bars(cx, d, dip(seen), dip(screen));
         for (b, _) in &mut self.hits {
             *b = r(b.x * k, b.y * k, b.w * k, b.h * k);
         }
@@ -1365,7 +1433,7 @@ impl Edit {
             let (ink, alpha) = if main { (WHITE, 1.0) } else { (fg, if on { 0.85 } else { 0.28 }) };
             d.icon(icon, r(c.x - 9.5, c.y - 9.5, 19.0, 19.0), ink, alpha, 1.8);
             if self.hover == Some(btn) {
-                tip = Some((b, name));
+                tip = Some((b, if btn == Btn::Long && !on { NO_LONG } else { name }));
             }
             self.hits.push((b, btn));
             x += 38.0;

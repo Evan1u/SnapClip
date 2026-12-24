@@ -22,7 +22,37 @@ fn engine() -> Option<OcrEngine> {
 }
 
 /// Blocking; call from a worker thread. Rectangles are in image pixels.
+///
+/// Long screenshots go through in overlapping bands, since the engine limits
+/// the image size and would otherwise get an unreadably small copy.
 pub fn recognize(img: &Image) -> std::result::Result<Vec<Word>, String> {
+    const BAND: u32 = 2000;
+    const OVERLAP: u32 = 80;
+    let mut lines = Vec::new();
+    let mut y = 0;
+    while y < img.h {
+        // A short rest joins the last band.
+        let end = if img.h - y < BAND * 3 / 2 { img.h } else { y + BAND };
+        let (from, to) = (y.saturating_sub(OVERLAP), (end + OVERLAP).min(img.h));
+        let part = if to - from == img.h { img.clone() } else { img.crop(0, from, img.w, to - from) };
+        for mut line in read(&part)? {
+            line.iter_mut().for_each(|w| w.rect.y += from as f32);
+            // Lines in an overlap are seen twice; one band owns each of them.
+            let c = line.iter().map(|w| w.rect.center().y).sum::<f32>() / line.len().max(1) as f32;
+            if c >= y as f32 && c < end as f32 {
+                lines.push(line);
+            }
+        }
+        y = end;
+    }
+    let words = order_lines(lines);
+    if words.is_empty() {
+        return Err("未识别到文字".into());
+    }
+    Ok(words)
+}
+
+fn read(img: &Image) -> std::result::Result<Vec<Vec<Word>>, String> {
     let engine = engine().ok_or("系统没有安装 OCR 语言包，请在 Windows 设置的“语言”里为中文添加“光学字符识别”。")?;
     let max = OcrEngine::MaxImageDimension().unwrap_or(4096);
     // The engine misses text below roughly 15 px, common at 100% scaling.
@@ -57,9 +87,5 @@ pub fn recognize(img: &Image) -> std::result::Result<Vec<Word>, String> {
         }
         Ok(lines)
     };
-    let words = order_lines(run().map_err(|e| format!("识别失败：{}", e.message()))?);
-    if words.is_empty() {
-        return Err("未识别到文字".into());
-    }
-    Ok(words)
+    run().map_err(|e| format!("识别失败：{}", e.message()))
 }

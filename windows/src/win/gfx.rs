@@ -289,10 +289,25 @@ impl Gfx {
 
     /// Composites annotations onto the cropped source at full resolution.
     pub fn export(&self, src: &Image, crop: R, notes: &[Annotation]) -> Result<Image> {
-        let out = src.crop(crop.x as u32, crop.y as u32, crop.w as u32, crop.h as u32);
         if notes.is_empty() {
-            return Ok(out);
+            return Ok(src.crop(crop.x as u32, crop.y as u32, crop.w as u32, crop.h as u32));
         }
+        if crop.h <= TILE as f32 {
+            return self.export_band(src, crop, notes);
+        }
+        // Render targets are limited in size, long screenshots are not.
+        let mut px = Vec::with_capacity((crop.w * crop.h) as usize * 4);
+        let mut y = 0.0;
+        while y < crop.h {
+            let band = r(crop.x, crop.y + y, crop.w, (crop.h - y).min(TILE as f32));
+            px.extend_from_slice(&self.export_band(src, band, notes)?.bgra);
+            y += band.h;
+        }
+        Ok(Image::from_vec(crop.w as u32, crop.h as u32, px))
+    }
+
+    fn export_band(&self, src: &Image, crop: R, notes: &[Annotation]) -> Result<Image> {
+        let out = src.crop(crop.x as u32, crop.y as u32, crop.w as u32, crop.h as u32);
         unsafe {
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let bmp = wic.CreateBitmap(out.w, out.h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
@@ -341,6 +356,29 @@ pub fn upload(rt: &ID2D1RenderTarget, img: &Image, opaque: bool) -> Result<ID2D1
             img.stride() as u32,
             &props,
         )
+    }
+}
+
+/// Rows per bitmap. Direct2D refuses bitmaps taller than 8192 or 16384 pixels.
+const TILE: u32 = 4096;
+
+/// An image of any height on the render target.
+pub struct Tiles(Vec<(R, ID2D1Bitmap)>);
+
+impl Tiles {
+    pub fn new(rt: &ID2D1RenderTarget, img: &Image) -> Result<Tiles> {
+        if img.h <= TILE {
+            let b = r(0.0, 0.0, img.w as f32, img.h as f32);
+            return Ok(Tiles(vec![(b, upload(rt, img, true)?)]));
+        }
+        (0..img.h)
+            .step_by(TILE as usize)
+            .map(|y| {
+                let h = TILE.min(img.h - y);
+                Ok((r(0.0, y as f32, img.w as f32, h as f32), upload(rt, &img.crop(0, y, img.w, h), true)?))
+            })
+            .collect::<Result<_>>()
+            .map(Tiles)
     }
 }
 
@@ -442,6 +480,23 @@ impl<'a> Painter<'a> {
         unsafe {
             self.rt.DrawBitmap(bmp, Some(&to), 1.0, mode, from.as_ref().map(|f| f as *const _));
         }
+    }
+
+    /// Draws part of a tiled image. `from` must lie inside it.
+    pub fn tiles(&self, t: &Tiles, to: R, from: R) {
+        let (kx, ky) = (to.w / from.w, to.h / from.h);
+        // Soft edges would show up as seams between tiles.
+        let old = unsafe { self.rt.GetAntialiasMode() };
+        if t.0.len() > 1 {
+            unsafe { self.rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED) };
+        }
+        for (b, bmp) in &t.0 {
+            if let Some(c) = b.intersect(from) {
+                let dst = r(to.x + (c.x - from.x) * kx, to.y + (c.y - from.y) * ky, c.w * kx, c.h * ky);
+                self.bitmap(bmp, dst, Some(c.offset(-b.x, -b.y)));
+            }
+        }
+        unsafe { self.rt.SetAntialiasMode(old) };
     }
 
     pub fn image(&self, img: &Image, to: R, from: Option<R>, opaque: bool) {
@@ -553,8 +608,14 @@ impl<'a> Painter<'a> {
         if let Some(b) = pix.0.get(&block) {
             return Ok(b.clone());
         }
-        let bmp = upload(self.rt, &src.pixelated(block), true)?;
-        let b = unsafe { self.rt.CreateBitmapBrush(&bmp, None, None)? };
+        let bmp = upload(self.rt, &src.blocks(block), true)?;
+        let look = D2D1_BITMAP_BRUSH_PROPERTIES {
+            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+        };
+        let place = D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: scale_offset(block as f32, 0.0, 0.0) };
+        let b = unsafe { self.rt.CreateBitmapBrush(&bmp, Some(&look), Some(&place))? };
         pix.0.insert(block, b.clone());
         Ok(b)
     }

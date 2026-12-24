@@ -17,6 +17,7 @@ use windows::Win32::System::Memory::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -67,6 +68,17 @@ fn monitor_info(h: HMONITOR) -> Option<Monitor> {
         scale: dx as f32 / 96.0,
         primary: mi.dwFlags & MONITORINFOF_PRIMARY != 0,
     })
+}
+
+pub fn scale_at(hwnd: HWND) -> f32 {
+    unsafe { GetDpiForWindow(hwnd).max(96) as f32 / 96.0 }
+}
+
+/// Turns the mouse wheel; negative notches scroll down.
+pub fn wheel(notches: i32) {
+    let mi = MOUSEINPUT { mouseData: (notches * WHEEL_DELTA as i32) as u32, dwFlags: MOUSEEVENTF_WHEEL, ..Default::default() };
+    let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } };
+    unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
 }
 
 pub fn monitor_at(pt: POINT) -> Option<Monitor> {
@@ -150,7 +162,7 @@ pub fn capture(rc: RECT) -> Option<Image> {
     }
 }
 
-fn dib_header(w: i32, h: i32) -> BITMAPINFOHEADER {
+pub fn dib_header(w: i32, h: i32) -> BITMAPINFOHEADER {
     BITMAPINFOHEADER {
         biSize: size_of::<BITMAPINFOHEADER>() as u32,
         biWidth: w,
@@ -354,22 +366,32 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Second value is true on the very first launch.
+    /// Second value asks for the settings to be written back.
     pub fn load() -> (Settings, bool) {
         let d = Settings::default();
         let key = |n| read_dword(KEY, n).and_then(Hotkey::unpack);
-        let s = Settings {
+        let mut s = Settings {
             region: key(w!("HotkeyRegion")).unwrap_or(d.region),
             screen: key(w!("HotkeyScreen")).unwrap_or(d.screen),
             sound: read_dword(KEY, w!("Sound")).unwrap_or(1) != 0,
         };
-        (s, read_dword(KEY, w!("Sound")).is_none())
+        // The first test build stored its defaults. Move on from them once.
+        if read_dword(KEY, w!("Version")).is_none() {
+            if s.region == Hotkey::OLD_REGION {
+                s.region = d.region;
+            }
+            if s.screen == Hotkey::OLD_SCREEN {
+                s.screen = d.screen;
+            }
+        }
+        (s, read_dword(KEY, w!("Version")).is_none())
     }
 
     pub fn save(&self) {
         write_dword(w!("HotkeyRegion"), self.region.pack());
         write_dword(w!("HotkeyScreen"), self.screen.pack());
         write_dword(w!("Sound"), self.sound as u32);
+        write_dword(w!("Version"), 2);
     }
 }
 

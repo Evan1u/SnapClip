@@ -7,4 +7,5 @@ pub mod image;
 pub mod layout;
 pub mod ocr;
 pub mod qr;
+pub mod stitch;
 pub mod text_edit;

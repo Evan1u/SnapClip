@@ -29,6 +29,21 @@ pub fn badge(selection: R, screen: R, w: f32, h: f32) -> R {
     r(selection.x, y, w, h).shifted_into(screen.inset(2.0))
 }
 
+/// To the right of the area if there is room, else to the left, else inside
+/// its right edge. The flag tells whether it covers part of the area.
+pub fn beside(area: R, screen: R, w: f32, h: f32, gap: f32) -> (R, bool) {
+    let x = if area.right() + gap + w <= screen.right() {
+        area.right() + gap
+    } else if area.x - gap - w >= screen.x {
+        area.x - gap - w
+    } else {
+        area.right() - gap - w
+    };
+    let b = r(x, area.y, w, h).shifted_into(screen);
+    let b = r(b.x.round(), b.y.round(), b.w.round(), b.h.round());
+    (b, b.intersect(area).is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -39,6 +54,14 @@ mod tests {
         assert_eq!(toolbar(r(800.0, 200.0, 300.0, 200.0), S, 600.0, 60.0), r(650.0, 412.0, 600.0, 60.0));
         assert_eq!(toolbar(r(800.0, 700.0, 300.0, 370.0), S, 600.0, 60.0).y, 628.0);
         assert_eq!(toolbar(S, S, 600.0, 60.0), r(660.0, 1008.0, 600.0, 60.0));
+    }
+
+    #[test]
+    fn beside_avoids_the_area() {
+        let at = |a: R| beside(a, S, 200.0, 300.0, 10.0);
+        assert_eq!(at(r(100.0, 50.0, 800.0, 600.0)), (r(910.0, 50.0, 200.0, 300.0), false));
+        assert_eq!(at(r(900.0, 900.0, 1000.0, 100.0)), (r(690.0, 780.0, 200.0, 300.0), false));
+        assert_eq!(at(S), (r(1710.0, 0.0, 200.0, 300.0), true));
     }
 
     #[test]

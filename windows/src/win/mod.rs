@@ -6,9 +6,11 @@
 
 pub mod gfx;
 mod icons;
+mod long;
 pub mod ocr;
 mod overlay;
 mod panel;
+mod pin;
 pub mod sys;
 
 use crate::core::editor::{Color, Style};
@@ -17,8 +19,10 @@ use crate::core::image::Image;
 use crate::core::ocr::Word;
 use crate::core::qr;
 use gfx::Gfx;
+use long::Long;
 use overlay::{Origin, Session};
 use panel::{Panel, Prefs};
+use pin::Pin;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
@@ -40,11 +44,16 @@ const WM_REPAINT: u32 = WM_APP + 3;
 const WM_SHOW_PANEL: u32 = WM_APP + 4;
 const MAIN_CLASS: PCWSTR = w!("SnapClipMain");
 const WINDOW_CLASS: PCWSTR = w!("SnapClipWindow");
+/// Only registered during a long screenshot.
+const HOTKEY_DONE: usize = 3;
+const HOTKEY_CANCEL: usize = 4;
 const THUMB: (u32, u32) = (336, 210);
 
 /// Results sent back from worker threads.
 enum Event {
-    Encoded { origin: Origin, stamp: Stamp, png: std::result::Result<Vec<u8>, String>, dib: Vec<u8>, thumb: Image },
+    Encoded { origin: Origin, stamp: Stamp, copy: bool, png: std::result::Result<Vec<u8>, String>, dib: Vec<u8>, thumb: Image },
+    PinCopied { pin: isize, png: std::result::Result<Vec<u8>, String>, dib: Vec<u8> },
+    PinSaved { pin: isize, result: std::result::Result<String, String> },
     Saved { result: std::result::Result<String, String>, in_editor: bool },
     ItemOcr { id: u64, revision: u32, result: std::result::Result<Vec<Word>, String> },
     EditOcr { gen: u64, result: std::result::Result<Vec<Word>, String> },
@@ -63,6 +72,7 @@ fn post(e: Event) {
 /// Work that runs a nested message loop.
 enum Modal {
     TrayMenu,
+    PinMenu(HWND),
     PickColor { owner: HWND, initial: Color },
 }
 
@@ -71,6 +81,15 @@ enum Cmd {
     Capture { full: bool },
     EndSession,
     Confirm,
+    Pin,
+    Long,
+    LongDone,
+    LongCancel,
+    PinCopy(HWND),
+    PinSave(HWND),
+    PinReset(HWND),
+    PinClose(HWND),
+    PinCloseAll,
     SaveEdit,
     EditOcr,
     EditQr,
@@ -90,6 +109,7 @@ enum Cmd {
 #[derive(Clone, Copy, PartialEq)]
 enum ItemCmd {
     Copy,
+    Pin,
     Edit,
     Ocr,
     Save,
@@ -115,6 +135,8 @@ struct App {
     cx: Ctx,
     history: History,
     session: Option<Session>,
+    long: Option<Long>,
+    pins: Vec<Pin>,
     panel: Panel,
     prefs: Option<Prefs>,
     taskbar_created: u32,
@@ -218,6 +240,8 @@ fn start() -> Result<()> {
             },
             history: History::default(),
             session: None,
+            long: None,
+            pins: Vec::new(),
             panel: Panel::default(),
             prefs: None,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -226,6 +250,10 @@ fn start() -> Result<()> {
         };
         app.register_hotkeys();
         app.tray(NIM_ADD);
+        // A silent failure here would look like a broken program.
+        if let Some(e) = app.cx.hotkey_error.clone() {
+            app.notify(&e, true);
+        }
         if first_run {
             settings.save();
         }
@@ -283,6 +311,7 @@ fn run_modal() {
     while let Some(m) = with_app(|a| a.cx.modal.pop()).flatten() {
         match m {
             Modal::TrayMenu => tray_menu(),
+            Modal::PinMenu(hwnd) => pin_menu(hwnd),
             Modal::PickColor { owner, initial } => {
                 let (r, g, b) = initial.rgb();
                 let mut custom = [COLORREF(0xFFFFFF); 16];
@@ -311,8 +340,8 @@ fn run_modal() {
 fn tray_menu() {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        let Some((main, region, screen)) =
-            with_app(|a| (a.cx.main, a.cx.settings.region.display(), a.cx.settings.screen.display()))
+        let Some((main, region, screen, pins)) =
+            with_app(|a| (a.cx.main, a.cx.settings.region.display(), a.cx.settings.screen.display(), a.pins.len()))
         else {
             return;
         };
@@ -322,6 +351,9 @@ fn tray_menu() {
         };
         item(1, &format!("截取选区或窗口\t{region}"));
         item(2, &format!("截取主显示器\t{screen}"));
+        if pins > 0 {
+            item(5, &format!("关闭全部贴图（{pins}）"));
+        }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         item(3, "设置…");
         item(4, "退出 SnapClip");
@@ -337,6 +369,37 @@ fn tray_menu() {
                 2 => Some(Cmd::Capture { full: true }),
                 3 => Some(Cmd::ShowPrefs),
                 4 => Some(Cmd::Quit),
+                5 => Some(Cmd::PinCloseAll),
+                _ => None,
+            })
+        });
+    }
+}
+
+fn pin_menu(hwnd: HWND) {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        let item = |id: usize, s: PCWSTR| {
+            let _ = AppendMenuW(menu, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, s);
+        };
+        item(1, w!("复制\tCtrl+C"));
+        item(2, w!("保存到桌面\tCtrl+S"));
+        item(3, w!("恢复原始大小"));
+        item(0, w!(""));
+        item(4, w!("关闭\tEsc"));
+        item(5, w!("关闭全部贴图"));
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd);
+        let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
+        let _ = DestroyMenu(menu);
+        with_app(|a| {
+            a.cx.cmds.extend(match id.0 {
+                1 => Some(Cmd::PinCopy(hwnd)),
+                2 => Some(Cmd::PinSave(hwnd)),
+                3 => Some(Cmd::PinReset(hwnd)),
+                4 => Some(Cmd::PinClose(hwnd)),
+                5 => Some(Cmd::PinCloseAll),
                 _ => None,
             })
         });
@@ -357,6 +420,12 @@ impl App {
                 return s.handle(&mut self.cx, i, msg, w, l);
             }
         }
+        if let Some(s) = self.long.as_mut().filter(|s| s.is(hwnd)) {
+            return s.handle(&mut self.cx, hwnd, msg, w, l);
+        }
+        if let Some(pin) = self.pins.iter_mut().find(|p| p.hwnd == hwnd) {
+            return pin.handle(&mut self.cx, msg, w, l);
+        }
         if self.panel.is(hwnd) {
             return self.panel.handle(&mut self.cx, &self.history, msg, w, l);
         }
@@ -374,7 +443,11 @@ impl App {
 
     fn handle_main(&mut self, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_HOTKEY => self.cx.cmds.push(Cmd::Capture { full: w.0 == 2 }),
+            WM_HOTKEY => self.cx.cmds.push(match w.0 {
+                HOTKEY_DONE => Cmd::LongDone,
+                HOTKEY_CANCEL => Cmd::LongCancel,
+                n => Cmd::Capture { full: n == 2 },
+            }),
             WM_EVENT => {
                 let events = std::mem::take(&mut *EVENTS.lock().unwrap());
                 for e in events {
@@ -383,16 +456,16 @@ impl App {
             }
             WM_TRAY => match l.0 as u32 & 0xFFFF {
                 WM_LBUTTONUP => {
-                    if self.session.is_none() {
+                    if self.idle() {
                         self.cx.autostart = sys::autostart();
                         self.panel.toggle(&mut self.cx, &self.history);
                     }
                 }
-                WM_RBUTTONUP if self.session.is_none() => self.cx.modal.push(Modal::TrayMenu),
+                WM_RBUTTONUP if self.idle() => self.cx.modal.push(Modal::TrayMenu),
                 _ => return None,
             },
             WM_SHOW_PANEL => {
-                if self.session.is_none() {
+                if self.idle() {
                     self.panel.show(&mut self.cx, &self.history);
                 }
             }
@@ -403,8 +476,9 @@ impl App {
             }
             // Frozen frames no longer match the screens.
             WM_DISPLAYCHANGE => {
-                if self.session.is_some() {
+                if !self.idle() {
                     self.end_session();
+                    self.end_long();
                     self.notify("显示器设置已变化，请重试。", true);
                 }
             }
@@ -428,6 +502,34 @@ impl App {
             Cmd::Capture { full } => self.capture(full),
             Cmd::EndSession => self.end_session(),
             Cmd::Confirm => self.confirm(),
+            Cmd::Pin => self.pin_session(),
+            Cmd::Long => self.start_long(),
+            Cmd::LongCancel => self.end_long(),
+            Cmd::LongDone => {
+                if let Some(long) = self.long.take() {
+                    self.release_long_keys();
+                    let (img, stamp) = long.finish();
+                    self.keep(img, Origin::New, stamp, true);
+                }
+            }
+            Cmd::PinCopy(h) => {
+                if let Some(pin) = self.pins.iter().find(|p| p.hwnd == h) {
+                    let (img, pin) = (pin.img.clone(), h.0 as isize);
+                    std::thread::spawn(move || post(Event::PinCopied { pin, png: img.to_png(), dib: sys::to_dib(&img) }));
+                }
+            }
+            Cmd::PinSave(h) => {
+                if let Some(pin) = self.pins.iter().find(|p| p.hwnd == h) {
+                    let (img, stamp, pin) = (pin.img.clone(), pin.stamp, h.0 as isize);
+                    std::thread::spawn(move || {
+                        let result = img.to_png().and_then(|png| save_to_desktop(&png, stamp));
+                        post(Event::PinSaved { pin, result });
+                    });
+                }
+            }
+            Cmd::PinReset(h) => self.pins.iter_mut().filter(|p| p.hwnd == h).for_each(Pin::reset),
+            Cmd::PinClose(h) => self.pins.retain(|p| p.hwnd != h),
+            Cmd::PinCloseAll => self.pins.clear(),
             Cmd::SaveEdit => {
                 if let Some((img, _, stamp)) = self.session.as_mut().and_then(|s| s.finish(&mut self.cx)) {
                     self.edit_status("正在保存…", false);
@@ -482,6 +584,8 @@ impl App {
             }
             Cmd::Quit => {
                 self.end_session();
+                self.end_long();
+                self.pins.clear();
                 self.unregister_hotkeys();
                 unsafe { PostQuitMessage(0) };
             }
@@ -523,8 +627,13 @@ impl App {
 
     // MARK: capture
 
+    /// No capture of any kind is going on.
+    fn idle(&self) -> bool {
+        self.session.is_none() && self.long.is_none()
+    }
+
     fn capture(&mut self, full: bool) {
-        if self.session.is_some() {
+        if !self.idle() {
             return;
         }
         self.panel.hide_before_capture();
@@ -548,27 +657,88 @@ impl App {
         if let Some(id) = untouched {
             return self.item_command(id, ItemCmd::Copy);
         }
+        self.keep(img, origin, stamp, true);
+    }
+
+    /// Adds a finished picture to the history and usually to the clipboard.
+    fn keep(&self, img: Image, origin: Origin, stamp: Stamp, copy: bool) {
         std::thread::spawn(move || {
-            let dib = sys::to_dib(&img);
-            let thumb = img.thumbnail(THUMB.0, THUMB.1);
-            post(Event::Encoded { origin, stamp, png: img.to_png(), dib, thumb });
+            let dib = if copy { sys::to_dib(&img) } else { Vec::new() };
+            let thumb = img.preview(THUMB.0, THUMB.1);
+            post(Event::Encoded { origin, stamp, copy, png: img.to_png(), dib, thumb });
         });
+    }
+
+    fn pin_session(&mut self) {
+        let Some(s) = &mut self.session else { return };
+        let untouched = s.untouched_item().is_some();
+        let Some((img, origin, stamp)) = s.finish(&mut self.cx) else { return };
+        let Some((mut at, mon)) = s.on_desktop() else { return };
+        self.end_session();
+        if at.h > sys::rect_of(mon.rect).h {
+            at = pin::centered(&img, &mon);
+        }
+        if !untouched {
+            self.keep(img.clone(), origin, stamp, false);
+        }
+        self.add_pin(img, at, stamp);
+    }
+
+    fn add_pin(&mut self, img: Image, at: crate::core::geom::R, stamp: Stamp) {
+        match Pin::open(img, at, stamp) {
+            Some(p) => self.pins.push(p),
+            None => self.notify("无法创建贴图窗口。", true),
+        }
+    }
+
+    fn start_long(&mut self) {
+        let Some(s) = &mut self.session else { return };
+        let Some((area, mon, stamp)) = s.long_area() else { return };
+        let Some((first, ..)) = s.finish(&mut self.cx) else { return };
+        self.end_session();
+        // Wait until the frozen picture has left the screen.
+        for _ in 0..3 {
+            let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+        }
+        self.long = Long::start(first, area, &mon, stamp);
+        if self.long.is_none() {
+            return self.notify("无法开始长截图，请重试。", true);
+        }
+        // The keyboard stays with the scrolled window, so borrow two keys.
+        unsafe {
+            let _ = RegisterHotKey(Some(self.cx.main), HOTKEY_DONE as i32, MOD_NOREPEAT, VK_RETURN.0 as u32);
+            let _ = RegisterHotKey(Some(self.cx.main), HOTKEY_CANCEL as i32, MOD_NOREPEAT, VK_ESCAPE.0 as u32);
+        }
+    }
+
+    fn end_long(&mut self) {
+        if self.long.take().is_some() {
+            self.release_long_keys();
+        }
+    }
+
+    fn release_long_keys(&self) {
+        unsafe {
+            let _ = UnregisterHotKey(Some(self.cx.main), HOTKEY_DONE as i32);
+            let _ = UnregisterHotKey(Some(self.cx.main), HOTKEY_CANCEL as i32);
+        }
     }
 
     fn on_event(&mut self, e: Event) {
         match e {
-            Event::Encoded { origin, stamp, png, dib, thumb } => {
+            Event::Encoded { origin, stamp, copy, png, dib, thumb } => {
                 let png = match png {
                     Ok(p) => p,
                     Err(e) => return self.notify(&format!("无法生成截图：{e}"), true),
                 };
-                let copied = sys::copy_image(self.cx.main, &png, &dib);
+                let copied = if copy { sys::copy_image(self.cx.main, &png, &dib) } else { Ok(()) };
                 // Keep the shot even if copying failed, so it can be retried.
                 let replaced = matches!(origin, Origin::Item(id) if self.history.replace(id, png.clone(), thumb.clone()));
                 if !replaced {
                     self.history.insert(png, thumb, stamp);
                 }
                 match copied {
+                    Ok(()) if !copy => self.set_status("已贴在屏幕上", false),
                     Ok(()) => {
                         if self.cx.settings.sound {
                             sys::play_shutter();
@@ -578,6 +748,14 @@ impl App {
                     Err(_) => self.notify("截图没能写入剪贴板，可在面板里点缩略图重试。", true),
                 }
             }
+            Event::PinCopied { pin, png, dib } => {
+                let done = png.is_ok_and(|png| sys::copy_image(self.cx.main, &png, &dib).is_ok());
+                self.tell_pin(pin, if done { "已复制" } else { "复制失败，请重试" });
+            }
+            Event::PinSaved { pin, result } => match result {
+                Ok(_) => self.tell_pin(pin, "已保存到桌面"),
+                Err(e) => self.notify(&format!("保存失败：{e}"), true),
+            },
             Event::Saved { result, in_editor } => {
                 self.saving = false;
                 let (msg, err) = match result {
@@ -632,6 +810,18 @@ impl App {
                     .is_ok_and(|img| sys::copy_image(self.cx.main, &item.png, &sys::to_dib(&img)).is_ok());
                 self.set_status(if done { "已复制截图" } else { "无法写入剪贴板，请重试。" }, !done);
             }
+            ItemCmd::Pin => {
+                self.panel.hide();
+                let mut c = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut c) };
+                match (Image::from_png(&item.png), sys::monitor_at(c)) {
+                    (Ok(img), Some(m)) => {
+                        let at = pin::centered(&img, &m);
+                        self.add_pin(img, at, item.captured_at);
+                    }
+                    _ => self.notify("无法读取这张截图。", true),
+                }
+            }
             ItemCmd::Edit => {
                 self.panel.hide_before_capture();
                 self.session = Image::from_png(&item.png)
@@ -676,6 +866,12 @@ impl App {
     }
 
     // MARK: feedback
+
+    fn tell_pin(&mut self, pin: isize, msg: &str) {
+        if let Some(p) = self.pins.iter_mut().find(|p| p.hwnd.0 as isize == pin) {
+            p.say(msg);
+        }
+    }
 
     fn set_status(&mut self, msg: &str, error: bool) {
         self.cx.status = (msg.to_string(), error);
@@ -769,7 +965,7 @@ impl App {
             .collect();
         let was = self.cx.hotkey_error.take();
         if !failed.is_empty() {
-            let msg = format!("快捷键 {} 已被其他程序占用，请换一组。", failed.join("、"));
+            let msg = format!("快捷键 {} 已被其他程序（比如飞书、微信）占用，请在设置里换一组，或在那个程序里改掉。", failed.join("、"));
             self.cx.status = (msg.clone(), true);
             self.cx.hotkey_error = Some(msg);
         } else if was.is_some() {

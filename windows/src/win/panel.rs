@@ -21,14 +21,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-struct Theme {
-    bg: u32,
-    surface: u32,
-    porcelain: u32,
-    text: u32,
-    dim: u32,
-    line: u32,
-    strong: u32,
+pub(super) struct Theme {
+    pub bg: u32,
+    pub surface: u32,
+    pub porcelain: u32,
+    pub text: u32,
+    pub dim: u32,
+    pub line: u32,
+    pub strong: u32,
 }
 
 const LIGHT: Theme = Theme {
@@ -50,7 +50,7 @@ const DARK: Theme = Theme {
     strong: 0xFF9A84,
 };
 
-fn theme(cx: &Ctx) -> &'static Theme {
+pub(super) fn theme(cx: &Ctx) -> &'static Theme {
     if cx.dark {
         &DARK
     } else {
@@ -78,7 +78,7 @@ fn draw_brand(d: &Painter, t: &Theme, b: R) {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hit {
+pub(super) enum Hit {
     Region,
     Screen,
     Clear,
@@ -90,14 +90,17 @@ enum Hit {
     Sound,
     Autostart,
     Restore,
+    LongAuto,
+    LongCancel,
+    LongDone,
 }
 
 /// A software-rendered window with hover and click tracking.
-struct View {
-    hwnd: HWND,
+pub(super) struct View {
+    pub hwnd: HWND,
     rt: Option<ID2D1HwndRenderTarget>,
     hits: Vec<(R, Hit)>,
-    hover: Option<Hit>,
+    pub hover: Option<Hit>,
     down: Option<Hit>,
 }
 
@@ -111,12 +114,12 @@ impl Drop for View {
 }
 
 impl View {
-    fn new(hwnd: HWND) -> View {
+    pub fn new(hwnd: HWND) -> View {
         View { hwnd, rt: None, hits: Vec::new(), hover: None, down: None }
     }
 
     fn scale(&self) -> f32 {
-        unsafe { GetDpiForWindow(self.hwnd).max(96) as f32 / 96.0 }
+        sys::scale_at(self.hwnd)
     }
 
     fn at(&self, l: LPARAM) -> Option<Hit> {
@@ -125,7 +128,7 @@ impl View {
         self.hits.iter().rev().find(|h| h.0.contains(q)).map(|h| h.1)
     }
 
-    fn paint(&mut self, cx: &Ctx, draw: impl Fn(&Painter, &mut Vec<(R, Hit)>, Option<Hit>, Option<Hit>)) {
+    pub fn paint(&mut self, cx: &Ctx, draw: impl Fn(&Painter, &mut Vec<(R, Hit)>, Option<Hit>, Option<Hit>)) {
         let mut rc = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut rc);
@@ -151,7 +154,7 @@ impl View {
     }
 
     /// Shared mouse behaviour. Returns the clicked element.
-    fn mouse(&mut self, msg: u32, l: LPARAM) -> Option<Hit> {
+    pub fn mouse(&mut self, msg: u32, l: LPARAM) -> Option<Hit> {
         match msg {
             WM_MOUSEMOVE => {
                 let h = self.at(l);
@@ -421,6 +424,13 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
         let title = format!("截图 {:02}", n + 1);
         d.text(&title, r(x, b.y + 12.0, 60.0, 18.0), ty(11.5).bold(), ACCENT, 1.0);
         d.text(&item.captured_at.time(), r(x + 58.0, b.y + 12.0, 80.0, 18.0), ty(11.5), t.dim, 1.0);
+        // Pinning sits in the title row; the buttons below fill the width.
+        let pin = r(b.right() - 64.0, b.y + 9.0, 54.0, 24.0);
+        let hit = Hit::Item(item.id, ItemCmd::Pin);
+        let ink = if hover == Some(hit) { ACCENT } else { t.dim };
+        d.icon(icons::PIN, r(pin.x + 6.0, pin.y + 6.0, 12.0, 12.0), ink, 1.0, 1.2);
+        d.text("贴图", r(pin.x + 22.0, pin.y, 32.0, 24.0), ty(11.5).bold(), ink, 1.0);
+        hits.push((pin, hit));
         let ocr = match item.ocr {
             OcrState::Working => "识别中…",
             OcrState::Done(_) => "再次复制",

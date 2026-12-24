@@ -84,7 +84,7 @@ fn pixelation_and_shapes_are_drawn() {
     let rect = note(Kind::Rect(r(100.0, 80.0, 60.0, 40.0)), 0x34A853, 4.0);
     let arrow = note(Kind::Arrow(p(20.0, 120.0), p(90.0, 120.0)), 0xE96548, 4.0);
     let out = gfx().export(&src, r(0.0, 0.0, 200.0, 150.0), &[rect, arrow, mosaic]).unwrap();
-    assert_eq!(out.pixel(49, 37), src.pixelated(12).pixel(49, 37));
+    assert_eq!(out.pixel(49, 37), src.blocks(12).pixel(4, 3));
     assert_eq!(out.pixel(130, 80), [0x53, 0xA8, 0x34, 255]);
     assert_eq!(out.pixel(130, 100), src.pixel(130, 100));
     assert_eq!(out.pixel(40, 120), [0x48, 0x65, 0xE9, 255]);

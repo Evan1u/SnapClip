@@ -12,7 +12,7 @@ use snapclip::core::image::Image;
 use snapclip::core::layout;
 use snapclip::win::gfx::Gfx;
 use snapclip::win::sys;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -53,6 +53,47 @@ unsafe extern "system" fn stage_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             return LRESULT(0);
         }
         DefWindowProcW(h, msg, w, l)
+    }
+}
+
+// A scrolling page with a fixed header, painted from one tall picture.
+const HEADER: i32 = 40;
+thread_local!(static SCROLL: Cell<i32> = const { Cell::new(0) });
+
+unsafe extern "system" fn page_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_MOUSEWHEEL => {
+                let mut rc = RECT::default();
+                let _ = GetClientRect(h, &mut rc);
+                let end = PICTURE.with(|p| p.borrow().as_ref().map_or(0, |i| i.h as i32)) - rc.bottom;
+                let step = (w.0 >> 16) as u16 as i16 as i32 * 100 / 120;
+                SCROLL.set((SCROLL.get() - step).clamp(0, end));
+                let _ = InvalidateRect(Some(h), None, false);
+                LRESULT(0)
+            }
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let dc = BeginPaint(h, &mut ps);
+                let mut rc = RECT::default();
+                let _ = GetClientRect(h, &mut rc);
+                PICTURE.with(|p| {
+                    if let Some(img) = &*p.borrow() {
+                        for (y0, y1, from) in [(0, HEADER, 0), (HEADER, rc.bottom, SCROLL.get() + HEADER)] {
+                            let part = img.crop(0, from as u32, img.w, (y1 - y0) as u32);
+                            let dib = sys::to_dib(&part);
+                            SetDIBitsToDevice(
+                                dc, 0, y0, part.w, part.h, 0, 0, 0, part.h,
+                                dib[40..].as_ptr() as *const _, dib.as_ptr() as *const BITMAPINFO, DIB_RGB_COLORS,
+                            );
+                        }
+                    }
+                });
+                let _ = EndPaint(h, &ps);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(h, msg, w, l),
+        }
     }
 }
 
@@ -128,6 +169,12 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, q: P) {
     });
 }
 
+fn wheel(q: P, notches: i32) {
+    hover(q);
+    sys::wheel(notches);
+    pump(250);
+}
+
 fn hover(q: P) {
     mouse(MOUSE_EVENT_FLAGS(0), q);
     pump(80);
@@ -174,6 +221,33 @@ fn clipboard_image() -> Option<Image> {
         assert!(png.is_none() || has_dib, "DIB missing next to PNG");
         Image::from_png(&png?).ok()
     }
+}
+
+fn pin() -> Option<(HWND, R)> {
+    let h = unsafe { FindWindowW(OVERLAY, w!("SnapClip 贴图")) }.ok()?;
+    let mut rc = RECT::default();
+    unsafe { GetWindowRect(h, &mut rc).ok()? };
+    Some((h, sys::rect_of(rc)))
+}
+
+/// Many numbered lines, some of them blank.
+fn page_picture(g: &Gfx, w: u32, h: u32) -> Image {
+    let mut px = vec![255u8; (w * h * 4) as usize];
+    for row in px.chunks_exact_mut(w as usize * 4).take(HEADER as usize) {
+        row.chunks_exact_mut(4).for_each(|c| c.copy_from_slice(&[120, 80, 40, 255]));
+    }
+    let blank = Image::from_vec(w, h, px);
+    let lines: Vec<_> = (0..(h - 60) / 30)
+        .filter(|n| n % 6 != 5)
+        .map(|n| {
+            let text = format!("Line {n}: 第 {} 行，长截图拼接测试 {}", n * 7 % 100, n * n * 7919 % 100003);
+            let (tw, th) = g.measure_note(&text, Font::System, 16.0);
+            let frame = r(20.0, 50.0 + n as f32 * 30.0, tw, th);
+            let kind = Kind::Text { text, frame, font: Font::System, size: 16.0, angle: 0.0 };
+            Annotation { id: n as u64, kind, color: Color(0x222222), width: 0.0 }
+        })
+        .collect();
+    g.export(&blank, r(0.0, 0.0, w as f32, h as f32), &lines).unwrap()
 }
 
 struct App(Child);
@@ -275,7 +349,7 @@ fn whole_workflow() {
 
     // 1. Select a region.
     let t = Instant::now();
-    chord(&[VK_MENU, VK_SHIFT, VK_4]);
+    chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("selection overlay", || overlay().is_some());
     println!("hotkey to overlay (incl. key delays): {} ms", t.elapsed().as_millis());
     assert_eq!(sys::rect_of(overlay().unwrap().1), screen);
@@ -287,7 +361,7 @@ fn whole_workflow() {
     mouse(MOUSE_EVENT_FLAGS(0), p(sel.right(), sel.bottom()));
     shots.take("02-selecting");
     mouse(MOUSEEVENTF_LEFTUP, p(sel.right(), sel.bottom()));
-    let bar = layout::toolbar(sel, screen, 599.0, 56.0);
+    let bar = layout::toolbar(sel, screen, 675.0, 56.0);
     hover(tool(bar, 6));
     shots.take("03-editor");
 
@@ -344,8 +418,9 @@ fn whole_workflow() {
     std::fs::write(shots.0.join("10-result.png"), out.to_png().unwrap()).unwrap();
 
     // 7. Window mode.
-    chord(&[VK_MENU, VK_SHIFT, VK_4]);
+    chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
+    pump(300);
     chord(&[VK_SPACE]);
     hover(p(480.0, 300.0));
     shots.take("11-window-mode");
@@ -354,7 +429,7 @@ fn whole_workflow() {
     wait("window shot", || clipboard_image().is_some_and(|i| (i.w, i.h) == (sw, sh)));
 
     // 8. Full screen, then cancel.
-    chord(&[VK_MENU, VK_SHIFT, VK_3]);
+    chord(&[VK_MENU, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
     pump(200);
     shots.take("12-full-screen");
@@ -382,7 +457,7 @@ fn whole_workflow() {
         sw as f32 * z,
         sh as f32 * z,
     );
-    let bar = layout::toolbar(img, screen, 599.0, 56.0);
+    let bar = layout::toolbar(img, screen, 675.0, 56.0);
     click(tool(bar, 7));
     drag(p(img.right(), img.bottom()), p(img.x + 400.0 * z, img.y + 300.0 * z));
     shots.take("14-history-crop");
@@ -390,10 +465,118 @@ fn whole_workflow() {
     chord(&[VK_RETURN]);
     wait("cropped image", || clipboard_image().is_some_and(|i| i.w.abs_diff(400) <= 1 && i.h.abs_diff(300) <= 1));
 
-    // 11. Settings. The stage is topmost and would cover them.
+    // 11. Long screenshot of a scrolling page, by hand and automatically.
     unsafe {
         let _ = ShowWindow(stage, SW_HIDE);
     }
+    let (pw, ph, view) = (600u32, 5000u32, 420i32);
+    PICTURE.with(|c| *c.borrow_mut() = Some(page_picture(&g, pw, ph)));
+    let page = unsafe {
+        let inst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+        let wc = WNDCLASSW { lpfnWndProc: Some(page_proc), hInstance: inst, lpszClassName: w!("Page"), ..Default::default() };
+        RegisterClassW(&wc);
+        CreateWindowExW(
+            WS_EX_TOPMOST, w!("Page"), w!("Page"), WS_POPUP | WS_VISIBLE, 60, 50, pw as i32, view, None, None, Some(inst), None,
+        )
+        .unwrap()
+    };
+    unsafe {
+        let _ = SetForegroundWindow(page);
+    }
+    pump(300);
+    let sel = r(60.0, 50.0, pw as f32, view as f32);
+    let tall = PICTURE.with(|c| c.borrow().clone().unwrap());
+    let begin = || {
+        chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+        wait("overlay", || overlay().is_some());
+        drag(p(sel.x, sel.y), p(sel.right(), sel.bottom()));
+        chord(&[VK_L]);
+        wait("long bar", || overlay().is_some_and(|o| sys::rect_of(o.1) != screen));
+        pump(300);
+    };
+    begin();
+    for _ in 0..5 {
+        wheel(sel.center(), -2);
+    }
+    wheel(sel.center(), 3);
+    // One jump past everything seen so far, then back until it connects.
+    wheel(sel.center(), -5);
+    shots.take("20-long-too-fast");
+    wheel(sel.center(), 3);
+    wheel(sel.center(), -3);
+    shots.take("20-long-manual");
+    chord(&[VK_RETURN]);
+    wait("long image", || clipboard_image().is_some_and(|i| i.w == pw && i.h > view as u32));
+    let out = clipboard_image().unwrap();
+    std::fs::write(shots.0.join("21-long-result.png"), out.to_png().unwrap()).unwrap();
+    assert_eq!(out.h, view as u32 + 1200);
+    assert!(out == tall.crop(0, 0, pw, out.h), "manual long screenshot differs from the page");
+
+    SCROLL.set(0);
+    unsafe {
+        let _ = InvalidateRect(Some(page), None, false);
+    }
+    pump(200);
+    begin();
+    // The first button of the bar, which sits right of the area.
+    click(p(sel.right() + 12.0 + 102.0, sel.y + 291.0));
+    pump(3000);
+    shots.take("22-long-auto");
+    wait("auto scroll to reach the end", || SCROLL.get() == ph as i32 - view);
+    pump(1500);
+    chord(&[VK_RETURN]);
+    wait("whole page", || clipboard_image().is_some_and(|i| i.h == ph));
+    assert!(clipboard_image().unwrap() == tall, "automatic long screenshot differs from the page");
+    begin();
+    chord(&[VK_ESCAPE]);
+    wait("long screenshot to be cancelled", || overlay().is_none());
+
+    // 12. Pin a region: same place, same pixels, clipboard untouched.
+    chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+    wait("overlay", || overlay().is_some());
+    drag(p(100.0, 100.0), p(400.0, 300.0));
+    chord(&[VK_P]);
+    wait("pin", || pin().is_some());
+    let shown = sys::capture(RECT { left: 100, top: 100, right: 400, bottom: 300 }).unwrap();
+    pump(200);
+    let first = pin().unwrap().1;
+    assert_eq!(first, r(99.0, 99.0, 302.0, 202.0));
+    assert_eq!(clipboard_image().map(|i| i.h), Some(ph), "pinning keeps the clipboard");
+    drag(p(200.0, 200.0), p(900.0, 400.0));
+    assert_eq!(pin().unwrap().1, first.offset(700.0, 200.0));
+    hover(p(20.0, 20.0));
+    let moved = sys::capture(RECT { left: 800, top: 300, right: 1100, bottom: 500 }).unwrap();
+    assert!(moved == shown, "pinned pixels differ");
+    wheel(p(900.0, 400.0), 3);
+    let big = pin().unwrap().1;
+    assert!((big.w - 2.0 - 300.0 * 1.331).abs() < 2.0, "{big:?}");
+    shots.take("23-pin-zoomed");
+    chord(&[VK_CONTROL, VK_C]);
+    wait("pin copied at full size", || clipboard_image().is_some_and(|i| (i.w, i.h) == (300, 200)));
+    chord(&[VK_ESCAPE]);
+    wait("pin to close", || pin().is_none());
+
+    // 13. A tall history item opens at a readable size and scrolls.
+    unsafe {
+        let _ = DestroyWindow(page);
+    }
+    pump(1300);
+    assert!(Command::new(EXE).status().unwrap().success());
+    wait("panel", || overlay().is_some());
+    pump(300);
+    let panel = sys::rect_of(overlay().unwrap().1);
+    shots.take("24-panel-with-long");
+    // Second item: the pin is the newest one.
+    click(p(panel.x + 170.0, panel.y + 278.0 + 94.0));
+    wait("history editor", || overlay().is_some_and(|o| sys::rect_of(o.1) == screen));
+    let at_top = shots.take("25-long-editor");
+    wheel(screen.center(), -5);
+    let below = shots.take("26-long-editor-scrolled");
+    assert!(at_top != below, "the editor scrolls");
+    chord(&[VK_ESCAPE]);
+    wait("cancel", || overlay().is_none());
+
+    // 14. Settings.
     assert!(Command::new(EXE).status().unwrap().success());
     wait("panel", || overlay().is_some());
     pump(300);
@@ -422,7 +605,7 @@ fn whole_workflow() {
     wait("settings to close", || overlay().is_none());
     assert_eq!(sys::Settings::load().0, sys::Settings::default());
 
-    chord(&[VK_MENU, VK_SHIFT, VK_4]);
+    chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("restored shortcut", || overlay().is_some());
     pump(300);
     chord(&[VK_ESCAPE]);

@@ -12,10 +12,11 @@ pub struct Hotkey {
 }
 
 impl Hotkey {
-    /// Alt sits where Command does on a Mac keyboard, so this is the same
-    /// hand shape as Shift-Command-4 and does not clash with Excel or the taskbar.
-    pub const REGION: Hotkey = Hotkey { mods: ALT | SHIFT, vk: 0x34 };
-    pub const SCREEN: Hotkey = Hotkey { mods: ALT | SHIFT, vk: 0x33 };
+    pub const REGION: Hotkey = Hotkey { mods: CTRL | SHIFT, vk: 0x41 };
+    pub const SCREEN: Hotkey = Hotkey { mods: ALT | SHIFT, vk: 0x41 };
+    /// Defaults of the first test build.
+    pub const OLD_REGION: Hotkey = Hotkey { mods: ALT | SHIFT, vk: 0x34 };
+    pub const OLD_SCREEN: Hotkey = Hotkey { mods: ALT | SHIFT, vk: 0x33 };
 
     pub fn pack(self) -> u32 {
         self.mods << 16 | self.vk
@@ -82,7 +83,7 @@ mod tests {
 
     #[test]
     fn display_and_roundtrip() {
-        assert_eq!(Hotkey::REGION.display(), "Alt+Shift+4");
+        assert_eq!(Hotkey::REGION.display(), "Ctrl+Shift+A");
         assert_eq!(Hotkey::unpack(Hotkey::SCREEN.pack()), Some(Hotkey::SCREEN));
         assert_eq!(Hotkey { mods: CTRL | WIN, vk: 0x73 }.display(), "Ctrl+Win+F4");
     }
