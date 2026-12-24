@@ -158,6 +158,16 @@ final class LongScreenshotStitcherTests: XCTestCase {
     XCTAssertEqual(stitcher.height, 854)
   }
 
+  func testElasticBounceAtTheTopAddsNoBlankSpace() throws {
+    let page = FakePage()
+    let stitcher = try makeStitcher()
+    for scroll in [0, -30, -60, -20, 0, 50, 100] {
+      append(page, at: scroll, to: stitcher)
+    }
+    XCTAssertEqual(stitcher.height, FakePage.viewport + 100)
+    assertRows(try pixels(of: stitcher)) { y, x in page.contentPixel(y, x) }
+  }
+
   func testStopsAtTheHeightLimit() throws {
     let page = FakePage()
     let stitcher = try makeStitcher(maximumHeight: 500)

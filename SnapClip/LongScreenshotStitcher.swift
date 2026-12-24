@@ -383,7 +383,14 @@ final class LongScreenshotStitcher {
     if below > 0 {
       let fresh = (moving.upperBound - below)..<moving.upperBound
       guard fresh.lowerBound > moving.lowerBound else { return false }
-      if isBlankMargin(fresh, columns: columns, signature: signature) { return true }
+      let tail = moving.upperBound..<frameHeight
+      let isTailBlank = isBlank(tail, columns: columns, signature: signature)
+      let margin = isTailBlank ? (frameHeight - below)..<frameHeight : fresh
+      if below < frameHeight / 3,
+        isBlank(margin, columns: columns, signature: signature)
+      {
+        return true
+      }
 
       let seam = moving.lowerBound + (fresh.lowerBound - moving.lowerBound) / 2
       let end = min(frameHeight, top + heightLimit - position)
@@ -398,7 +405,14 @@ final class LongScreenshotStitcher {
     if above > 0 {
       let fresh = moving.lowerBound..<(moving.lowerBound + above)
       guard fresh.upperBound < moving.upperBound else { return false }
-      if isBlankMargin(fresh, columns: columns, signature: signature) { return true }
+      let head = 0..<moving.lowerBound
+      let isHeadBlank = isBlank(head, columns: columns, signature: signature)
+      let margin = isHeadBlank ? 0..<above : fresh
+      if above < frameHeight / 3,
+        isBlank(margin, columns: columns, signature: signature)
+      {
+        return true
+      }
 
       let seam = fresh.upperBound + (moving.upperBound - fresh.upperBound) / 2
       let start = max(0, bottom - heightLimit - position)
@@ -410,14 +424,14 @@ final class LongScreenshotStitcher {
     return true
   }
 
-  /// Blank rows are held back until content follows, because the elastic
-  /// bounce at the end of a page shows blank space that is not on the page.
-  private func isBlankMargin(
+  /// Newly revealed blank rows are held back until content follows, because
+  /// the elastic bounce at the end of a page shows space that is not on it.
+  /// One edge line, such as the end of the page itself, still counts as blank.
+  private func isBlank(
     _ rows: Range<Int>,
     columns: [UInt8],
     signature: LongScreenshotSignature
   ) -> Bool {
-    guard rows.count < frameHeight / 3 else { return false }
     var detailed = 0
     for y in rows {
       let start = y * signature.cells

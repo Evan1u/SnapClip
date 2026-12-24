@@ -94,7 +94,7 @@ private final class StubCaptureSession: InPlaceCapturePresenting {
 @MainActor
 private final class StubPinService: PinServing {
   var onCopy: ((Data) -> Bool)?
-  var onSave: ((Data, Date) async -> Bool)?
+  var onSave: (@MainActor (Data, Date) async -> Bool)?
   var onCountChanged: ((Int) -> Void)?
   var succeeds = true
   private(set) var pins: [(data: Data, frame: CGRect?)] = []

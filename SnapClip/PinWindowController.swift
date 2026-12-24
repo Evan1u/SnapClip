@@ -56,7 +56,7 @@ enum PinGeometry {
 @MainActor
 protocol PinServing: AnyObject {
   var onCopy: ((Data) -> Bool)? { get set }
-  var onSave: ((Data, Date) async -> Bool)? { get set }
+  var onSave: (@MainActor (Data, Date) async -> Bool)? { get set }
   var onCountChanged: ((Int) -> Void)? { get set }
   /// `frame` is in AppKit screen points; nil centres the pin on the screen
   /// under the pointer. Returns false when the image cannot be read.
@@ -68,7 +68,7 @@ protocol PinServing: AnyObject {
 @MainActor
 final class PinWindowController: PinServing {
   var onCopy: ((Data) -> Bool)?
-  var onSave: ((Data, Date) async -> Bool)?
+  var onSave: (@MainActor (Data, Date) async -> Bool)?
   var onCountChanged: ((Int) -> Void)?
 
   private(set) var panels: [PinPanel] = []
@@ -129,7 +129,7 @@ final class PinWindowController: PinServing {
 @MainActor
 final class PinPanel: NSPanel {
   var onCopy: (() -> Bool)?
-  var onSave: (() async -> Bool)?
+  var onSave: (@MainActor () async -> Bool)?
   var onRequestClose: (() -> Void)?
   var onRequestCloseAll: (() -> Void)?
 
@@ -281,12 +281,11 @@ final class PinImageView: NSView {
 
   init(image: CGImage) {
     super.init(frame: .zero)
-    let layer = CALayer()
-    layer.contents = Self.displayImage(image)
-    layer.contentsGravity = .resize
-    layer.minificationFilter = .trilinear
-    self.layer = layer
     wantsLayer = true
+    layerContentsRedrawPolicy = .never
+    layer?.contents = Self.displayImage(image)
+    layer?.contentsGravity = .resize
+    layer?.minificationFilter = .trilinear
     updateBorder()
 
     noticeLabel.font = .systemFont(ofSize: 12, weight: .medium)

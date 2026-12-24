@@ -204,10 +204,10 @@ final class LongCaptureController {
     let engine = LongCaptureEngine(
       region: region,
       onUpdate: { [weak self] update in
-        Task { @MainActor in self?.model.apply(update) }
+        Task { @MainActor [weak self] in self?.model.apply(update) }
       },
       onInterruption: { [weak self] in
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
           self?.model.show("系统中断了录制，可以点完成保存已有部分", needsAttention: true)
         }
       }
@@ -328,7 +328,7 @@ final class LongCaptureController {
     escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) {
       [weak self] event in
       guard event.keyCode == 53 else { return }
-      Task { @MainActor in self?.cancel() }
+      Task { @MainActor [weak self] in self?.cancel() }
     }
   }
 

@@ -776,7 +776,10 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     )
     longCapture = controller
     // Give the page its focus back so it scrolls and looks as usual.
-    previousApplication?.activate()
+    if let previousApplication {
+      NSApp.yieldActivation(to: previousApplication)
+      previousApplication.activate()
+    }
     controller.start()
   }
 
