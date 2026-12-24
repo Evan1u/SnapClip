@@ -237,14 +237,28 @@ struct SnapClipCaptureButtonStyle: ButtonStyle {
   }
 }
 
+/// Tighter than the default, so that three buttons with English titles fit
+/// next to a thumbnail.
+private struct CompactLabelStyle: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 4) {
+      configuration.icon.frame(width: 12)
+      configuration.title
+    }
+  }
+}
+
 struct SnapClipCompactButtonStyle: ButtonStyle {
   @Environment(\.colorScheme) private var colorScheme
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
+      .labelStyle(CompactLabelStyle())
+      .lineLimit(1)
+      .minimumScaleFactor(0.9)
       .font(SnapClipDesign.caption.weight(.semibold))
       .foregroundStyle(SnapClipDesign.accent)
-      .padding(.horizontal, SnapClipDesign.spaceS)
+      .padding(.horizontal, 7)
       .frame(minHeight: 28)
       .background(
         configuration.isPressed

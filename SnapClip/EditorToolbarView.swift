@@ -408,10 +408,12 @@ struct EditorToolStylePanel: View {
     case .blackout:
       Rectangle()
         .fill(Color.black)
+        .overlay { Rectangle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1) }
         .frame(width: width, height: width)
     case .pixelate:
       Circle()
         .fill(Color.black.opacity(0.75))
+        .overlay { Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1) }
         .frame(width: width, height: width)
     }
   }
@@ -426,12 +428,7 @@ struct EditorToolStylePanel: View {
         .padding(.horizontal, 8)
         .background(
           RoundedRectangle(cornerRadius: 5)
-            .fill(mode == model.mosaicMode ? Color.white.opacity(0.9) : Color.clear)
-            .shadow(
-              color: .black.opacity(mode == model.mosaicMode ? 0.12 : 0),
-              radius: 1,
-              y: 0.5
-            )
+            .fill(mode == model.mosaicMode ? Color.accentColor.opacity(0.18) : Color.clear)
         )
         .contentShape(Rectangle())
     }

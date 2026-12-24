@@ -360,11 +360,12 @@ private struct EmptyHistoryView: View {
 
       Text(tr(
         "截图会自动复制，并在当前会话保留最近三张。",
-        "Screenshots are copied automatically. The last three stay here until you quit."))
+        "Screenshots are copied automatically.\nThe last three stay here until you quit."))
         .font(SnapClipDesign.caption)
         .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
         .multilineTextAlignment(.center)
     }
+    .padding(.horizontal, SnapClipDesign.spaceM)
     .frame(maxWidth: .infinity, minHeight: 116)
     .snapClipSurface()
     .accessibilityElement(children: .combine)

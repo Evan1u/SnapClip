@@ -121,7 +121,7 @@ struct PreferencesView: View {
       Label(
         tr(
           "单击快捷键框后按下新组合，按 Esc 取消。组合中必须包含修饰键。",
-          "Click a shortcut, then press the new keys. Press Esc to cancel. A modifier key is required."),
+          "Click a shortcut, then press new keys with a modifier. Press Esc to cancel."),
         systemImage: "info.circle"
       )
       .font(SnapClipDesign.caption)
