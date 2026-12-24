@@ -145,11 +145,12 @@ struct LongCapturePanelView: View {
         }
       }
       .padding(4)
-      .background(
-        SnapClipDesign.background(for: colorScheme),
-        in: RoundedRectangle(cornerRadius: SnapClipDesign.radiusM, style: .continuous)
-      )
-      .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
+      .background {
+        // Only the bar casts a shadow, not the icons on it.
+        RoundedRectangle(cornerRadius: SnapClipDesign.radiusM, style: .continuous)
+          .fill(SnapClipDesign.background(for: colorScheme))
+          .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
+      }
     }
     .padding(10)
     .frame(width: LongCaptureLayout.panelSize.width)
