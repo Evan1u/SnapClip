@@ -1,0 +1,871 @@
+//! Pure editing model: annotations, crop, gestures and undo/redo.
+//! All coordinates are source-image pixels.
+
+use super::geom::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Select,
+    Rect,
+    Ellipse,
+    Line,
+    Arrow,
+    Text,
+    Mosaic,
+    Crop,
+    Ocr,
+    Qr,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Color(pub u32); // 0xRRGGBB
+
+impl Color {
+    pub const CORAL: Color = Color(0xE96548);
+    pub const PRESETS: [Color; 6] = [
+        Color::CORAL,
+        Color(0xE53935),
+        Color(0x34A853),
+        Color(0x2878D0),
+        Color(0xFFFFFF),
+        Color(0x363635),
+    ];
+
+    pub fn rgb(self) -> (u8, u8, u8) {
+        ((self.0 >> 16) as u8, (self.0 >> 8) as u8, self.0 as u8)
+    }
+
+    pub fn is_dark(self) -> bool {
+        let (r, g, b) = self.rgb();
+        0.299 * r as f32 + 0.587 * g as f32 + 0.114 * (b as f32) < 160.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Font {
+    System,
+    Serif,
+    Rounded,
+    Mono,
+}
+
+impl Font {
+    pub const ALL: [Font; 4] = [Font::System, Font::Serif, Font::Rounded, Font::Mono];
+}
+
+/// How the redaction brush hides content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MosaicMode {
+    /// Solid black with a square tip. Nothing of the original survives.
+    Blackout,
+    /// Pixelation with a round tip.
+    Pixelate,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Rect(R),
+    Ellipse(R),
+    Line(P, P),
+    Arrow(P, P),
+    Text {
+        text: String,
+        frame: R,
+        font: Font,
+        size: f32,
+        angle: f32,
+    },
+    Mosaic {
+        points: Vec<P>,
+        mode: MosaicMode,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Annotation {
+    pub id: u64,
+    pub kind: Kind,
+    pub color: Color,
+    /// Stroke or brush width in source pixels.
+    pub width: f32,
+}
+
+/// Defaults for new annotations, in display-independent units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    pub stroke: f32,
+    pub stroke_color: Color,
+    pub font: Font,
+    pub font_size: f32,
+    pub text_color: Color,
+    pub brush: f32,
+    pub mosaic: MosaicMode,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Style {
+            stroke: 4.0,
+            stroke_color: Color::CORAL,
+            font: Font::System,
+            font_size: 18.0,
+            text_color: Color::CORAL,
+            brush: 24.0,
+            mosaic: MosaicMode::Blackout,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handle {
+    /// -1, 0 or 1 on each axis, e.g. (-1, 0) is the left edge.
+    Edge(i8, i8),
+    Start,
+    End,
+    TextCorner,
+    Rotate,
+}
+
+pub const EDGES: [(i8, i8); 8] = [
+    (-1, -1),
+    (1, -1),
+    (1, 1),
+    (-1, 1),
+    (0, -1),
+    (1, 0),
+    (0, 1),
+    (-1, 0),
+];
+
+pub fn edge_point(b: R, (hx, hy): (i8, i8)) -> P {
+    p(
+        b.x + b.w * (hx as f32 + 1.0) / 2.0,
+        b.y + b.h * (hy as f32 + 1.0) / 2.0,
+    )
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Gesture {
+    Create { start: P, draft: Annotation },
+    Move { original: Annotation, start: P, before: Record, changed: bool },
+    Resize { original: Annotation, handle: Handle, before: Record, changed: bool },
+    CropMove { original: R, start: P },
+    CropResize { edge: (i8, i8), original: R },
+    CropNew { start: P, original: R },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Record {
+    pub crop: R,
+    pub annotations: Vec<Annotation>,
+    pub selected: Option<u64>,
+}
+
+pub const MIN_CROP: f32 = 32.0;
+
+#[derive(Clone, Debug)]
+pub struct Editor {
+    pub bounds: R,
+    /// Source pixels per display-independent unit.
+    pub scale: f32,
+    pub crop: R,
+    pub crop_draft: Option<R>,
+    pub annotations: Vec<Annotation>,
+    pub selected: Option<u64>,
+    pub tool: Tool,
+    pub gesture: Option<Gesture>,
+    pub style: Style,
+    /// Counts committed content changes. Zero means the image is untouched.
+    pub revision: u64,
+    undo: Vec<Record>,
+    redo: Vec<Record>,
+    next_id: u64,
+}
+
+impl Editor {
+    pub fn new(bounds: R, crop: R, scale: f32, style: Style) -> Self {
+        Editor {
+            bounds,
+            scale,
+            crop: sanitize_crop(crop, bounds),
+            crop_draft: None,
+            annotations: Vec::new(),
+            selected: None,
+            tool: Tool::Select,
+            gesture: None,
+            style,
+            revision: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            next_id: 1,
+        }
+    }
+
+    // MARK: undo
+
+    fn record(&self) -> Record {
+        Record {
+            crop: self.crop,
+            annotations: self.annotations.clone(),
+            selected: self.selected,
+        }
+    }
+
+    /// Every new edit goes through here, so it also invalidates redo.
+    fn commit(&mut self, before: Record) {
+        self.undo.push(before);
+        self.redo.clear();
+        self.revision += 1;
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.crop_draft.is_some() || !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.crop_draft.is_none() && !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) {
+        if self.crop_draft.take().is_some() {
+            self.gesture = None;
+            self.tool = Tool::Select;
+            return;
+        }
+        self.cancel_gesture();
+        if let Some(rec) = self.undo.pop() {
+            self.redo.push(self.record());
+            self.restore(rec);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if !self.can_redo() {
+            return;
+        }
+        self.cancel_gesture();
+        if let Some(rec) = self.redo.pop() {
+            self.undo.push(self.record());
+            self.restore(rec);
+        }
+    }
+
+    fn restore(&mut self, rec: Record) {
+        self.crop = rec.crop;
+        self.annotations = rec.annotations;
+        self.selected = rec.selected;
+        self.gesture = None;
+        self.revision += 1;
+    }
+
+    // MARK: lookup
+
+    pub fn get(&self, id: u64) -> Option<&Annotation> {
+        self.annotations.iter().find(|a| a.id == id)
+    }
+
+    fn put(&mut self, a: Annotation) {
+        if let Some(slot) = self.annotations.iter_mut().find(|b| b.id == a.id) {
+            *slot = a;
+        }
+    }
+
+    pub fn selection(&self) -> Option<&Annotation> {
+        self.selected.and_then(|id| self.get(id))
+    }
+
+    fn new_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id - 1
+    }
+
+    pub fn hit(&self, q: P) -> Option<&Annotation> {
+        let tol = 6.0 * self.scale;
+        self.annotations.iter().rev().find(|a| match &a.kind {
+            Kind::Rect(b) | Kind::Ellipse(b) => b.inset(-tol).contains(q),
+            Kind::Line(s, e) | Kind::Arrow(s, e) => {
+                q.dist_to_segment(*s, *e) <= tol.max(a.width / 2.0)
+            }
+            Kind::Text { frame, angle, .. } => {
+                frame.contains(q.rotated(frame.center(), -angle))
+            }
+            Kind::Mosaic { points, .. } => {
+                let tol = a.width / 2.0 + 4.0 * self.scale;
+                match points.as_slice() {
+                    [one] => q.dist(*one) <= tol,
+                    many => many.windows(2).any(|s| q.dist_to_segment(s[0], s[1]) <= tol),
+                }
+            }
+        })
+    }
+
+    /// Drag handles of the selected annotation.
+    pub fn handles(&self) -> Vec<(Handle, P)> {
+        let Some(a) = self.selection() else {
+            return Vec::new();
+        };
+        match &a.kind {
+            Kind::Rect(b) | Kind::Ellipse(b) => EDGES
+                .iter()
+                .map(|e| (Handle::Edge(e.0, e.1), edge_point(*b, *e)))
+                .collect(),
+            Kind::Line(s, e) | Kind::Arrow(s, e) => vec![(Handle::Start, *s), (Handle::End, *e)],
+            Kind::Text { frame, angle, .. } => {
+                let c = frame.center();
+                let mut v: Vec<_> = frame
+                    .corners()
+                    .iter()
+                    .map(|q| (Handle::TextCorner, q.rotated(c, *angle)))
+                    .collect();
+                let top = p(c.x, frame.y - 24.0 * self.scale);
+                v.push((Handle::Rotate, top.rotated(c, *angle)));
+                v
+            }
+            Kind::Mosaic { .. } => Vec::new(),
+        }
+    }
+
+    pub fn handle_at(&self, q: P, tol: f32) -> Option<Handle> {
+        self.handles()
+            .into_iter()
+            .filter(|(_, hp)| hp.dist(q) <= tol)
+            .min_by(|a, b| a.1.dist(q).total_cmp(&b.1.dist(q)))
+            .map(|(h, _)| h)
+    }
+
+    pub fn crop_edge_at(&self, q: P, tol: f32) -> Option<(i8, i8)> {
+        let b = self.crop_draft?;
+        if let Some(e) = EDGES
+            .iter()
+            .find(|e| edge_point(b, **e).dist(q) <= tol)
+        {
+            return Some(*e);
+        }
+        // The whole border is draggable, not only the visible knobs.
+        let c = b.corners();
+        [(0, -1), (1, 0), (0, 1), (-1, 0)]
+            .into_iter()
+            .enumerate()
+            .find(|(i, _)| q.dist_to_segment(c[*i], c[(*i + 1) % 4]) <= tol * 0.6)
+            .map(|(_, e)| e)
+    }
+
+    // MARK: tools
+
+    pub fn set_tool(&mut self, tool: Tool) {
+        self.cancel_gesture();
+        if tool == Tool::Crop {
+            self.selected = None;
+            if self.crop_draft.is_none() {
+                self.crop_draft = Some(self.crop);
+            }
+        } else {
+            self.apply_crop();
+            if tool != Tool::Select {
+                self.selected = None;
+            }
+        }
+        self.tool = tool;
+    }
+
+    pub fn delete_selected(&mut self) {
+        let Some(id) = self.selected else { return };
+        let before = self.record();
+        self.annotations.retain(|a| a.id != id);
+        self.selected = None;
+        self.commit(before);
+    }
+
+    /// Applies stroke style to the selected shape as one undoable step.
+    pub fn restyle_shape(&mut self, stroke: Option<f32>, color: Option<Color>) {
+        let Some(mut a) = self.selection().cloned() else {
+            return;
+        };
+        if matches!(a.kind, Kind::Text { .. } | Kind::Mosaic { .. }) {
+            return;
+        }
+        if let Some(w) = stroke {
+            a.width = w * self.scale;
+        }
+        if let Some(c) = color {
+            a.color = c;
+        }
+        self.replace(a);
+    }
+
+    /// Replaces an annotation as one undoable step; no-op when unchanged.
+    pub fn replace(&mut self, a: Annotation) {
+        if self.get(a.id).is_none_or(|old| *old == a) {
+            return;
+        }
+        let before = self.record();
+        self.put(a);
+        self.commit(before);
+    }
+
+    pub fn add_text(&mut self, text: String, frame: R, font: Font, size: f32, color: Color) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let before = self.record();
+        let id = self.new_id();
+        self.annotations.push(Annotation {
+            id,
+            kind: Kind::Text { text, frame, font, size, angle: 0.0 },
+            color,
+            width: 0.0,
+        });
+        self.selected = Some(id);
+        self.commit(before);
+    }
+
+    // MARK: gestures
+
+    /// `handle_tol` is the grab radius around handles, in source pixels.
+    pub fn pointer_down(&mut self, q: P, handle_tol: f32) {
+        self.gesture = None;
+        if self.tool == Tool::Crop {
+            let Some(b) = self.crop_draft else { return };
+            self.gesture = Some(if let Some(edge) = self.crop_edge_at(q, handle_tol) {
+                Gesture::CropResize { edge, original: b }
+            } else if b.contains(q) {
+                Gesture::CropMove { original: b, start: q }
+            } else {
+                Gesture::CropNew { start: self.bounds.clamp(q), original: b }
+            });
+            return;
+        }
+        if let Some(handle) = self.handle_at(q, handle_tol) {
+            let original = self.selection().cloned().unwrap();
+            let before = self.record();
+            self.gesture = Some(Gesture::Resize { original, handle, before, changed: false });
+            return;
+        }
+        if self.tool == Tool::Select {
+            let hit = self.hit(q).cloned();
+            self.selected = hit.as_ref().map(|a| a.id);
+            if let Some(original) = hit {
+                if !matches!(original.kind, Kind::Mosaic { .. }) {
+                    let before = self.record();
+                    self.gesture = Some(Gesture::Move { original, start: q, before, changed: false });
+                }
+            }
+            return;
+        }
+        if !self.crop.contains(q) {
+            return;
+        }
+        let s = self.style;
+        let (kind, color, width) = match self.tool {
+            Tool::Rect => (Kind::Rect(R { x: q.x, y: q.y, w: 0.0, h: 0.0 }), s.stroke_color, s.stroke),
+            Tool::Ellipse => (Kind::Ellipse(R { x: q.x, y: q.y, w: 0.0, h: 0.0 }), s.stroke_color, s.stroke),
+            Tool::Line => (Kind::Line(q, q), s.stroke_color, s.stroke),
+            Tool::Arrow => (Kind::Arrow(q, q), s.stroke_color, s.stroke),
+            Tool::Mosaic => (Kind::Mosaic { points: vec![q], mode: s.mosaic }, Color(0), s.brush),
+            _ => return,
+        };
+        self.selected = None;
+        let id = self.new_id();
+        let draft = Annotation { id, kind, color, width: width * self.scale };
+        self.gesture = Some(Gesture::Create { start: q, draft });
+    }
+
+    /// `constrain` is Shift: squares, circles, 45 degree lines, 15 degree rotation.
+    pub fn pointer_drag(&mut self, q: P, constrain: bool) {
+        let Some(mut g) = self.gesture.take() else { return };
+        let crop = self.crop;
+        match &mut g {
+            Gesture::Create { start, draft } => {
+                let c = crop.clamp(q);
+                match &mut draft.kind {
+                    Kind::Rect(b) | Kind::Ellipse(b) => {
+                        let c = if constrain { square_corner(*start, c) } else { c };
+                        *b = R::from_points(*start, c);
+                    }
+                    Kind::Line(_, e) | Kind::Arrow(_, e) => {
+                        *e = if constrain { snap45(*start, c) } else { c };
+                    }
+                    Kind::Mosaic { points, .. } => {
+                        if points.last() != Some(&c) {
+                            points.push(c);
+                        }
+                    }
+                    Kind::Text { .. } => {}
+                }
+            }
+            Gesture::Move { original, start, changed, .. } => {
+                let moved = translated(original, q.x - start.x, q.y - start.y, crop);
+                // Ignore sub-threshold jitter so that a click never adds an undo step.
+                if *changed || q.dist(*start) > 2.0 * self.scale {
+                    *changed = true;
+                    self.put(moved);
+                }
+            }
+            Gesture::Resize { original, handle, changed, .. } => {
+                let next = resized(original, *handle, q, crop, constrain, self.scale);
+                *changed |= next != *original;
+                self.put(next);
+            }
+            Gesture::CropMove { original, start } => {
+                self.crop_draft =
+                    Some(original.offset(q.x - start.x, q.y - start.y).shifted_into(self.bounds));
+            }
+            Gesture::CropResize { edge, original } => {
+                self.crop_draft = Some(resize_crop(*original, *edge, q, self.bounds));
+            }
+            Gesture::CropNew { start, original } => {
+                let n = R::from_points(*start, self.bounds.clamp(q));
+                self.crop_draft = Some(if n.w >= MIN_CROP && n.h >= MIN_CROP { n } else { *original });
+            }
+        }
+        self.gesture = Some(g);
+    }
+
+    pub fn pointer_up(&mut self) {
+        match self.gesture.take() {
+            Some(Gesture::Create { draft, .. }) => self.finish_create(draft),
+            Some(Gesture::Move { before, changed: true, .. })
+            | Some(Gesture::Resize { before, changed: true, .. }) => self.commit(before),
+            _ => {}
+        }
+    }
+
+    pub fn cancel_gesture(&mut self) {
+        match self.gesture.take() {
+            Some(Gesture::Move { before, .. }) | Some(Gesture::Resize { before, .. }) => {
+                self.annotations = before.annotations;
+            }
+            Some(Gesture::CropMove { original, .. })
+            | Some(Gesture::CropResize { original, .. })
+            | Some(Gesture::CropNew { original, .. }) => self.crop_draft = Some(original),
+            _ => {}
+        }
+    }
+
+    fn finish_create(&mut self, mut a: Annotation) {
+        match &mut a.kind {
+            Kind::Rect(b) | Kind::Ellipse(b) => {
+                if b.w <= 0.0 && b.h <= 0.0 {
+                    return;
+                }
+                let min = 6.0 * self.scale;
+                b.w = b.w.max(min).min(self.crop.w);
+                b.h = b.h.max(min).min(self.crop.h);
+                *b = b.shifted_into(self.crop);
+            }
+            Kind::Line(s, e) | Kind::Arrow(s, e) => {
+                if s.dist(*e) < 3.0 * self.scale {
+                    return;
+                }
+            }
+            _ => {}
+        }
+        let before = self.record();
+        self.selected = Some(a.id);
+        self.annotations.push(a);
+        self.commit(before);
+    }
+
+    // MARK: crop
+
+    pub fn apply_crop(&mut self) {
+        let Some(d) = self.crop_draft.take() else { return };
+        let next = sanitize_crop(d, self.bounds);
+        if next != self.crop {
+            let before = self.record();
+            self.crop = next;
+            self.commit(before);
+        }
+    }
+}
+
+pub fn sanitize_crop(c: R, bounds: R) -> R {
+    c.pixel_aligned().intersect(bounds).unwrap_or(bounds)
+}
+
+fn square_corner(start: P, c: P) -> P {
+    let d = (c.x - start.x).abs().min((c.y - start.y).abs());
+    p(
+        start.x + d * (c.x - start.x).signum(),
+        start.y + d * (c.y - start.y).signum(),
+    )
+}
+
+fn snap45(start: P, c: P) -> P {
+    let step = std::f32::consts::FRAC_PI_4;
+    let a = ((c.y - start.y).atan2(c.x - start.x) / step).round() * step;
+    // Project so that the result never leaves the clamped area.
+    let len = (c.x - start.x) * a.cos() + (c.y - start.y) * a.sin();
+    let len = if a.cos().abs() > 0.1 { len.min((c.x - start.x).abs() / a.cos().abs()) } else { len };
+    let len = if a.sin().abs() > 0.1 { len.min((c.y - start.y).abs() / a.sin().abs()) } else { len };
+    p(start.x + len * a.cos(), start.y + len * a.sin())
+}
+
+/// Moves an annotation, stopping at the crop edges.
+fn translated(a: &Annotation, dx: f32, dy: f32, crop: R) -> Annotation {
+    let mut out = a.clone();
+    match &mut out.kind {
+        Kind::Rect(b) | Kind::Ellipse(b) => *b = b.offset(dx, dy).shifted_into(crop),
+        Kind::Line(s, e) | Kind::Arrow(s, e) => {
+            let b = R::from_points(*s, *e);
+            let m = b.offset(dx, dy).shifted_into(crop);
+            let (dx, dy) = (m.x - b.x, m.y - b.y);
+            *s = s.offset(dx, dy);
+            *e = e.offset(dx, dy);
+        }
+        Kind::Text { frame, .. } => {
+            let c = frame.center();
+            let m = crop.clamp(c.offset(dx, dy));
+            *frame = frame.offset(m.x - c.x, m.y - c.y);
+        }
+        Kind::Mosaic { .. } => {}
+    }
+    out
+}
+
+fn resized(a: &Annotation, handle: Handle, q: P, crop: R, constrain: bool, scale: f32) -> Annotation {
+    let mut out = a.clone();
+    match (&mut out.kind, handle) {
+        (Kind::Rect(b), Handle::Edge(hx, hy)) | (Kind::Ellipse(b), Handle::Edge(hx, hy)) => {
+            let c = crop.clamp(q);
+            let anchor = edge_point(*b, (-hx, -hy));
+            let mut moving = p(
+                if hx == 0 { b.right() } else { c.x },
+                if hy == 0 { b.bottom() } else { c.y },
+            );
+            let anchor = p(
+                if hx == 0 { b.x } else { anchor.x },
+                if hy == 0 { b.y } else { anchor.y },
+            );
+            if constrain && hx != 0 && hy != 0 {
+                moving = square_corner(anchor, moving);
+            }
+            let min = 6.0 * scale;
+            let n = R::from_points(anchor, moving);
+            *b = r(n.x, n.y, n.w.max(min), n.h.max(min)).shifted_into(crop);
+        }
+        (Kind::Line(s, e), Handle::Start) | (Kind::Arrow(s, e), Handle::Start) => {
+            let c = crop.clamp(q);
+            *s = if constrain { snap45(*e, c) } else { c };
+        }
+        (Kind::Line(s, e), Handle::End) | (Kind::Arrow(s, e), Handle::End) => {
+            let c = crop.clamp(q);
+            *e = if constrain { snap45(*s, c) } else { c };
+        }
+        (Kind::Text { frame, size, .. }, Handle::TextCorner) => {
+            let c = frame.center();
+            let base = c.dist(p(frame.x, frame.y)).max(1.0);
+            let next = (*size * c.dist(q) / base).clamp(8.0 * scale, 240.0 * scale);
+            let f = next / *size;
+            *size = next;
+            *frame = r(c.x - frame.w * f / 2.0, c.y - frame.h * f / 2.0, frame.w * f, frame.h * f);
+        }
+        (Kind::Text { frame, angle, .. }, Handle::Rotate) => {
+            let c = frame.center();
+            let mut deg = (q.y - c.y).atan2(q.x - c.x).to_degrees() + 90.0;
+            if constrain {
+                deg = (deg / 15.0).round() * 15.0;
+            }
+            *angle = normalize_angle(deg);
+        }
+        _ => {}
+    }
+    out
+}
+
+fn resize_crop(b: R, (hx, hy): (i8, i8), q: P, bounds: R) -> R {
+    let q = bounds.clamp(q);
+    let (mw, mh) = (MIN_CROP.min(bounds.w), MIN_CROP.min(bounds.h));
+    let (mut x0, mut y0, mut x1, mut y1) = (b.x, b.y, b.right(), b.bottom());
+    // A selection smaller than the minimum may start out below it.
+    match hx {
+        -1 => x0 = q.x.min(x1 - mw).max(bounds.x),
+        1 => x1 = q.x.max(x0 + mw).min(bounds.right()),
+        _ => {}
+    }
+    match hy {
+        -1 => y0 = q.y.min(y1 - mh).max(bounds.y),
+        1 => y1 = q.y.max(y0 + mh).min(bounds.bottom()),
+        _ => {}
+    }
+    R::from_edges(x0, y0, x1, y1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ed() -> Editor {
+        Editor::new(
+            r(0.0, 0.0, 1000.0, 800.0),
+            r(100.0, 100.0, 400.0, 300.0),
+            1.0,
+            Style::default(),
+        )
+    }
+
+    fn drag(e: &mut Editor, a: P, b: P) {
+        e.pointer_down(a, 8.0);
+        e.pointer_drag(b, false);
+        e.pointer_up();
+    }
+
+    #[test]
+    fn draws_and_undoes_and_redoes() {
+        let mut e = ed();
+        e.set_tool(Tool::Rect);
+        drag(&mut e, p(120.0, 120.0), p(200.0, 180.0));
+        assert_eq!(e.annotations[0].kind, Kind::Rect(r(120.0, 120.0, 80.0, 60.0)));
+        assert_eq!(e.revision, 1);
+        e.undo();
+        assert!(e.annotations.is_empty() && e.can_redo());
+        e.redo();
+        assert_eq!(e.annotations.len(), 1);
+        e.set_tool(Tool::Line);
+        drag(&mut e, p(300.0, 300.0), p(350.0, 350.0));
+        assert!(!e.can_redo());
+    }
+
+    #[test]
+    fn shapes_are_clamped_to_crop_and_start_inside_it() {
+        let mut e = ed();
+        e.set_tool(Tool::Ellipse);
+        drag(&mut e, p(50.0, 50.0), p(200.0, 200.0));
+        assert!(e.annotations.is_empty());
+        drag(&mut e, p(450.0, 350.0), p(900.0, 900.0));
+        assert_eq!(e.annotations[0].kind, Kind::Ellipse(r(450.0, 350.0, 50.0, 50.0)));
+    }
+
+    #[test]
+    fn click_without_drag_creates_no_shape_but_does_blackout_a_square() {
+        let mut e = ed();
+        for t in [Tool::Rect, Tool::Line, Tool::Arrow] {
+            e.set_tool(t);
+            e.pointer_down(p(200.0, 200.0), 8.0);
+            e.pointer_up();
+        }
+        assert!(e.annotations.is_empty() && !e.can_undo());
+        e.set_tool(Tool::Mosaic);
+        e.pointer_down(p(200.0, 200.0), 8.0);
+        e.pointer_up();
+        let a = &e.annotations[0];
+        assert_eq!(a.width, 24.0);
+        assert!(matches!(&a.kind, Kind::Mosaic { points, mode: MosaicMode::Blackout } if points.len() == 1));
+    }
+
+    #[test]
+    fn moving_is_one_undo_step_and_clicks_are_none() {
+        let mut e = ed();
+        e.set_tool(Tool::Rect);
+        drag(&mut e, p(120.0, 120.0), p(220.0, 220.0));
+        e.set_tool(Tool::Select);
+        let rev = e.revision;
+        e.pointer_down(p(170.0, 170.0), 8.0);
+        e.pointer_up();
+        assert_eq!(e.revision, rev);
+        e.pointer_down(p(170.0, 170.0), 8.0);
+        for i in 0..20 {
+            e.pointer_drag(p(170.0 + i as f32 * 100.0, 170.0), false);
+        }
+        e.pointer_up();
+        assert_eq!(e.annotations[0].kind, Kind::Rect(r(400.0, 120.0, 100.0, 100.0)));
+        e.undo();
+        assert_eq!(e.annotations[0].kind, Kind::Rect(r(120.0, 120.0, 100.0, 100.0)));
+    }
+
+    #[test]
+    fn resize_handles() {
+        let mut e = ed();
+        e.set_tool(Tool::Rect);
+        drag(&mut e, p(120.0, 120.0), p(220.0, 220.0));
+        drag(&mut e, p(220.0, 170.0), p(300.0, 999.0));
+        assert_eq!(e.annotations.len(), 1);
+        assert_eq!(e.annotations[0].kind, Kind::Rect(r(120.0, 120.0, 180.0, 100.0)));
+        drag(&mut e, p(120.0, 120.0), p(140.0, 130.0));
+        assert_eq!(e.annotations[0].kind, Kind::Rect(r(140.0, 130.0, 160.0, 90.0)));
+    }
+
+    #[test]
+    fn crop_can_grow_past_selection_and_undo_keeps_annotations() {
+        let mut e = ed();
+        e.set_tool(Tool::Rect);
+        drag(&mut e, p(120.0, 120.0), p(220.0, 220.0));
+        e.set_tool(Tool::Crop);
+        drag(&mut e, p(500.0, 400.0), p(5000.0, 700.0));
+        assert_eq!(e.crop_draft, Some(r(100.0, 100.0, 900.0, 600.0)));
+        e.set_tool(Tool::Select);
+        assert_eq!(e.crop, r(100.0, 100.0, 900.0, 600.0));
+        assert_eq!(e.annotations.len(), 1);
+        e.undo();
+        assert_eq!(e.crop, r(100.0, 100.0, 400.0, 300.0));
+        e.undo();
+        assert!(e.annotations.is_empty());
+    }
+
+    #[test]
+    fn crop_minimum_and_cancel() {
+        let mut e = ed();
+        e.set_tool(Tool::Crop);
+        drag(&mut e, p(100.0, 100.0), p(499.0, 399.0));
+        assert_eq!(e.crop_draft, Some(r(468.0, 368.0, 32.0, 32.0)));
+        e.undo();
+        assert_eq!(e.crop_draft, None);
+        assert_eq!(e.crop, r(100.0, 100.0, 400.0, 300.0));
+        assert!(!e.can_undo());
+    }
+
+    #[test]
+    fn text_rotate_and_scale() {
+        let mut e = ed();
+        e.add_text("你好".into(), r(200.0, 200.0, 40.0, 20.0), Font::System, 18.0, Color::CORAL);
+        e.add_text("  \n".into(), r(0.0, 0.0, 1.0, 1.0), Font::System, 18.0, Color::CORAL);
+        assert_eq!(e.annotations.len(), 1);
+        drag(&mut e, p(220.0, 176.0), p(300.0, 210.0));
+        let Kind::Text { angle, .. } = &e.annotations[0].kind else { panic!() };
+        assert!((angle - 90.0).abs() < 0.01);
+        assert!(e.hit(p(220.0, 228.0)).is_some());
+        assert!(e.hit(p(238.0, 210.0)).is_none());
+    }
+
+    #[test]
+    fn restyle_is_undoable_and_noop_when_same() {
+        let mut e = ed();
+        e.set_tool(Tool::Arrow);
+        drag(&mut e, p(120.0, 120.0), p(220.0, 220.0));
+        let rev = e.revision;
+        e.restyle_shape(Some(4.0), None);
+        assert_eq!(e.revision, rev);
+        e.restyle_shape(Some(8.0), Some(Color(1)));
+        assert_eq!((e.annotations[0].width, e.annotations[0].color), (8.0, Color(1)));
+        e.undo();
+        assert_eq!(e.annotations[0].width, 4.0);
+    }
+
+    #[test]
+    fn undo_mid_drag_restores_original() {
+        let mut e = ed();
+        e.set_tool(Tool::Rect);
+        drag(&mut e, p(120.0, 120.0), p(220.0, 220.0));
+        e.set_tool(Tool::Select);
+        e.pointer_down(p(170.0, 170.0), 8.0);
+        e.pointer_drag(p(200.0, 200.0), false);
+        e.cancel_gesture();
+        assert_eq!(e.annotations[0].kind, Kind::Rect(r(120.0, 120.0, 100.0, 100.0)));
+    }
+
+    #[test]
+    fn shift_constrains() {
+        let mut e = ed();
+        e.set_tool(Tool::Rect);
+        e.pointer_down(p(200.0, 200.0), 8.0);
+        e.pointer_drag(p(300.0, 250.0), true);
+        e.pointer_up();
+        assert_eq!(e.annotations[0].kind, Kind::Rect(r(200.0, 200.0, 50.0, 50.0)));
+        e.set_tool(Tool::Line);
+        e.pointer_down(p(200.0, 200.0), 8.0);
+        e.pointer_drag(p(300.0, 205.0), true);
+        e.pointer_up();
+        let Kind::Line(_, end) = e.annotations[1].kind else { panic!() };
+        assert!((end.y - 200.0).abs() < 0.01 && (end.x - 300.0).abs() < 0.01);
+    }
+}
