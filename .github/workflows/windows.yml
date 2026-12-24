@@ -1,0 +1,48 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: windows
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit and rendering tests
+        run: cargo test --release --locked --lib --test windows -- --nocapture
+      - name: Build
+        run: cargo build --release --locked
+      - name: Drive the real app
+        env:
+          SNAPCLIP_E2E_DIR: ${{ github.workspace }}/e2e
+        run: |
+          Set-DisplayResolution -Width 1600 -Height 1200 -Force -ErrorAction Continue
+          cargo test --release --locked --test e2e -- --ignored --nocapture
+      - name: Checksum
+        run: Get-FileHash target/release/SnapClip.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SnapClip-windows-x64
+          path: windows/target/release/SnapClip.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots
+          path: e2e

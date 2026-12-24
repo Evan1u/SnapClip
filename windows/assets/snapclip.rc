@@ -1,0 +1,27 @@
+#pragma code_page(65001)
+1 ICON "snapclip.ico"
+1 24 "snapclip.manifest"
+
+1 VERSIONINFO
+FILEVERSION 1,5,1,0
+PRODUCTVERSION 1,5,1,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404B0"
+    BEGIN
+      VALUE "CompanyName", "Evan Lu"
+      VALUE "FileDescription", "SnapClip"
+      VALUE "FileVersion", "1.5.1"
+      VALUE "InternalName", "SnapClip"
+      VALUE "LegalCopyright", "MIT License"
+      VALUE "OriginalFilename", "SnapClip.exe"
+      VALUE "ProductName", "SnapClip"
+      VALUE "ProductVersion", "1.5.1"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 0x04B0
+  END
+END

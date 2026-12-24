@@ -1,0 +1,423 @@
+//! Win32 services: screen capture, clipboard, settings, files and sound.
+
+use crate::core::geom::*;
+use crate::core::history::Stamp;
+use crate::core::hotkey::Hotkey;
+use crate::core::image::Image;
+use std::io::Write;
+use std::path::PathBuf;
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Media::Audio::*;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
+use windows::Win32::System::Registry::*;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+pub fn now() -> Stamp {
+    let t = unsafe { GetLocalTime() };
+    Stamp { year: t.wYear, month: t.wMonth, day: t.wDay, hour: t.wHour, minute: t.wMinute, second: t.wSecond }
+}
+
+// MARK: monitors and windows
+
+#[derive(Clone, Copy, Debug)]
+pub struct Monitor {
+    pub rect: RECT,
+    pub work: RECT,
+    pub scale: f32,
+    pub primary: bool,
+}
+
+pub fn monitors() -> Vec<Monitor> {
+    unsafe extern "system" fn each(h: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(out.0 as *mut Vec<HMONITOR>) };
+        out.push(h);
+        true.into()
+    }
+    let mut handles: Vec<HMONITOR> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut handles as *mut _ as isize));
+    }
+    handles.into_iter().filter_map(monitor_info).collect()
+}
+
+fn monitor_info(h: HMONITOR) -> Option<Monitor> {
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let (mut dx, mut dy) = (96, 96);
+    unsafe {
+        if !GetMonitorInfoW(h, &mut mi).as_bool() {
+            return None;
+        }
+        let _ = GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+    }
+    Some(Monitor {
+        rect: mi.rcMonitor,
+        work: mi.rcWork,
+        scale: dx as f32 / 96.0,
+        primary: mi.dwFlags & MONITORINFOF_PRIMARY != 0,
+    })
+}
+
+pub fn monitor_at(pt: POINT) -> Option<Monitor> {
+    monitor_info(unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) })
+}
+
+/// Visible top-level windows, front to back, using the frame DWM actually
+/// draws (without the invisible resize borders).
+pub fn windows_front_to_back() -> Vec<RECT> {
+    unsafe extern "system" fn each(h: HWND, out: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(out.0 as *mut Vec<RECT>) };
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                return true.into();
+            }
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            if ex & WS_EX_TRANSPARENT.0 != 0 {
+                return true.into();
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+            if cloaked != 0 {
+                return true.into();
+            }
+            let mut rc = RECT::default();
+            let bytes = size_of::<RECT>() as u32;
+            if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut rc as *mut _ as *mut _, bytes).is_err()
+                && GetWindowRect(h, &mut rc).is_err()
+            {
+                return true.into();
+            }
+            let mut class = [0u16; 32];
+            let n = GetClassNameW(h, &mut class).max(0) as usize;
+            // The desktop itself is not a window the user wants to pick.
+            let class = String::from_utf16_lossy(&class[..n]);
+            if rc.right - rc.left > 20 && rc.bottom - rc.top > 20 && class != "Progman" && class != "WorkerW" {
+                out.push(rc);
+            }
+        }
+        true.into()
+    }
+    let mut out: Vec<RECT> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+
+/// Copies a screen rectangle, in physical pixels.
+pub fn capture(rc: RECT) -> Option<Image> {
+    let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bi = BITMAPINFO { bmiHeader: dib_header(w, -h), ..Default::default() };
+        let mut bits = std::ptr::null_mut();
+        let result = CreateDIBSection(Some(mem), &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok().and_then(|bmp| {
+            let old = SelectObject(mem, bmp.into());
+            let ok = BitBlt(mem, 0, 0, w, h, Some(screen), rc.left, rc.top, SRCCOPY | CAPTUREBLT).is_ok();
+            let _ = GdiFlush();
+            let img = (ok && !bits.is_null()).then(|| {
+                let n = w as usize * h as usize;
+                let src = std::slice::from_raw_parts(bits as *const u8, n * 4);
+                let mut v = src.to_vec();
+                // GDI leaves alpha undefined.
+                for c in v.chunks_exact_mut(4) {
+                    c[3] = 255;
+                }
+                Image::from_vec(w as u32, h as u32, v)
+            });
+            SelectObject(mem, old);
+            let _ = DeleteObject(bmp.into());
+            img
+        });
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        result
+    }
+}
+
+fn dib_header(w: i32, h: i32) -> BITMAPINFOHEADER {
+    BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: w,
+        biHeight: h,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB.0,
+        biSizeImage: (w * h.abs() * 4) as u32,
+        ..Default::default()
+    }
+}
+
+// MARK: clipboard
+
+const CF_DIB: u32 = 8;
+const CF_UNICODETEXT: u32 = 13;
+
+/// Bottom-up 32-bit DIB, the variant every application understands.
+pub fn to_dib(img: &Image) -> Vec<u8> {
+    let head = dib_header(img.w as i32, img.h as i32);
+    let mut out = Vec::with_capacity(size_of_val(&head) + img.bgra.len());
+    out.extend_from_slice(unsafe {
+        std::slice::from_raw_parts(&head as *const _ as *const u8, size_of_val(&head))
+    });
+    for row in img.bgra.chunks_exact(img.stride()).rev() {
+        out.extend_from_slice(row);
+    }
+    out
+}
+
+fn with_clipboard<T>(owner: HWND, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    let mut tries = 0;
+    // Clipboard managers briefly hold the clipboard after each change.
+    while let Err(e) = unsafe { OpenClipboard(Some(owner)) } {
+        tries += 1;
+        if tries == 20 {
+            return Err(e);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let r = f();
+    let _ = unsafe { CloseClipboard() };
+    r
+}
+
+fn put(format: u32, data: &[u8]) -> Result<()> {
+    unsafe {
+        let mem = GlobalAlloc(GMEM_MOVEABLE, data.len())?;
+        let dst = GlobalLock(mem);
+        if dst.is_null() {
+            let _ = GlobalFree(Some(mem));
+            return Err(Error::from_thread());
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), dst as *mut u8, data.len());
+        let _ = GlobalUnlock(mem);
+        // On success the system owns the memory.
+        if let Err(e) = SetClipboardData(format, Some(HANDLE(mem.0))) {
+            let _ = GlobalFree(Some(mem));
+            return Err(e);
+        }
+        Ok(())
+    }
+}
+
+pub fn copy_image(owner: HWND, png: &[u8], dib: &[u8]) -> Result<()> {
+    with_clipboard(owner, || unsafe {
+        EmptyClipboard()?;
+        put(CF_DIB, dib)?;
+        put(RegisterClipboardFormatW(w!("PNG")), png)
+    })
+}
+
+pub fn copy_text(owner: HWND, text: &str) -> Result<()> {
+    let utf16 = wide(&text.replace('\n', "\r\n"));
+    let bytes: Vec<u8> = utf16.iter().flat_map(|u| u.to_le_bytes()).collect();
+    with_clipboard(owner, || unsafe {
+        EmptyClipboard()?;
+        put(CF_UNICODETEXT, &bytes)
+    })
+}
+
+pub fn paste_text(owner: HWND) -> Option<String> {
+    with_clipboard(owner, || unsafe {
+        let h = HGLOBAL(GetClipboardData(CF_UNICODETEXT)?.0);
+        let ptr = GlobalLock(h) as *const u16;
+        if ptr.is_null() {
+            return Err(Error::from_thread());
+        }
+        let max = GlobalSize(h) / 2;
+        let s = std::slice::from_raw_parts(ptr, max);
+        let n = s.iter().position(|c| *c == 0).unwrap_or(max);
+        let text = String::from_utf16_lossy(&s[..n]);
+        let _ = GlobalUnlock(h);
+        Ok(text)
+    })
+    .ok()
+}
+
+// MARK: files, links, sound
+
+pub fn desktop_dir() -> Option<PathBuf> {
+    unsafe {
+        let s = SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None).ok()?;
+        let path = PathBuf::from(String::from_utf16_lossy(s.as_wide()));
+        CoTaskMemFree(Some(s.0 as *const _));
+        Some(path)
+    }
+}
+
+/// Never overwrites: later saves get a numeric suffix.
+pub fn save_png(dir: &std::path::Path, png: &[u8], stamp: Stamp) -> std::result::Result<String, String> {
+    for attempt in 1..1000 {
+        let name = stamp.file_name(attempt);
+        let path = dir.join(&name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                return f.write_all(png).map(|_| name).map_err(|e| {
+                    let _ = std::fs::remove_file(&path);
+                    e.to_string()
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("同名文件过多".into())
+}
+
+/// Callers must validate the link first (`core::qr::link_host`).
+pub fn open_url(url: &str) -> bool {
+    let u = wide(url);
+    let r = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_SHOWNORMAL) };
+    r.0 as usize > 32
+}
+
+/// Two short noise bursts, synthesized once: a shutter without an asset file.
+pub fn play_shutter() {
+    static WAV: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let wav = WAV.get_or_init(|| {
+        const RATE: u32 = 22050;
+        let mut seed = 0x1234_5678u32;
+        let mut low = 0.0f32;
+        let pcm: Vec<u8> = (0..RATE / 6)
+            .flat_map(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let noise = (seed >> 16) as f32 / 32768.0 - 1.0;
+                low += (noise - low) * 0.45;
+                let t = i as f32 / RATE as f32;
+                let burst = |at: f32, decay: f32| if t < at { 0.0 } else { (-(t - at) * decay).exp() };
+                let s = low * (0.5 * burst(0.0, 130.0) + 0.35 * burst(0.065, 90.0));
+                ((s * 20000.0) as i16).to_le_bytes()
+            })
+            .collect();
+        let mut w = Vec::with_capacity(44 + pcm.len());
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        w.extend_from_slice(&RATE.to_le_bytes());
+        w.extend_from_slice(&(RATE * 2).to_le_bytes());
+        w.extend_from_slice(b"\x02\0\x10\0data");
+        w.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        w.extend_from_slice(&pcm);
+        w
+    });
+    unsafe {
+        let _ = PlaySoundW(PCWSTR(wav.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
+}
+
+// MARK: settings
+
+const KEY: PCWSTR = w!("Software\\SnapClip");
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const APPROVED: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+
+fn read_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let (mut v, mut n) = (0u32, 4u32);
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut n))
+    };
+    r.is_ok().then_some(v)
+}
+
+fn write_dword(name: PCWSTR, v: u32) {
+    unsafe {
+        let _ = RegSetKeyValueW(HKEY_CURRENT_USER, KEY, name, REG_DWORD.0, Some(&v as *const _ as *const _), 4);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    pub region: Hotkey,
+    pub screen: Hotkey,
+    pub sound: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true }
+    }
+}
+
+impl Settings {
+    /// Second value is true on the very first launch.
+    pub fn load() -> (Settings, bool) {
+        let d = Settings::default();
+        let key = |n| read_dword(KEY, n).and_then(Hotkey::unpack);
+        let s = Settings {
+            region: key(w!("HotkeyRegion")).unwrap_or(d.region),
+            screen: key(w!("HotkeyScreen")).unwrap_or(d.screen),
+            sound: read_dword(KEY, w!("Sound")).unwrap_or(1) != 0,
+        };
+        (s, read_dword(KEY, w!("Sound")).is_none())
+    }
+
+    pub fn save(&self) {
+        write_dword(w!("HotkeyRegion"), self.region.pack());
+        write_dword(w!("HotkeyScreen"), self.screen.pack());
+        write_dword(w!("Sound"), self.sound as u32);
+    }
+}
+
+pub fn dark_mode() -> bool {
+    read_dword(
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        w!("AppsUseLightTheme"),
+    ) == Some(0)
+}
+
+fn run_command() -> Option<Vec<u16>> {
+    let exe = std::env::current_exe().ok()?;
+    Some(wide(&format!("\"{}\" --background", exe.display())))
+}
+
+/// True only if Windows would start this very executable at sign-in.
+pub fn autostart() -> bool {
+    let mut buf = [0u16; 1024];
+    let mut n = size_of_val(&buf) as u32;
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, RUN, w!("SnapClip"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut n))
+    };
+    if r.is_err() || run_command().is_none_or(|c| !buf.starts_with(&c)) {
+        return false;
+    }
+    // Task Manager's startup page stores "disabled" as an odd first byte.
+    let mut state = [0u8; 12];
+    let mut n = 12u32;
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, APPROVED, w!("SnapClip"), RRF_RT_REG_BINARY, None, Some(state.as_mut_ptr() as *mut _), Some(&mut n))
+    };
+    r.is_err() || state[0] & 1 == 0
+}
+
+pub fn set_autostart(on: bool) -> bool {
+    unsafe {
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, w!("SnapClip"));
+        if on {
+            let Some(cmd) = run_command() else { return false };
+            RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("SnapClip"), REG_SZ.0, Some(cmd.as_ptr() as *const _), cmd.len() as u32 * 2)
+                .is_ok()
+        } else {
+            let r = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("SnapClip"));
+            r.is_ok() || r == ERROR_FILE_NOT_FOUND
+        }
+    }
+}
+
+pub fn rect_of(rc: RECT) -> R {
+    r(rc.left as f32, rc.top as f32, (rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32)
+}
