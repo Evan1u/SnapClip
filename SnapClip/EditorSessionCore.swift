@@ -8,9 +8,9 @@ enum EditorPresentationError: LocalizedError, Equatable {
   var errorDescription: String? {
     switch self {
     case .invalidImage:
-      return "无法读取这张截图。"
+      return tr("无法读取这张截图。", "Couldn't read this screenshot.")
     case .windowUnavailable:
-      return "无法创建编辑窗口。"
+      return tr("无法创建编辑窗口。", "Couldn't create the editor window.")
     }
   }
 }
@@ -488,14 +488,20 @@ final class EditorSessionCore {
           pngData: rendered
         )
         if self.clipboardService.copyText(text) {
-          self.showStatus("已复制 \(text.count) 个字符", isError: false)
+          self.showStatus(tr(
+            "已复制 \(text.count) 个字符",
+            "Characters copied: \(text.count)"), isError: false)
         } else {
-          self.showStatus("无法把文字写入剪贴板。", isError: true)
+          self.showStatus(tr(
+            "无法把文字写入剪贴板。",
+            "Couldn't copy the text to the clipboard."), isError: true)
         }
       } catch is CancellationError {
         return
       } catch {
-        self.showStatus("识别失败：\(error.localizedDescription)", isError: true)
+        self.showStatus(tr(
+          "识别失败：\(error.localizedDescription)",
+          "Text recognition failed: \(error.localizedDescription)"), isError: true)
       }
     }
   }
@@ -520,7 +526,9 @@ final class EditorSessionCore {
         let image = self.pixelSizedImage(from: data)
         self.canvas.showOCRSelection(image: image)
       } catch {
-        self.showStatus("OCR 合成失败：\(error.localizedDescription)", isError: true)
+        self.showStatus(tr(
+          "OCR 合成失败：\(error.localizedDescription)",
+          "Couldn't prepare the image for text recognition: \(error.localizedDescription)"), isError: true)
       }
     }
   }
@@ -548,7 +556,7 @@ final class EditorSessionCore {
     let sessionID = session.id
     isQRCodeWorking = true
     canvas.beginQRCodeMode()
-    showStatus("正在识别二维码…", isError: false)
+    showStatus(tr("正在识别二维码…", "Scanning for QR codes…"), isError: false)
     updateToolbar()
 
     qrTask = Task { [weak self] in
@@ -584,7 +592,9 @@ final class EditorSessionCore {
           ),
           effectiveCropRect: effectiveCropRect
         )
-        self.showStatus("识别到 \(results.count) 个二维码，点击查看", isError: false)
+        self.showStatus(tr(
+          "识别到 \(results.count) 个二维码，点击查看",
+          "QR codes found: \(results.count). Click one to view it."), isError: false)
         self.updateToolbar()
       } catch is CancellationError {
         return
@@ -647,9 +657,11 @@ final class EditorSessionCore {
     }
     if clipboardService.copyText(text) {
       qrPopoverController.dismiss()
-      showStatus("已复制二维码内容", isError: false)
+      showStatus(tr("已复制二维码内容", "QR code content copied"), isError: false)
     } else {
-      showStatus("无法把二维码内容写入剪贴板。", isError: true)
+      showStatus(tr(
+        "无法把二维码内容写入剪贴板。",
+        "Couldn't copy the QR code content to the clipboard."), isError: true)
     }
   }
 
@@ -658,7 +670,7 @@ final class EditorSessionCore {
     if externalURLOpener.open(url) {
       cancelSession()
     } else {
-      showStatus("无法打开链接。", isError: true)
+      showStatus(tr("无法打开链接。", "Couldn't open the link."), isError: true)
     }
   }
 
@@ -693,11 +705,13 @@ final class EditorSessionCore {
           data,
           capturedAt: session.capturedAt
         )
-        self.showStatus("已保存到桌面", isError: false)
+        self.showStatus(tr("已保存到桌面", "Saved to the desktop"), isError: false)
       } catch is CancellationError {
         return
       } catch {
-        self.showStatus("保存失败：\(error.localizedDescription)", isError: true)
+        self.showStatus(tr(
+          "保存失败：\(error.localizedDescription)",
+          "Couldn't save: \(error.localizedDescription)"), isError: true)
       }
     }
   }
@@ -706,7 +720,9 @@ final class EditorSessionCore {
     guard session != nil, renderTask == nil else { return }
     let state = canvas.snapshotInteractionState()
     guard state.annotations.isEmpty, !canvas.isInlineTextEditing else {
-      showStatus("已有标注，不能再截长图。请先撤销标注。", isError: true)
+      showStatus(tr(
+        "已有标注，不能再截长图。请先撤销标注。",
+        "A long screenshot has to start before you annotate. Undo your annotations first."), isError: true)
       return
     }
     onLongCaptureStart?()
@@ -770,7 +786,7 @@ final class EditorSessionCore {
           ocrCache: ocrCache
         )
         guard let delegate = self.sessionDelegate else {
-          self.showStatus("无法提交截图。", isError: true)
+          self.showStatus(tr("无法提交截图。", "Couldn't finish the screenshot."), isError: true)
           return
         }
         let result = deliver(delegate, output)
@@ -783,7 +799,9 @@ final class EditorSessionCore {
       } catch is CancellationError {
         return
       } catch {
-        self.showStatus("渲染失败：\(error.localizedDescription)", isError: true)
+        self.showStatus(tr(
+          "渲染失败：\(error.localizedDescription)",
+          "Couldn't render the image: \(error.localizedDescription)"), isError: true)
       }
     }
   }

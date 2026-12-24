@@ -80,51 +80,55 @@ struct EditorToolbarView: View {
   var body: some View {
     HStack(spacing: 2) {
       // Drawing on the image.
-      toolButton(.selection, title: "选择", symbol: "cursorarrow")
-      toolButton(.rectangle, title: "矩形", symbol: "rectangle")
-      toolButton(.ellipse, title: "椭圆", symbol: "circle")
-      toolButton(.line, title: "直线", symbol: "line.diagonal")
-      toolButton(.arrow, title: "箭头", symbol: "arrow.up.right")
-      toolButton(.brush, title: "画笔", symbol: "scribble")
-      toolButton(.text, title: "文字", symbol: "t.square")
-      toolButton(.mosaic, title: "马赛克", symbol: "square.grid.3x3")
-      toolButton(.highlight, title: "高亮选框", symbol: "rectangle.inset.filled")
-      toolButton(.crop, title: "裁剪", symbol: "crop")
+      toolButton(.selection, title: tr("选择", "Select"), symbol: "cursorarrow")
+      toolButton(.rectangle, title: tr("矩形", "Rectangle"), symbol: "rectangle")
+      toolButton(.ellipse, title: tr("椭圆", "Ellipse"), symbol: "circle")
+      toolButton(.line, title: tr("直线", "Line"), symbol: "line.diagonal")
+      toolButton(.arrow, title: tr("箭头", "Arrow"), symbol: "arrow.up.right")
+      toolButton(.brush, title: tr("画笔", "Brush"), symbol: "scribble")
+      toolButton(.text, title: tr("文字", "Text"), symbol: "t.square")
+      toolButton(.mosaic, title: tr("马赛克", "Mosaic"), symbol: "square.grid.3x3")
+      toolButton(.highlight, title: tr("高亮选框", "Spotlight"), symbol: "rectangle.inset.filled")
+      toolButton(.crop, title: tr("裁剪", "Crop"), symbol: "crop")
 
       divider
 
       // Doing something else with it.
       toolButton(.ocr, title: "OCR", symbol: "text.viewfinder")
-      toolButton(.qrCode, title: "二维码识别", symbol: "qrcode.viewfinder")
+      toolButton(.qrCode, title: tr("二维码识别", "Scan QR Code"), symbol: "qrcode.viewfinder")
       if viewModel.model.showsLongCapture {
         actionButton(
-          viewModel.model.canLongCapture ? "长截图（L）" : "已有标注，不能截长图",
+          viewModel.model.canLongCapture
+            ? tr("长截图（L）", "Long Screenshot (L)")
+            : tr(
+            "已有标注，不能截长图",
+            "A long screenshot has to start before you annotate"),
           symbol: "arrow.up.and.down.square",
           disabled: isBusy || !viewModel.model.canLongCapture,
           action: onLongCapture
         )
       }
-      actionButton("贴图（P）", symbol: "pin", disabled: isBusy, action: onPin)
+      actionButton(tr("贴图（P）", "Pin (P)"), symbol: "pin", disabled: isBusy, action: onPin)
 
       divider
 
       // Finishing.
       actionButton(
-        "撤销",
+        tr("撤销", "Undo"),
         symbol: "arrow.uturn.backward",
         disabled: !viewModel.model.canUndo || viewModel.model.isFrozen,
         action: onUndo
       )
       actionButton(
-        "保存到桌面",
+        tr("保存到桌面", "Save to Desktop"),
         symbol: "square.and.arrow.down",
         disabled: isBusy,
         action: onSaveToDesktop
       )
       actionButton(
-        "取消", symbol: "xmark", disabled: viewModel.model.isFrozen, action: onCancel)
+        tr("取消", "Cancel"), symbol: "xmark", disabled: viewModel.model.isFrozen, action: onCancel)
       actionButton(
-        "确认",
+        tr("确认", "Done"),
         symbol: "checkmark",
         isPrimary: true,
         disabled: viewModel.model.isFrozen,
@@ -368,8 +372,8 @@ struct EditorToolStylePanel: View {
   private var mosaicMenu: some View {
     HStack(spacing: 8) {
       HStack(spacing: 2) {
-        mosaicModeButton(.blackout, title: "涂黑")
-        mosaicModeButton(.pixelate, title: "像素化")
+        mosaicModeButton(.blackout, title: tr("涂黑", "Blackout"))
+        mosaicModeButton(.pixelate, title: tr("像素化", "Pixelate"))
       }
       .padding(2)
       .background(Color.black.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
@@ -437,16 +441,16 @@ struct EditorToolStylePanel: View {
   private var highlightMenu: some View {
     VStack(spacing: 10) {
       HStack(spacing: 2) {
-        highlightShapeButton(.rectangle, title: "矩形", shape: Rectangle())
+        highlightShapeButton(.rectangle, title: tr("矩形", "Rectangle"), shape: Rectangle())
         highlightShapeButton(
-          .roundedRectangle, title: "圆角矩形", shape: RoundedRectangle(cornerRadius: 4))
-        highlightShapeButton(.ellipse, title: "圆形", shape: Ellipse())
+          .roundedRectangle, title: tr("圆角矩形", "Rounded"), shape: RoundedRectangle(cornerRadius: 4))
+        highlightShapeButton(.ellipse, title: tr("圆形", "Ellipse"), shape: Ellipse())
       }
       .padding(2)
       .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
 
       HStack(spacing: 8) {
-        Text("遮罩浓度")
+        Text(tr("遮罩浓度", "Dimming"))
         Slider(
           value: Binding(
             get: { model.highlightOpacity },
@@ -458,7 +462,7 @@ struct EditorToolStylePanel: View {
             onAction(.endHighlightOpacityChange)
           }
         }
-        .accessibilityLabel("遮罩浓度")
+        .accessibilityLabel(tr("遮罩浓度", "Dimming"))
         Text("\(Int((model.highlightOpacity * 100).rounded()))%")
           .monospacedDigit()
           .frame(width: 36, alignment: .trailing)
@@ -498,12 +502,12 @@ struct EditorToolStylePanel: View {
 
   private var ocrMenu: some View {
     VStack(spacing: 10) {
-      Text("整图文字识别")
+      Text(tr("整图文字识别", "Recognize All Text"))
         .font(.headline)
       Button {
         onAction(.copyAllOCRText)
       } label: {
-        Label("复制全部文字", systemImage: "doc.on.doc")
+        Label(tr("复制全部文字", "Copy All Text"), systemImage: "doc.on.doc")
           .frame(maxWidth: .infinity)
       }
       .disabled(model.isOCRWorking)
@@ -610,13 +614,13 @@ private extension EditorFontDesign {
   var shortName: String {
     switch self {
     case .system:
-      return "黑体"
+      return tr("黑体", "Sans")
     case .serif:
-      return "衬线"
+      return tr("衬线", "Serif")
     case .rounded:
-      return "圆体"
+      return tr("圆体", "Rounded")
     case .monospaced:
-      return "等宽"
+      return tr("等宽", "Mono")
     }
   }
 }

@@ -54,11 +54,13 @@
 		D10000000000000000000102 /* CaptureSelectionModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000002 /* CaptureSelectionModelsTests.swift */; };
 		D10000000000000000000103 /* EditorOverlayLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000003 /* EditorOverlayLayoutTests.swift */; };
 		F2B000000000000000000002 /* PinWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B000000000000000000002 /* PinWindowTests.swift */; };
+		F3C000000000000000000102 /* AppLanguageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000002 /* AppLanguageTests.swift */; };
 		F2B000000000000000000001 /* LongCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B000000000000000000001 /* LongCaptureTests.swift */; };
 		F2B000000000000000000000 /* LongScreenshotStitcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B000000000000000000000 /* LongScreenshotStitcherTests.swift */; };
 		E10000000000000000000201 /* QRCodeRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000101 /* QRCodeRecognition.swift */; };
 		E10000000000000000000202 /* EditorQRCodeOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000102 /* EditorQRCodeOverlayView.swift */; };
 		E10000000000000000000203 /* QRCodeActionPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000103 /* QRCodeActionPopover.swift */; };
+		F3C000000000000000000101 /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000001 /* AppLanguage.swift */; };
 		E10000000000000000000211 /* QRCodeRecognitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000111 /* QRCodeRecognitionTests.swift */; };
 		E10000000000000000000212 /* QRCodeOverlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000112 /* QRCodeOverlayTests.swift */; };
 		E10000000000000000000213 /* EditorSessionCoreQRCodeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000113 /* EditorSessionCoreQRCodeTests.swift */; };
@@ -123,11 +125,13 @@
 		D10000000000000000000002 /* CaptureSelectionModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSelectionModelsTests.swift; sourceTree = "<group>"; };
 		D10000000000000000000003 /* EditorOverlayLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorOverlayLayoutTests.swift; sourceTree = "<group>"; };
 		F1B000000000000000000002 /* PinWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinWindowTests.swift; sourceTree = "<group>"; };
+		F3C000000000000000000002 /* AppLanguageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguageTests.swift; sourceTree = "<group>"; };
 		F1B000000000000000000001 /* LongCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongCaptureTests.swift; sourceTree = "<group>"; };
 		F1B000000000000000000000 /* LongScreenshotStitcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongScreenshotStitcherTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000101 /* QRCodeRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeRecognition.swift; sourceTree = "<group>"; };
 		E10000000000000000000102 /* EditorQRCodeOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorQRCodeOverlayView.swift; sourceTree = "<group>"; };
 		E10000000000000000000103 /* QRCodeActionPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeActionPopover.swift; sourceTree = "<group>"; };
+		F3C000000000000000000001 /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
 		E10000000000000000000111 /* QRCodeRecognitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeRecognitionTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000112 /* QRCodeOverlayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeOverlayTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000113 /* EditorSessionCoreQRCodeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorSessionCoreQRCodeTests.swift; sourceTree = "<group>"; };
@@ -206,6 +210,7 @@
 				E10000000000000000000101 /* QRCodeRecognition.swift */,
 				E10000000000000000000102 /* EditorQRCodeOverlayView.swift */,
 				E10000000000000000000103 /* QRCodeActionPopover.swift */,
+				F3C000000000000000000001 /* AppLanguage.swift */,
 				A0000000000000000000000A /* Info.plist */,
 			);
 			path = SnapClip;
@@ -226,6 +231,7 @@
 				D10000000000000000000002 /* CaptureSelectionModelsTests.swift */,
 				D10000000000000000000003 /* EditorOverlayLayoutTests.swift */,
 				F1B000000000000000000002 /* PinWindowTests.swift */,
+				F3C000000000000000000002 /* AppLanguageTests.swift */,
 				F1B000000000000000000001 /* LongCaptureTests.swift */,
 				F1B000000000000000000000 /* LongScreenshotStitcherTests.swift */,
 				E10000000000000000000111 /* QRCodeRecognitionTests.swift */,
@@ -390,6 +396,7 @@
 				E10000000000000000000201 /* QRCodeRecognition.swift in Sources */,
 				E10000000000000000000202 /* EditorQRCodeOverlayView.swift in Sources */,
 				E10000000000000000000203 /* QRCodeActionPopover.swift in Sources */,
+				F3C000000000000000000101 /* AppLanguage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -409,6 +416,7 @@
 				D10000000000000000000102 /* CaptureSelectionModelsTests.swift in Sources */,
 				D10000000000000000000103 /* EditorOverlayLayoutTests.swift in Sources */,
 				F2B000000000000000000002 /* PinWindowTests.swift in Sources */,
+				F3C000000000000000000102 /* AppLanguageTests.swift in Sources */,
 				F2B000000000000000000001 /* LongCaptureTests.swift in Sources */,
 				F2B000000000000000000000 /* LongScreenshotStitcherTests.swift in Sources */,
 				E10000000000000000000211 /* QRCodeRecognitionTests.swift in Sources */,

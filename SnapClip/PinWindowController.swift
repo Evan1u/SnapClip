@@ -154,7 +154,7 @@ final class PinPanel: NSPanel {
     isReleasedWhenClosed = false
     contentView = pinView
     setFrame(frame, display: true)
-    setAccessibilityLabel("贴图")
+    setAccessibilityLabel(tr("贴图", "Pin"))
   }
 
   override var canBecomeKey: Bool { true }
@@ -195,14 +195,16 @@ final class PinPanel: NSPanel {
   }
 
   @objc func copyPin() {
-    pinView.showNotice(onCopy?() == true ? "已复制" : "复制失败")
+    pinView.showNotice(onCopy?() == true ? tr("已复制", "Copied") : tr("复制失败", "Couldn't copy"))
   }
 
   @objc func savePin() {
     Task { [weak self] in
       guard let onSave = self?.onSave else { return }
       let isSaved = await onSave()
-      self?.pinView.showNotice(isSaved ? "已保存到桌面" : "保存失败")
+      self?.pinView.showNotice(isSaved
+        ? tr("已保存到桌面", "Saved to the desktop")
+        : tr("保存失败", "Couldn't save"))
     }
   }
 
@@ -225,12 +227,12 @@ final class PinPanel: NSPanel {
   func makeMenu() -> NSMenu {
     let menu = NSMenu()
     let items: [(String, Selector, String)?] = [
-      ("复制", #selector(copyPin), "c"),
-      ("保存到桌面", #selector(savePin), "s"),
-      ("原始大小", #selector(restoreOriginalSize), ""),
+      (tr("复制", "Copy"), #selector(copyPin), "c"),
+      (tr("保存到桌面", "Save to Desktop"), #selector(savePin), "s"),
+      (tr("原始大小", "Original Size"), #selector(restoreOriginalSize), ""),
       nil,
-      ("关闭", #selector(closePin), "w"),
-      ("关闭全部贴图", #selector(closeAllPins), ""),
+      (tr("关闭", "Close"), #selector(closePin), "w"),
+      (tr("关闭全部贴图", "Close All Pins"), #selector(closeAllPins), ""),
     ]
     for item in items {
       guard let (title, action, key) = item else {
@@ -280,10 +282,10 @@ final class PinCloseButton: NSButton {
     self.action = action
     isBordered = false
     imagePosition = .imageOnly
-    image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭贴图")?
+    image = NSImage(systemSymbolName: "xmark", accessibilityDescription: tr("关闭贴图", "Close pin"))?
       .withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
     contentTintColor = .white
-    toolTip = "关闭贴图"
+    toolTip = tr("关闭贴图", "Close pin")
     alphaValue = Self.restingOpacity
     wantsLayer = true
     let shadow = NSShadow()
@@ -350,7 +352,7 @@ final class PinImageView: NSView {
     noticeLabel.isHidden = true
     addSubview(noticeLabel)
     addSubview(closeButton)
-    setAccessibilityLabel("贴图")
+    setAccessibilityLabel(tr("贴图", "Pin"))
   }
 
   required init?(coder: NSCoder) {

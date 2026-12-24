@@ -90,13 +90,13 @@ final class EditorOCRSelectionView: NSView, ImageAnalysisOverlayViewDelegate {
     imageView.imageScaling = .scaleProportionallyUpOrDown
     imageView.imageAlignment = .alignCenter
     imageView.translatesAutoresizingMaskIntoConstraints = false
-    imageView.setAccessibilityLabel("截图")
+    imageView.setAccessibilityLabel(tr("截图", "Screenshot"))
 
     overlayView.delegate = self
     overlayView.trackingImageView = imageView
     overlayView.preferredInteractionTypes = .textSelection
     overlayView.translatesAutoresizingMaskIntoConstraints = false
-    overlayView.setAccessibilityLabel("可选择的图片文字")
+    overlayView.setAccessibilityLabel(tr("可选择的图片文字", "Selectable text in the image"))
 
     addSubview(imageView)
     addSubview(overlayView)

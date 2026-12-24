@@ -9,9 +9,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
   var title: String {
     switch self {
-    case .shortcuts: "快捷键"
-    case .general: "通用"
-    case .privacy: "隐私与权限"
+    case .shortcuts: tr("快捷键", "Shortcuts")
+    case .general: tr("通用", "General")
+    case .privacy: tr("隐私与权限", "Privacy & Permissions")
     }
   }
 
@@ -64,6 +64,9 @@ struct PreferencesView: View {
     .background(SnapClipDesign.background(for: colorScheme).ignoresSafeArea())
     .foregroundStyle(SnapClipDesign.textPrimary(for: colorScheme))
     .tint(SnapClipDesign.accent)
+    .navigationTitle(tr("SnapClip 设置", "SnapClip Settings"))
+    // Rebuilds every row, including those whose inputs did not change.
+    .id(model.language)
     .onAppear {
       model.refreshLoginItemStatus()
     }
@@ -85,10 +88,12 @@ struct PreferencesView: View {
 
   @ViewBuilder
   private var shortcutsPane: some View {
-    SettingsSection(title: "截图快捷键", systemImage: "keyboard") {
+    SettingsSection(title: tr("截图快捷键", "Screenshot Shortcuts"), systemImage: "keyboard") {
       ShortcutRow(
-        title: "选区或窗口",
-        subtitle: "进入选区模式，按空格可切换到窗口截图。",
+        title: tr("选区或窗口", "Region or Window"),
+        subtitle: tr(
+          "进入选区模式，按空格可切换到窗口截图。",
+          "Drag to select a region, or press Space to pick a window."),
         shortcut: model.interactiveShortcut,
         hasError: model.shortcutError?.action == .interactiveCapture,
         onChange: { model.updateShortcut($0, for: .interactiveCapture) },
@@ -98,8 +103,8 @@ struct PreferencesView: View {
       SettingsRowDivider()
 
       ShortcutRow(
-        title: "主显示器全屏",
-        subtitle: "截取当前主显示器并直接复制。",
+        title: tr("主显示器全屏", "Main Display"),
+        subtitle: tr("截取当前主显示器并直接复制。", "Capture the main display and copy it right away."),
         shortcut: model.mainDisplayShortcut,
         hasError: model.shortcutError?.action == .mainDisplayCapture,
         onChange: { model.updateShortcut($0, for: .mainDisplayCapture) },
@@ -114,7 +119,9 @@ struct PreferencesView: View {
       }
 
       Label(
-        "单击快捷键框后按下新组合，按 Esc 取消。组合中必须包含修饰键。",
+        tr(
+          "单击快捷键框后按下新组合，按 Esc 取消。组合中必须包含修饰键。",
+          "Click a shortcut, then press the new keys. Press Esc to cancel. A modifier key is required."),
         systemImage: "info.circle"
       )
       .font(SnapClipDesign.caption)
@@ -127,15 +134,17 @@ struct PreferencesView: View {
     if model.hotKeyPermissionRequired {
       SettingsCallout(
         systemImage: "exclamationmark.triangle.fill",
-        title: "需要辅助功能权限",
-        message: "使用 ⇧⌘3 / ⇧⌘4 时，SnapClip 需要接管按键并阻止系统重复截图。"
+        title: tr("需要辅助功能权限", "Accessibility Permission Needed"),
+        message: tr(
+          "使用 ⇧⌘3 / ⇧⌘4 时，SnapClip 需要接管按键并阻止系统重复截图。",
+          "To use ⇧⌘3 / ⇧⌘4, SnapClip has to take over these keys so that macOS doesn't take a second screenshot.")
       ) {
         HStack(spacing: SnapClipDesign.spaceS) {
-          Button("请求权限", action: model.requestHotKeyPermission)
+          Button(tr("请求权限", "Request Permission"), action: model.requestHotKeyPermission)
             .buttonStyle(SettingsPrimaryButtonStyle())
-          Button("打开系统设置", action: model.openAccessibilitySettings)
+          Button(tr("打开系统设置", "Open System Settings"), action: model.openAccessibilitySettings)
             .buttonStyle(SettingsSecondaryButtonStyle())
-          Button("重新检测", action: model.retryHotKeys)
+          Button(tr("重新检测", "Check Again"), action: model.retryHotKeys)
             .buttonStyle(SettingsLinkButtonStyle())
         }
       }
@@ -146,10 +155,12 @@ struct PreferencesView: View {
 
   @ViewBuilder
   private var generalPane: some View {
-    SettingsSection(title: "行为", systemImage: "switch.2") {
+    SettingsSection(title: tr("行为", "Behavior"), systemImage: "switch.2") {
       ToggleRow(
-        title: "播放截图音效",
-        subtitle: "每次截图成功后播放系统截图音效。",
+        title: tr("播放截图音效", "Play Sound"),
+        subtitle: tr(
+          "每次截图成功后播放系统截图音效。",
+          "Play the system screenshot sound after each capture."),
         isOn: Binding(
           get: { model.soundEnabled },
           set: { model.setSoundEnabled($0) }
@@ -159,19 +170,44 @@ struct PreferencesView: View {
       SettingsRowDivider()
 
       ToggleRow(
-        title: "登录时启动",
-        subtitle: "登录这台 Mac 后自动在菜单栏运行 SnapClip。",
+        title: tr("登录时启动", "Launch at Login"),
+        subtitle: tr(
+          "登录这台 Mac 后自动在菜单栏运行 SnapClip。",
+          "Start SnapClip in the menu bar when you log in to this Mac."),
         isOn: Binding(
           get: { model.launchAtLoginEnabled },
           set: { model.setLaunchAtLogin($0) }
         )
       )
 
+      SettingsRowDivider()
+
+      SettingsRow(
+        title: tr("语言", "Language"),
+        subtitle: tr("切换后立即生效。", "Changes take effect right away.")
+      ) {
+        Picker(
+          tr("语言", "Language"),
+          selection: Binding(
+            get: { model.language },
+            set: { model.setLanguage($0) }
+          )
+        ) {
+          ForEach(AppLanguage.allCases) { language in
+            Text(language.title).tag(language)
+          }
+        }
+        .labelsHidden()
+        .fixedSize()
+      }
+
       if model.loginItemRequiresApproval {
         SettingsRowDivider()
         InlineNoticeRow(
-          message: "系统需要你批准 SnapClip 登录项，批准后才会自动启动。",
-          actionTitle: "打开登录项设置",
+          message: tr(
+            "系统需要你批准 SnapClip 登录项，批准后才会自动启动。",
+            "macOS needs you to approve SnapClip as a login item before it can start automatically."),
+          actionTitle: tr("打开登录项设置", "Open Login Items"),
           action: model.openLoginItemSettings
         )
       }
@@ -179,15 +215,17 @@ struct PreferencesView: View {
 
     UpdateSettingsSection(updater: model.updater)
 
-    SettingsSection(title: "默认设置", systemImage: "arrow.counterclockwise") {
+    SettingsSection(title: tr("默认设置", "Defaults"), systemImage: "arrow.counterclockwise") {
       SettingsRow(
-        title: "恢复快捷键与音效",
-        subtitle: "不会修改登录启动状态或清空截图历史。"
+        title: tr("恢复快捷键与音效", "Restore Shortcuts and Sound"),
+        subtitle: tr(
+          "不会修改登录启动状态、语言或截图历史。",
+          "Your login setting, language and screenshot history stay as they are.")
       ) {
         Button {
           model.restoreDefaults()
         } label: {
-          Label("恢复默认", systemImage: "arrow.counterclockwise")
+          Label(tr("恢复默认", "Restore Defaults"), systemImage: "arrow.counterclockwise")
         }
         .buttonStyle(SettingsSecondaryButtonStyle())
       }
@@ -199,34 +237,40 @@ struct PreferencesView: View {
   @ViewBuilder
   private var privacyPane: some View {
     VStack(alignment: .leading, spacing: SnapClipDesign.spaceS) {
-      SnapClipSectionLabel(title: "本机处理", systemImage: "lock")
+      SnapClipSectionLabel(title: tr("本机处理", "On This Mac"), systemImage: "lock")
         .padding(.horizontal, SnapClipDesign.spaceXS)
 
       SettingsCallout(
         systemImage: "checkmark.shield.fill",
-        title: "仅在本机，且仅限当前会话",
-        message: "截图历史和 OCR 不离开这台 Mac；SnapClip 只在检查和下载更新时访问 GitHub，退出后自动清空历史。"
+        title: tr("仅在本机，且仅限当前会话", "Only on this Mac, only until you quit"),
+        message: tr(
+          "截图历史和 OCR 不离开这台 Mac；SnapClip 只在检查和下载更新时访问 GitHub，退出后自动清空历史。",
+          "Screenshot history and text recognition never leave this Mac. SnapClip only contacts GitHub to check for and download updates, and clears the history when you quit.")
       ) {
         EmptyView()
       }
     }
 
-    SettingsSection(title: "系统权限", systemImage: "hand.raised") {
+    SettingsSection(title: tr("系统权限", "System Permissions"), systemImage: "hand.raised") {
       SettingsRow(
-        title: "屏幕录制",
-        subtitle: "截图需要此权限，可随时在系统设置中撤销。"
+        title: tr("屏幕录制", "Screen Recording"),
+        subtitle: tr(
+          "截图需要此权限，可随时在系统设置中撤销。",
+          "Needed for screenshots. You can revoke it in System Settings at any time.")
       ) {
-        Button("打开系统设置", action: model.openScreenCaptureSettings)
+        Button(tr("打开系统设置", "Open System Settings"), action: model.openScreenCaptureSettings)
           .buttonStyle(SettingsSecondaryButtonStyle())
       }
 
       SettingsRowDivider()
 
       SettingsRow(
-        title: "辅助功能",
-        subtitle: "使用 ⇧⌘3 / ⇧⌘4 时用于接管系统截图按键。"
+        title: tr("辅助功能", "Accessibility"),
+        subtitle: tr(
+          "使用 ⇧⌘3 / ⇧⌘4 时用于接管系统截图按键。",
+          "Used to take over the system screenshot keys ⇧⌘3 / ⇧⌘4.")
       ) {
-        Button("打开系统设置", action: model.openAccessibilitySettings)
+        Button(tr("打开系统设置", "Open System Settings"), action: model.openAccessibilitySettings)
           .buttonStyle(SettingsSecondaryButtonStyle())
       }
     }
@@ -239,17 +283,19 @@ private struct UpdateSettingsSection: View {
   @ViewBuilder
   private var updateButton: some View {
     if updater.availableVersion == nil {
-      Button("检查更新", action: updater.checkNow)
+      Button(tr("检查更新", "Check for Updates"), action: updater.checkNow)
     } else {
-      Button("更新并重启", action: updater.installNow)
+      Button(tr("更新并重启", "Update and Restart"), action: updater.installNow)
     }
   }
 
   var body: some View {
-    SettingsSection(title: "更新", systemImage: "arrow.down.circle") {
+    SettingsSection(title: tr("更新", "Updates"), systemImage: "arrow.down.circle") {
       ToggleRow(
-        title: "自动更新",
-        subtitle: "定期检查 GitHub 上的新版本，在没有截图记录和贴图且空闲时自动安装。",
+        title: tr("自动更新", "Automatic Updates"),
+        subtitle: tr(
+          "定期检查 GitHub 上的新版本，在没有截图记录和贴图且空闲时自动安装。",
+          "Regularly check GitHub for new versions, and install them when SnapClip is idle with no recent screenshots or pins."),
         isOn: Binding(
           get: { updater.automaticUpdatesEnabled },
           set: { updater.setAutomaticUpdates($0) }
@@ -259,7 +305,7 @@ private struct UpdateSettingsSection: View {
       SettingsRowDivider()
 
       SettingsRow(
-        title: "当前版本 v\(updater.currentVersion)",
+        title: tr("当前版本 v\(updater.currentVersion)", "Current Version v\(updater.currentVersion)"),
         subtitle: updater.statusText
       ) {
         updateButton
@@ -285,7 +331,7 @@ private struct SettingsSidebar: View {
         VStack(alignment: .leading, spacing: SnapClipDesign.spaceXS) {
           Text("SnapClip")
             .font(SnapClipDesign.brandTitle)
-          Text("快捷、安静，只保留需要的内容。")
+          Text(tr("快捷、安静，只保留需要的内容。", "Quick, quiet, and only what you need."))
             .font(SnapClipDesign.caption)
             .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
             .fixedSize(horizontal: false, vertical: true)
@@ -321,9 +367,15 @@ private struct SidebarItem: View {
 
   var body: some View {
     Button(action: action) {
-      Label(pane.title, systemImage: pane.systemImage)
-        .font(SnapClipDesign.heading)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      // The symbols differ in width. A fixed column keeps the titles aligned.
+      HStack(spacing: SnapClipDesign.spaceS) {
+        Image(systemName: pane.systemImage)
+          .frame(width: 22)
+          .accessibilityHidden(true)
+        Text(pane.title)
+      }
+      .font(SnapClipDesign.heading)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .buttonStyle(SidebarItemButtonStyle(isSelected: isSelected, isHovered: isHovered))
     .onHover { hovering in
@@ -383,7 +435,7 @@ private struct SettingsStatusCard: View {
             .frame(width: 7, height: 7)
         }
 
-        Text(model.statusIsError ? "需要处理" : "运行正常")
+        Text(model.statusIsError ? tr("需要处理", "Needs Attention") : tr("运行正常", "Running"))
           .font(SnapClipDesign.metadata)
           .tracking(0.7)
           .foregroundStyle(titleColor)
@@ -520,9 +572,9 @@ private struct ShortcutRow: View {
             .allowsHitTesting(false)
         }
       }
-      .accessibilityLabel("\(title)快捷键")
+      .accessibilityLabel(tr("\(title)快捷键", "\(title) shortcut"))
       .accessibilityValue(shortcut.displayString)
-      .accessibilityHint("单击后按下新的快捷键组合")
+      .accessibilityHint(tr("单击后按下新的快捷键组合", "Click, then press the new shortcut"))
     }
   }
 }

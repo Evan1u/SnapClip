@@ -168,6 +168,23 @@ private final class StubHotKeyService: HotKeyServing {
 
 @MainActor
 final class AppModelTests: XCTestCase {
+  override func setUp() async throws {
+    AppLanguage.current = .chinese
+  }
+
+  func testChangingTheLanguageAppliesAtOnceAndIsStored() {
+    let defaults = UserDefaults(suiteName: UUID().uuidString)!
+    let model = makeModel(clipboard: StubClipboardService(), defaults: defaults)
+    XCTAssertEqual(model.statusMessage, "就绪")
+
+    model.setLanguage(.english)
+
+    XCTAssertEqual(model.language, .english)
+    XCTAssertEqual(model.statusMessage, "Ready")
+    XCTAssertEqual(model.updater.statusText.contains("更新"), false)
+    XCTAssertEqual(AppLanguage.stored(in: defaults), .english)
+  }
+
   func testSuccessfulCaptureOpensInPlaceEditingWithoutWriting() async {
     let clipboard = StubClipboardService()
     let model = makeModel(clipboard: clipboard)

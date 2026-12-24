@@ -53,7 +53,7 @@ private struct QRCodeActionCard: View {
 
         if let onOpen {
           Button(action: onOpen) {
-            Label("打开链接", systemImage: "arrow.up.right.square")
+            Label(tr("打开链接", "Open Link"), systemImage: "arrow.up.right.square")
               .frame(minWidth: 100, minHeight: 32)
           }
           .buttonStyle(QRCodePrimaryButtonStyle())
@@ -73,9 +73,13 @@ private struct QRCodeActionCard: View {
     return false
   }
 
-  private var kindTitle: String { isLink ? "二维码链接" : "二维码文本" }
+  private var kindTitle: String {
+    isLink ? tr("二维码链接", "QR Code Link") : tr("二维码文本", "QR Code Text")
+  }
   private var iconName: String { isLink ? "link" : "text.alignleft" }
-  private var copyTitle: String { isLink ? "复制链接" : "复制内容" }
+  private var copyTitle: String {
+    isLink ? tr("复制链接", "Copy Link") : tr("复制内容", "Copy Content")
+  }
 
   private var displayHost: String? {
     guard case .link(_, let host, _) = payloadKind else { return nil }

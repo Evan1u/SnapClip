@@ -15,7 +15,7 @@ enum ScreenshotRendererError: LocalizedError, Equatable {
   case invalidImage
 
   var errorDescription: String? {
-    "无法读取或生成截图 PNG。"
+    tr("无法读取或生成截图 PNG。", "Couldn't read or create the screenshot PNG.")
   }
 }
 

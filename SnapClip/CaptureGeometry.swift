@@ -84,29 +84,29 @@ enum CaptureGeometryError: LocalizedError, Equatable, Sendable {
   var errorDescription: String? {
     switch self {
     case .invalidPointScale:
-      return "无法读取有效的屏幕缩放比例。"
+      return tr("无法读取有效的屏幕缩放比例。", "Couldn't read a valid display scale.")
     case .invalidGeometry:
-      return "显示器几何信息无效。"
+      return tr("显示器几何信息无效。", "The display geometry is invalid.")
     case .invalidPixelDimensions:
-      return "无法计算有效像素尺寸。"
+      return tr("无法计算有效像素尺寸。", "Couldn't work out a valid pixel size.")
     case .cropOutsideSource:
-      return "选区超出了可用截图范围。"
+      return tr("选区超出了可用截图范围。", "The selection is outside the area that can be captured.")
     case .pngEncodingFailed:
-      return "无法生成截图 PNG。"
+      return tr("无法生成截图 PNG。", "Couldn't create the screenshot PNG.")
     case .topologyChanged:
-      return "显示器设置已变化，请重试。"
+      return tr("显示器设置已变化，请重试。", "The display setup changed. Try again.")
     case .noDisplays:
-      return "没有可用的显示器。"
+      return tr("没有可用的显示器。", "No display is available.")
     case .permissionDenied:
-      return "需要屏幕录制权限才能截图。"
+      return tr("需要屏幕录制权限才能截图。", "Screenshots need the Screen Recording permission.")
     case .contentEnumerationFailed:
-      return "无法读取当前屏幕内容。"
+      return tr("无法读取当前屏幕内容。", "Couldn't read the screen.")
     case .displayUnavailable:
-      return "显示器当前不可用，请重试。"
+      return tr("显示器当前不可用，请重试。", "The display isn't available right now. Try again.")
     case .windowUnavailable:
-      return "该窗口当前不可用，请重新选择。"
+      return tr("该窗口当前不可用，请重新选择。", "That window isn't available right now. Pick another one.")
     case .platformFailure(let code):
-      return "系统截图失败（状态码：\(code)）。"
+      return tr("系统截图失败（状态码：\(code)）。", "The system screenshot failed (code \(code)).")
     }
   }
 }
