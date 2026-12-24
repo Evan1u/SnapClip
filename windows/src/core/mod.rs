@@ -1,0 +1,12 @@
+//! Platform-independent logic. Everything in here is unit tested on any OS.
+pub mod editor;
+pub mod geom;
+pub mod history;
+pub mod hotkey;
+pub mod image;
+pub mod layout;
+pub mod ocr;
+pub mod qr;
+pub mod stitch;
+pub mod text_edit;
+pub mod update;

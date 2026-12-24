@@ -25,6 +25,8 @@ SnapClip 是一款面向 **Apple Silicon、macOS 14+** 的原生菜单栏截图�
 
 确认后截图才写入剪贴板，并在应用运行期间保留最近三张。没有账号、没有云端、没有分析统计，OCR、二维码识别与实况文本也全部在本机完成；退出应用，历史立即清空。
 
+> **Windows 用户**：原生 Windows 版在 [`windows/`](windows/README.md)，用 Rust 重写，单个约 1 MB 的 exe。
+
 ## 核心流程
 
 <table>
