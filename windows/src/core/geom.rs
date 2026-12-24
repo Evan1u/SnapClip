@@ -15,6 +15,11 @@ impl P {
         (self.x - o.x).hypot(self.y - o.y)
     }
 
+    /// Point on the way to `o`, from 0 to 1.
+    pub fn lerp(self, o: P, t: f32) -> P {
+        p(self.x + (o.x - self.x) * t, self.y + (o.y - self.y) * t)
+    }
+
     pub fn offset(self, dx: f32, dy: f32) -> P {
         p(self.x + dx, self.y + dy)
     }

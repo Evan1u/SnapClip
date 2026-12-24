@@ -82,6 +82,9 @@ enum Btn {
     Larger,
     Brush(u32),
     Mode(MosaicMode),
+    Shape(Shape),
+    /// Slider for the veil around highlights.
+    Dim,
     CopyAll,
     CopySelected,
     QrCopy,
@@ -627,8 +630,10 @@ const GROUPS: [&[Item]; 3] = [
         (Btn::Tool(Tool::Ellipse), icons::ELLIPSE, "椭圆（Shift 正圆）"),
         (Btn::Tool(Tool::Line), icons::LINE, "直线（Shift 对齐 45°）"),
         (Btn::Tool(Tool::Arrow), icons::ARROW, "箭头（Shift 对齐 45°）"),
+        (Btn::Tool(Tool::Pen), icons::PEN, "画笔"),
         (Btn::Tool(Tool::Text), icons::TEXT, "文字"),
         (Btn::Tool(Tool::Mosaic), icons::MOSAIC, "涂黑 / 马赛克"),
+        (Btn::Tool(Tool::Spot), icons::SPOT, "高亮选框（Shift 正方形、正圆）"),
         (Btn::Tool(Tool::Crop), icons::CROP, "裁剪"),
     ],
     &[
@@ -649,7 +654,9 @@ const GAP: f32 = 4.0;
 /// Extra room between groups, with a line in the middle.
 const SPLIT: f32 = 13.0;
 const BAR_PAD: f32 = 8.0;
-const BAR_W: f32 = 2.0 * BAR_PAD + 16.0 * (BUTTON + GAP) - GAP + 2.0 * SPLIT;
+/// Radius of the slider knob.
+const KNOB: f32 = 8.0;
+const BAR_W: f32 = 2.0 * BAR_PAD + 18.0 * (BUTTON + GAP) - GAP + 2.0 * SPLIT;
 const BAR_H: f32 = BUTTON + 2.0 * BAR_PAD;
 
 const NO_LONG: &str = "长截图要在标注之前开始，历史图片不支持";
@@ -729,7 +736,7 @@ impl Edit {
     }
 
     fn cursor(&self, k: f32) -> Option<PCWSTR> {
-        if self.button_at(self.mouse).is_some() && self.ed.gesture.is_none() {
+        if self.down == Some(Btn::Dim) || self.button_at(self.mouse).is_some() && self.ed.gesture.is_none() {
             return Some(IDC_ARROW);
         }
         let q = self.model(self.mouse);
@@ -777,7 +784,7 @@ impl Edit {
 
     // MARK: pointer
 
-    fn moved(&mut self, cx: &Ctx, k: f32, shift: bool) {
+    fn moved(&mut self, cx: &mut Ctx, k: f32, shift: bool) {
         let q = self.model(self.mouse);
         self.hover = if self.ed.gesture.is_none() { self.button_at(self.mouse) } else { None };
         if self.word_drag {
@@ -787,14 +794,29 @@ impl Edit {
         } else if self.text.as_ref().is_some_and(|t| t.selecting) {
             let at = self.caret_from(cx, q);
             self.text.as_mut().unwrap().buf.set_caret(at, true);
+        } else if self.down == Some(Btn::Dim) {
+            self.slide(cx, k);
         } else {
             self.ed.pointer_drag(q, shift);
         }
-        let _ = k;
+    }
+
+    /// Follows the mouse with the veil slider.
+    fn slide(&mut self, cx: &mut Ctx, k: f32) {
+        let Some((b, _)) = self.hits.iter().find(|h| h.1 == Btn::Dim) else { return };
+        let (from, len) = (b.x + KNOB * k, b.w - 2.0 * KNOB * k);
+        let f = ((self.mouse.x - from) / len).clamp(0.0, 1.0);
+        // Whole percent, as shown next to it.
+        self.ed.drag_dim(((DIM.0 + f * (DIM.1 - DIM.0)) * 100.0).round() / 100.0);
+        cx.style.dim = self.ed.style.dim;
     }
 
     fn pressed(&mut self, cx: &mut Ctx, hwnd: HWND, k: f32, shift: bool) {
         self.down = self.button_at(self.mouse);
+        if self.down == Some(Btn::Dim) {
+            self.ed.begin_dim();
+            self.slide(cx, k);
+        }
         if self.down.is_some() {
             return;
         }
@@ -851,6 +873,9 @@ impl Edit {
 
     fn released(&mut self, cx: &mut Ctx, hwnd: HWND, _k: f32) {
         if let Some(b) = self.down.take() {
+            if b == Btn::Dim {
+                return self.ed.pointer_up();
+            }
             if self.button_at(self.mouse) == Some(b) && self.enabled(b) {
                 self.click(cx, hwnd, b);
             }
@@ -963,6 +988,10 @@ impl Edit {
                 cx.style.mosaic = m;
                 self.ed.style = cx.style;
             }
+            Btn::Shape(s) => {
+                self.ed.set_shape(s);
+                cx.style.shape = s;
+            }
             Btn::CopyAll => cx.cmds.push(Cmd::CopyText(ocr::join(&self.words))),
             Btn::CopySelected => self.copy_words(cx),
             Btn::QrCopy | Btn::QrOpen => {
@@ -971,7 +1000,7 @@ impl Edit {
                     cx.cmds.push(if b == Btn::QrOpen { Cmd::OpenLink(t) } else { Cmd::CopyText(t) });
                 }
             }
-            Btn::Bar => {}
+            Btn::Bar | Btn::Dim => {}
         }
     }
 
@@ -1010,6 +1039,10 @@ impl Edit {
         self.text.is_some()
             || self.ed.tool == Tool::Text
             || self.ed.selection().is_some_and(|a| matches!(a.kind, Kind::Text { .. }))
+    }
+
+    fn spot_mode(&self) -> bool {
+        self.ed.tool == Tool::Spot || self.ed.selection().is_some_and(|a| matches!(a.kind, Kind::Spot { .. }))
     }
 
     fn text_size(&self, cx: &Ctx) -> f32 {
@@ -1273,10 +1306,12 @@ impl Edit {
         let hide = self.text.as_ref().and_then(|t| t.id);
         d.clip(area, || {
             d.transform(model);
-            d.annotations(&self.ed.annotations, &self.src, &mut t.pix, hide);
-            if let Some(Gesture::Create { draft, .. }) = &self.ed.gesture {
-                d.annotation(draft, &self.src, &mut t.pix);
-            }
+            let draft = match &self.ed.gesture {
+                Some(Gesture::Create { draft, .. }) => Some(draft),
+                _ => None,
+            };
+            let notes = self.ed.annotations.iter().chain(draft).filter(|a| hide != Some(a.id));
+            d.annotations(notes, &self.src, &mut t.pix);
             self.paint_text_box(cx, d, k);
             d.transform(identity);
         });
@@ -1344,6 +1379,9 @@ impl Edit {
             if let Some((_, knob)) = handles.iter().find(|h| h.0 == Handle::Rotate) {
                 d.line(top, self.view(*knob), ACCENT, 0.9, k);
             }
+        }
+        if let Some(Annotation { kind: Kind::Pen(points), width, .. }) = self.ed.selection() {
+            d.dashed(self.view_rect(bounds_of(points).inset(-width / 2.0)).inset(-4.0 * k), ACCENT, 0.9, k);
         }
         for (_, h) in &handles {
             self.knob(d, self.view(*h), k);
@@ -1470,7 +1508,8 @@ impl Edit {
         let shape = |a: &Annotation| !matches!(a.kind, Kind::Mosaic { .. });
         match self.ed.tool {
             _ if self.text_mode() => Some((476.0, 44.0)),
-            Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Arrow => Some((324.0, 44.0)),
+            _ if self.spot_mode() => Some((332.0, 44.0)),
+            Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Arrow | Tool::Pen => Some((324.0, 44.0)),
             Tool::Select if self.ed.selection().is_some_and(shape) => Some((324.0, 44.0)),
             Tool::Mosaic => Some((312.0, 56.0)),
             Tool::Ocr if !self.words.is_empty() => Some((236.0, 44.0)),
@@ -1536,6 +1575,36 @@ impl Edit {
             d.text(&size, r(x + 24.0, y, 32.0, 28.0), ty(13.0).center(), fg, 0.9);
             chip(&mut hits, r(x + 56.0, y, 24.0, 28.0), Btn::Larger, "+", false);
             colors(&mut hits, x + 90.0, color);
+        } else if self.spot_mode() {
+            let current = match self.ed.selection().map(|a| &a.kind) {
+                Some(Kind::Spot { shape, .. }) => *shape,
+                _ => cx.style.shape,
+            };
+            let shapes = [(Shape::Rect, icons::SHARP), (Shape::Rounded, icons::ROUNDED), (Shape::Ellipse, icons::ELLIPSE)];
+            for (i, (s, icon)) in shapes.into_iter().enumerate() {
+                let c = r(x0 + i as f32 * 36.0, y, 32.0, 28.0);
+                if s == current {
+                    d.round(c, 6.0, ACCENT, 0.16);
+                } else if self.hover == Some(Btn::Shape(s)) {
+                    d.round(c, 6.0, fg, 0.07);
+                }
+                let (ink, a) = if s == current { (ACCENT, 1.0) } else { (fg, 0.8) };
+                d.icon(icon, r(c.x + 7.0, c.y + 5.0, 18.0, 18.0), ink, a, 1.6);
+                hits.push((c, Btn::Shape(s)));
+            }
+            d.rect(r(x0 + 113.0, y + 4.0, 1.0, 20.0), fg, 0.14);
+            d.text("遮罩", r(x0 + 124.0, y, 30.0, 28.0), ty(12.5), fg, 0.8);
+            let dim = self.ed.dim();
+            let track = r(x0 + 156.0 + KNOB, b.center().y - 2.0, 98.0, 4.0);
+            let at = track.x + track.w * (dim - DIM.0) / (DIM.1 - DIM.0);
+            d.round(track, 2.0, fg, 0.16);
+            d.round(r(track.x, track.y, at - track.x, 4.0), 2.0, ACCENT, 1.0);
+            let hot = self.down == Some(Btn::Dim) || self.hover == Some(Btn::Dim);
+            let knob = p(at, b.center().y);
+            d.disc(knob, if hot { KNOB } else { KNOB - 1.0 }, WHITE, 1.0);
+            d.ring(knob, if hot { KNOB } else { KNOB - 1.0 }, ACCENT, 1.0, 2.0);
+            hits.push((r(track.x - KNOB, y, track.w + 2.0 * KNOB, 28.0), Btn::Dim));
+            d.text(&format!("{}%", (dim * 100.0).round()), r(x0 + 274.0, y, 40.0, 28.0), ty(12.5), fg, 0.88);
         } else {
             match self.ed.tool {
                 Tool::Mosaic => {

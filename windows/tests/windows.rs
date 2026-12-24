@@ -90,6 +90,52 @@ fn pixelation_and_shapes_are_drawn() {
     assert_eq!(out.pixel(40, 120), [0x48, 0x65, 0xE9, 255]);
 }
 
+fn spot(area: R, shape: Shape) -> Annotation {
+    note(Kind::Spot { area, shape, dim: 0.75 }, 0, 12.0)
+}
+
+#[test]
+fn highlights_darken_everything_else() {
+    let src = Image::from_vec(300, 200, vec![200; 300 * 200 * 4]);
+    let notes = [
+        note(Kind::Pen(vec![p(20.0, 180.0), p(150.0, 180.0), p(280.0, 180.0)]), 0xE96548, 6.0),
+        spot(r(20.0, 20.0, 70.0, 80.0), Shape::Rect),
+        spot(r(100.0, 40.0, 80.0, 80.0), Shape::Rounded),
+        spot(r(200.0, 40.0, 80.0, 80.0), Shape::Ellipse),
+        note(Kind::Mosaic { points: vec![p(50.0, 50.0)], mode: MosaicMode::Blackout }, 0, 10.0),
+    ];
+    let out = gfx().export(&src, r(0.0, 0.0, 300.0, 200.0), &notes).unwrap();
+    let grey = |x: u32, y: u32| out.pixel(x, y)[0];
+    for (x, y) in [(21, 21), (88, 98), (110, 60), (140, 41), (240, 80), (240, 42)] {
+        assert_eq!(grey(x, y), 200, "bright at {x},{y}");
+    }
+    // Outside, between, and in the corners that the shapes leave out.
+    for (x, y) in [(5, 5), (95, 80), (100, 40), (179, 119), (210, 48), (150, 150)] {
+        assert!(grey(x, y).abs_diff(50) <= 1, "dark at {x},{y}: {}", grey(x, y));
+    }
+    assert_eq!(grey(50, 50), 0, "redactions stay below");
+    assert_eq!(out.pixel(150, 180), [0x48, 0x65, 0xE9, 255], "the pen is not darkened");
+}
+
+/// Wine cannot combine shapes.
+#[test]
+#[ignore = "needs real Windows"]
+fn overlapping_highlights_are_one_bright_area() {
+    let src = Image::from_vec(300, 200, vec![200; 300 * 200 * 4]);
+    let notes = [
+        spot(r(20.0, 20.0, 100.0, 80.0), Shape::Rect),
+        spot(r(80.0, 40.0, 100.0, 80.0), Shape::Rounded),
+        spot(r(150.0, 60.0, 100.0, 100.0), Shape::Ellipse),
+    ];
+    let out = gfx().export(&src, r(0.0, 0.0, 300.0, 200.0), &notes).unwrap();
+    for (x, y) in [(21, 21), (100, 60), (118, 90), (140, 80), (165, 100), (200, 110)] {
+        assert_eq!(out.pixel(x, y)[0], 200, "bright at {x},{y}");
+    }
+    for (x, y) in [(5, 5), (130, 30), (81, 119), (247, 63), (280, 100)] {
+        assert!(out.pixel(x, y)[0].abs_diff(50) <= 1, "dark at {x},{y}: {:?}", out.pixel(x, y));
+    }
+}
+
 #[test]
 fn text_is_drawn_inside_its_measured_box() {
     let g = gfx();
