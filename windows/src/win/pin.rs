@@ -12,11 +12,14 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const ZOOM: (f32, f32) = (0.2, 5.0);
 const LABEL_TIMER: usize = 1;
+/// Side of the clickable corner of the close button, in units.
+const CLOSE: f32 = 22.0;
 /// COLORREF of the accent colour and of the border without focus.
 const FOCUSED: COLORREF = COLORREF(0x4865E9);
 const PLAIN: COLORREF = COLORREF(0x8A8A8A);
@@ -32,6 +35,9 @@ pub struct Pin {
     grab: Option<P>,
     label: String,
     focused: bool,
+    /// Mouse over the close button, and pressed on it.
+    hover: bool,
+    press: bool,
 }
 
 impl Drop for Pin {
@@ -68,7 +74,19 @@ impl Pin {
         let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
         let hwnd = create_window(ex, WS_POPUP, outer(at), None).ok()?;
         let min_zoom = ZOOM.0.min(at.w / img.w as f32);
-        let pin = Pin { hwnd, img, stamp, at, min_zoom, alpha: 1.0, grab: None, label: String::new(), focused: true };
+        let pin = Pin {
+            hwnd,
+            img,
+            stamp,
+            at,
+            min_zoom,
+            alpha: 1.0,
+            grab: None,
+            label: String::new(),
+            focused: true,
+            hover: false,
+            press: false,
+        };
         unsafe {
             let on = BOOL::from(true);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as *const _, 4);
@@ -94,6 +112,34 @@ impl Pin {
     fn redraw(&self) {
         unsafe {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    /// Close button in window pixels: just inside the top left corner. Very
+    /// small pins go without, there would be nothing left to drag.
+    fn close_box(&self) -> Option<RECT> {
+        let k = sys::scale_at(self.hwnd);
+        if self.at.w < 32.0 * k || self.at.h < CLOSE * k {
+            return None;
+        }
+        let (o, n) = (1 + (2.0 * k) as i32, (CLOSE * k).round() as i32);
+        Some(RECT { left: o, top: o, right: o + n, bottom: o + n })
+    }
+
+    fn over_close(&self) -> bool {
+        let (c, w) = (cursor(), outer(self.at));
+        let (x, y) = (c.x as i32 - w.left, c.y as i32 - w.top);
+        self.close_box().is_some_and(|b| (b.left..b.right).contains(&x) && (b.top..b.bottom).contains(&y))
+    }
+
+    fn set_hover(&mut self, on: bool) {
+        if self.hover != on {
+            self.hover = on;
+            if let Some(b) = self.close_box() {
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), Some(&b), false);
+                }
+            }
         }
     }
 
@@ -136,7 +182,10 @@ impl Pin {
         match msg {
             WM_PAINT => self.paint(),
             WM_ERASEBKGND => return Some(LRESULT(1)),
-            WM_SETCURSOR => set_cursor(Some(IDC_SIZEALL)),
+            WM_SETCURSOR => {
+                let on_close = self.grab.is_none() && self.over_close();
+                set_cursor(Some(if on_close { IDC_HAND } else { IDC_SIZEALL }));
+            }
             WM_ACTIVATE => {
                 self.focused = w.0 & 0xFFFF != WA_INACTIVE as usize;
                 self.redraw();
@@ -144,7 +193,8 @@ impl Pin {
             }
             WM_LBUTTONDOWN => {
                 let c = cursor();
-                self.grab = Some(p(c.x - self.at.x, c.y - self.at.y));
+                self.press = self.over_close();
+                self.grab = (!self.press).then(|| p(c.x - self.at.x, c.y - self.at.y));
                 unsafe { SetCapture(self.hwnd) };
             }
             WM_MOUSEMOVE => {
@@ -152,15 +202,29 @@ impl Pin {
                     let c = cursor();
                     (self.at.x, self.at.y) = (c.x - g.x, c.y - g.y);
                     self.place();
+                } else {
+                    self.set_hover(self.over_close());
+                    let mut t = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: self.hwnd,
+                        dwHoverTime: 0,
+                    };
+                    let _ = unsafe { TrackMouseEvent(&mut t) };
                 }
             }
+            WM_MOUSELEAVE => self.set_hover(false),
             WM_LBUTTONUP => {
+                if self.press && self.over_close() {
+                    cx.cmds.push(Cmd::PinClose(self.hwnd));
+                }
+                self.press = false;
                 self.grab = None;
                 unsafe {
                     let _ = ReleaseCapture();
                 }
             }
-            WM_CAPTURECHANGED => self.grab = None,
+            WM_CAPTURECHANGED => (self.grab, self.press) = (None, false),
             WM_MOUSEWHEEL => {
                 let notches = (w.0 >> 16) as u16 as i16 as f32 / WHEEL_DELTA as f32;
                 if w.0 as u32 & MK_CONTROL_BIT != 0 {
@@ -209,6 +273,16 @@ impl Pin {
             if !self.label.is_empty() {
                 self.paint_label(dc);
             }
+            if let Some(b) = self.close_box() {
+                self.paint_close(dc, &rc, b);
+            }
+            self.paint_picture(dc, &rc);
+            let _ = EndPaint(self.hwnd, &ps);
+        }
+    }
+
+    unsafe fn paint_picture(&self, dc: HDC, rc: &RECT) {
+        unsafe {
             let (w, h) = (rc.right - 2, rc.bottom - 2);
             let same = (w, h) == (self.img.w as i32, self.img.h as i32);
             SetStretchBltMode(dc, if same { COLORONCOLOR } else { HALFTONE });
@@ -218,7 +292,42 @@ impl Pin {
                 dc, 1, 1, w, h, 0, 0, self.img.w as i32, self.img.h as i32,
                 Some(self.img.bgra.as_ptr() as *const _), &head, DIB_RGB_COLORS, SRCCOPY,
             );
-            let _ = EndPaint(self.hwnd, &ps);
+        }
+    }
+
+    /// A bare translucent cross. Put together off screen so that it does not
+    /// flicker while the pin is resized.
+    unsafe fn paint_close(&self, dc: HDC, rc: &RECT, b: RECT) {
+        unsafe {
+            let n = b.right - b.left;
+            let (back, cross) = (CreateCompatibleDC(Some(dc)), CreateCompatibleDC(Some(dc)));
+            let canvas = CreateCompatibleBitmap(dc, n, n);
+            let head = BITMAPINFO { bmiHeader: sys::dib_header(n, -n), ..Default::default() };
+            let mut bits = std::ptr::null_mut();
+            let sprite = CreateDIBSection(None, &head, DIB_RGB_COLORS, &mut bits, None, 0).unwrap_or_default();
+            if !canvas.is_invalid() && !bits.is_null() {
+                let px = cross_pixels(n as usize, sys::scale_at(self.hwnd));
+                std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, px.len());
+                let old = (SelectObject(back, canvas.into()), SelectObject(cross, sprite.into()));
+                let _ = SetViewportOrgEx(back, -b.left, -b.top, None);
+                self.paint_picture(back, rc);
+                let _ = SetViewportOrgEx(back, 0, 0, None);
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: if self.hover { 255 } else { 140 },
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                };
+                let _ = GdiAlphaBlend(back, 0, 0, n, n, cross, 0, 0, n, n, blend);
+                let _ = BitBlt(dc, b.left, b.top, n, n, Some(back), 0, 0, SRCCOPY);
+                ExcludeClipRect(dc, b.left, b.top, b.right, b.bottom);
+                SelectObject(back, old.0);
+                SelectObject(cross, old.1);
+            }
+            let _ = DeleteObject(canvas.into());
+            let _ = DeleteObject(sprite.into());
+            let _ = DeleteDC(back);
+            let _ = DeleteDC(cross);
         }
     }
 
@@ -235,7 +344,8 @@ impl Pin {
             let mut size = SIZE::default();
             let _ = GetTextExtentPoint32W(dc, &text, &mut size);
             let (px, py, m) = ((8.0 * k) as i32, (4.0 * k) as i32, 1 + (6.0 * k) as i32);
-            let mut b = RECT { left: m, top: m, right: m + size.cx + 2 * px, bottom: m + size.cy + 2 * py };
+            let x = self.close_box().map_or(m, |b| b.right + (4.0 * k) as i32);
+            let mut b = RECT { left: x, top: m, right: x + size.cx + 2 * px, bottom: m + size.cy + 2 * py };
             let dark = CreateSolidBrush(COLORREF(0x1D1E1E));
             FillRect(dc, &b, dark);
             let _ = DeleteObject(dark.into());
@@ -247,6 +357,26 @@ impl Pin {
             ExcludeClipRect(dc, b.left, b.top, b.right, b.bottom);
         }
     }
+}
+
+/// White cross with a soft dark halo, so that it shows on any picture.
+/// Premultiplied BGRA.
+fn cross_pixels(n: usize, k: f32) -> Vec<u8> {
+    let (mid, arm, half) = (n as f32 / 2.0, 4.5 * k, 0.8 * k);
+    let mut px = Vec::with_capacity(n * n * 4);
+    for y in 0..n {
+        for x in 0..n {
+            let (dx, dy) = ((x as f32 + 0.5 - mid).abs(), (y as f32 + 0.5 - mid).abs());
+            // Both strokes are mirror images: one quarter is enough.
+            let t = ((dx + dy) / 2.0).min(arm);
+            let dist = (dx - t).hypot(dy - t);
+            let white = (half - dist + 0.5).clamp(0.0, 1.0);
+            let halo = 0.7 * (-((dist - half).max(0.0) / (1.6 * k)).powi(2)).exp();
+            let c = (white * 255.0).round() as u8;
+            px.extend([c, c, c, ((white + (1.0 - white) * halo) * 255.0).round() as u8]);
+        }
+    }
+    px
 }
 
 const MK_CONTROL_BIT: u32 = 8;

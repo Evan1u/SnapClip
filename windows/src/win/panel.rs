@@ -71,10 +71,8 @@ fn brand() -> &'static Image {
     })
 }
 
-fn draw_brand(d: &Painter, t: &Theme, b: R) {
-    d.round(b, b.w * 0.25, 0xF3F1ED, 1.0);
+fn draw_brand(d: &Painter, b: R) {
     d.image(brand(), b, None, false);
-    d.round_frame(b, b.w * 0.25, t.line, 1.0, 1.0);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -350,7 +348,7 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
     let w = PANEL_W - 2.0 * M;
     d.clear(t.bg);
 
-    draw_brand(d, t, r(M, M, 40.0, 40.0));
+    draw_brand(d, r(M, M, 40.0, 40.0));
     d.text("SnapClip", r(M + 52.0, M - 2.0, 200.0, 24.0), ty(18.0).bold(), t.text, 1.0);
     let (msg, err) = &cx.status;
     d.disc(p(M + 55.0, M + 31.0), 3.0, if *err { t.strong } else { ACCENT }, 1.0);
@@ -645,7 +643,7 @@ impl Prefs {
 fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &mut Vec<(R, Hit)>, hover: Option<Hit>) {
     let t = theme(cx);
     d.clear(t.bg);
-    draw_brand(d, t, r(16.0, 18.0, 44.0, 44.0));
+    draw_brand(d, r(16.0, 18.0, 44.0, 44.0));
     d.text("SnapClip", r(72.0, 17.0, 130.0, 24.0), ty(17.0).bold(), t.text, 1.0);
     d.text(concat!("版本 ", env!("CARGO_PKG_VERSION")), r(72.0, 42.0, 130.0, 18.0), ty(11.5), t.dim, 1.0);
     for (i, (icon, name)) in PANES.into_iter().enumerate() {

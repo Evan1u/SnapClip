@@ -1,6 +1,6 @@
 //! Thin drawing layer over Direct2D and DirectWrite.
 
-use crate::core::editor::{Annotation, Color, Font, Kind, MosaicMode};
+use crate::core::editor::{Annotation, Color, Font, Kind, MosaicMode, Shape};
 use crate::core::geom::*;
 use crate::core::image::Image;
 use std::cell::RefCell;
@@ -14,6 +14,29 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
 use windows_numerics::{Matrix3x2, Vector2};
+
+/// Rounds off a freehand line: curves from the middle of one segment to the
+/// middle of the next, cut into short straight pieces.
+fn smooth(pts: &[P]) -> Vec<P> {
+    let mid = |a: P, b: P| p((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    let mut out = vec![pts[0]];
+    for w in pts.windows(3) {
+        let (a, c, b) = (mid(w[0], w[1]), w[1], mid(w[1], w[2]));
+        let n = ((a.dist(c) + c.dist(b)) / 3.0).clamp(1.0, 24.0) as usize;
+        out.push(a);
+        out.extend((1..n).map(|i| {
+            let t = i as f32 / n as f32;
+            a.lerp(c, t).lerp(c.lerp(b, t), t)
+        }));
+    }
+    if let [.., a, b] = pts {
+        out.extend([mid(*a, *b), *b]);
+    }
+    out
+}
+
+/// Rectangle with elliptical corners of the given radii.
+type Oval = (R, f32, f32);
 
 pub const WHITE: u32 = 0xFFFFFF;
 pub const ACCENT: u32 = 0xE96548;
@@ -219,6 +242,53 @@ impl Gfx {
         }
     }
 
+    /// Rounded rectangles in one path. Where two of them overlap is outside.
+    fn ovals(&self, shapes: &[Oval]) -> Result<ID2D1PathGeometry> {
+        // Distance of the control points from the corner, for a quarter circle.
+        const C: f32 = 1.0 - 0.552_285;
+        unsafe {
+            let g = self.d2d.CreatePathGeometry()?;
+            let s = g.Open()?;
+            for &(b, rx, ry) in shapes {
+                let (x0, y0, x1, y1) = (b.x, b.y, b.right(), b.bottom());
+                let turn = |a: P, c: P, e: P| {
+                    let near = |q: P| v(p(c.x + (q.x - c.x) * C, c.y + (q.y - c.y) * C));
+                    s.AddLine(v(a));
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: near(a), point2: near(e), point3: v(e) });
+                };
+                s.BeginFigure(v(p(x0 + rx, y0)), D2D1_FIGURE_BEGIN_FILLED);
+                turn(p(x1 - rx, y0), p(x1, y0), p(x1, y0 + ry));
+                turn(p(x1, y1 - ry), p(x1, y1), p(x1 - rx, y1));
+                turn(p(x0 + rx, y1), p(x0, y1), p(x0, y1 - ry));
+                turn(p(x0, y0 + ry), p(x0, y0), p(x0 + rx, y0));
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            s.Close()?;
+            Ok(g)
+        }
+    }
+
+    /// Everything in `all` that lies in none of the holes.
+    fn around(&self, all: R, holes: &[Oval]) -> Result<ID2D1PathGeometry> {
+        let outer = (all, 0.0, 0.0);
+        let apart = |(i, a): (usize, &Oval)| holes[..i].iter().all(|b| a.0.intersect(b.0).is_none());
+        if holes.iter().enumerate().all(apart) {
+            return self.ovals(&[&[outer], holes].concat());
+        }
+        let mut rest = self.ovals(&[outer])?;
+        for hole in holes {
+            let hole = self.ovals(&[*hole])?;
+            unsafe {
+                let next = self.d2d.CreatePathGeometry()?;
+                let sink = next.Open()?;
+                rest.CombineWithGeometry(&hole, D2D1_COMBINE_MODE_EXCLUDE, None, 0.1, &sink)?;
+                sink.Close()?;
+                rest = next;
+            }
+        }
+        Ok(rest)
+    }
+
     /// Exactly the area an axis-aligned square of half size `h` passes over,
     /// so a stroke covers what the square cursor showed, in any direction.
     fn square_sweep(&self, pts: &[P], h: f32) -> Result<ID2D1PathGeometry> {
@@ -313,7 +383,7 @@ impl Gfx {
             let all = r(0.0, 0.0, crop.w, crop.h);
             p.bitmap(&upload(p.rt, &out, true)?, all, Some(all));
             p.transform(scale_offset(1.0, -crop.x, -crop.y));
-            p.annotations(notes, src, &mut Pixelated::default(), None);
+            p.annotations(notes.iter(), src, &mut Pixelated::default());
             Ok(())
         })
     }
@@ -556,14 +626,39 @@ impl<'a> Painter<'a> {
 
     // MARK: annotations (source pixel coordinates)
 
-    /// Redactions go below everything else, as in the macOS version.
-    pub fn annotations(&self, notes: &[Annotation], src: &Image, pix: &mut Pixelated, hide: Option<u64>) {
+    /// From the bottom: redactions, the veil around highlights, and the rest,
+    /// which therefore stays bright. As in the macOS version.
+    pub fn annotations<'n>(&self, notes: impl Iterator<Item = &'n Annotation> + Clone, src: &Image, pix: &mut Pixelated) {
         let mosaic = |a: &&Annotation| matches!(a.kind, Kind::Mosaic { .. });
-        for a in notes.iter().filter(mosaic) {
+        for a in notes.clone().filter(mosaic) {
             self.annotation(a, src, pix);
         }
-        for a in notes.iter().filter(|a| !mosaic(a) && Some(a.id) != hide) {
+        self.veil(notes.clone(), r(0.0, 0.0, src.w as f32, src.h as f32));
+        for a in notes.filter(|a| !mosaic(a)) {
             self.annotation(a, src, pix);
+        }
+    }
+
+    /// Darkens the picture except for the union of all highlights.
+    fn veil<'n>(&self, notes: impl Iterator<Item = &'n Annotation>, all: R) {
+        let mut holes: Vec<Oval> = Vec::new();
+        let mut veil = None;
+        for a in notes {
+            let Kind::Spot { area, shape, dim } = a.kind else { continue };
+            let (rx, ry) = match shape {
+                Shape::Rect => (0.0, 0.0),
+                Shape::Rounded => {
+                    let radius = a.width.min(area.w.min(area.h) / 4.0);
+                    (radius, radius)
+                }
+                Shape::Ellipse => (area.w / 2.0, area.h / 2.0),
+            };
+            holes.push((area, rx, ry));
+            veil = Some(dim);
+        }
+        let Some(dim) = veil else { return };
+        if let Ok(g) = self.g.around(all, &holes) {
+            unsafe { self.rt.FillGeometry(&g, self.ink(0, dim), None) };
         }
     }
 
@@ -579,6 +674,16 @@ impl<'a> Painter<'a> {
                 self.rt.DrawLine(v(*s), v(*e), self.ink(a.color.0, 1.0), w, &self.g.round);
             },
             Kind::Arrow(s, e) => self.arrow(*s, *e, a.color, w),
+            Kind::Pen(points) => match points.as_slice() {
+                [one] => self.disc(*one, w / 2.0, a.color.0, 1.0),
+                many => {
+                    if let Ok(g) = self.g.polyline(&smooth(many), false) {
+                        unsafe { self.rt.DrawGeometry(&g, self.ink(a.color.0, 1.0), w, &self.g.round) };
+                    }
+                }
+            },
+            // Part of the veil.
+            Kind::Spot { .. } => {}
             Kind::Text { text, frame, font, size, angle } => {
                 self.note(text, *frame, *font, *size, *angle, a.color)
             }
