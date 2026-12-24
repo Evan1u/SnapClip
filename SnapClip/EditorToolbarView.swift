@@ -79,7 +79,7 @@ struct EditorToolbarView: View {
       toolButton(.ellipse, title: "椭圆", symbol: "circle")
       toolButton(.line, title: "直线", symbol: "line.diagonal")
       toolButton(.arrow, title: "箭头", symbol: "arrow.up.right")
-      toolButton(.text, title: "文字", symbol: "textformat")
+      toolButton(.text, title: "文字", symbol: "t.square")
       toolButton(.mosaic, title: "马赛克", symbol: "square.grid.3x3")
       toolButton(.crop, title: "裁剪", symbol: "crop")
 

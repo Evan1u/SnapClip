@@ -118,10 +118,12 @@ final class LongCaptureTests: XCTestCase {
     let displayID = try XCTUnwrap(
       screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
     )
-    let size = CGSize(width: 520, height: 400)
+    // Narrow and at the left edge: macOS may show its screen recording reminder
+    // in the middle of the screen, and it would cover the scrolling rows.
+    let size = CGSize(width: 340, height: 400)
     let window = NSPanel(
       contentRect: CGRect(
-        x: screen.visibleFrame.minX + 60,
+        x: screen.visibleFrame.minX + 10,
         y: screen.visibleFrame.minY + 60,
         width: size.width,
         height: size.height
@@ -182,22 +184,12 @@ final class LongCaptureTests: XCTestCase {
       scrollView.reflectScrolledClipView(scrollView.contentView)
       window.displayIfNeeded()
       try await Task.sleep(for: .milliseconds(80))
-      if [180, 210, 240, 270, 300, 330, 600].contains(offset) {
-        let screens = try await SCKDisplaySnapshotter().captureFrozenScreens()
-        let display = try XCTUnwrap(screens.first { $0.displayID == displayID })
-        let shot = try CaptureGeometry.croppedCGImage(
-          display.image,
-          displayRect: window.frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY))
-        try attach(
-          CaptureImage(cgImage: shot, pointScale: 1).pngData(), name: "live-\(Int(offset))")
-      }
     }
     try await Task.sleep(for: .milliseconds(500))
 
     let finished = try await engine.finish()
     let image = try XCTUnwrap(finished)
     print("LONG_CAPTURE_LIVE frames=\(log.all.count) size=\(image.cgImage.width)x\(image.cgImage.height)")
-    print("LONG_CAPTURE_LIVE \(log.all.map { "\($0.outcome) \($0.height)" })")
     try attach(image.pngData(), name: "long-capture")
 
     let scale = image.pointScale
