@@ -53,6 +53,16 @@ final class LongCaptureTests: XCTestCase {
     let left = LongCaptureLayout.panelFrame(region: nearRight, visibleFrame: visible)
     XCTAssertEqual(left.maxX, nearRight.minX - LongCaptureLayout.spacing)
 
+    let wide = CGRect(x: 20, y: 500, width: 1400, height: 340)
+    let below = LongCaptureLayout.panelFrame(region: wide, visibleFrame: visible)
+    XCTAssertLessThanOrEqual(below.maxY, wide.minY)
+    let low = CGRect(x: 20, y: 20, width: 1400, height: 600)
+    let above = LongCaptureLayout.panelFrame(region: low, visibleFrame: visible)
+    XCTAssertGreaterThanOrEqual(above.minY, low.maxY)
+    for frame in [right, left, below, above] {
+      XCTAssertTrue(visible.contains(frame))
+    }
+
     let inside = LongCaptureLayout.panelFrame(region: visible, visibleFrame: visible)
     XCTAssertTrue(visible.contains(inside))
   }

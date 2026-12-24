@@ -10,26 +10,46 @@ enum LongCaptureLayout {
   static let panelSize = CGSize(width: 188, height: 440)
   static let spacing: CGFloat = 8
 
-  /// Next to the region when there is room, otherwise inside its lower right
-  /// corner. The panel is hidden from the capture either way.
+  /// Shorter than this there is no useful preview above the buttons.
+  static let minimumHeight: CGFloat = 190
+
+  /// Follows the region: right of it, else left, else below or above
+  /// (shorter if needed), and inside its lower right corner as a last resort.
+  /// The panel is hidden from the capture in every case.
   static func panelFrame(
     region: CGRect,
     visibleFrame: CGRect,
     size: CGSize = panelSize
   ) -> CGRect {
-    let x: CGFloat
-    if region.maxX + spacing + size.width <= visibleFrame.maxX {
-      x = region.maxX + spacing
-    } else if region.minX - spacing - size.width >= visibleFrame.minX {
-      x = region.minX - spacing - size.width
-    } else {
-      x = min(region.maxX, visibleFrame.maxX) - spacing - size.width
+    let area = visibleFrame.insetBy(dx: spacing, dy: spacing)
+    let sideHeight = min(size.height, area.height)
+    let sideY = min(max(region.minY, area.minY), area.maxY - sideHeight)
+
+    if region.maxX + spacing + size.width <= area.maxX {
+      return CGRect(
+        x: region.maxX + spacing, y: sideY, width: size.width, height: sideHeight)
     }
-    let y = min(
-      max(region.minY, visibleFrame.minY + spacing),
-      visibleFrame.maxY - spacing - size.height
+    if region.minX - spacing - size.width >= area.minX {
+      return CGRect(
+        x: region.minX - spacing - size.width, y: sideY,
+        width: size.width, height: sideHeight)
+    }
+
+    let x = min(max(region.midX - size.width / 2, area.minX), area.maxX - size.width)
+    let below = region.minY - spacing - area.minY
+    let above = area.maxY - region.maxY - spacing
+    if max(below, above) >= minimumHeight {
+      let height = min(size.height, max(below, above))
+      let y = below >= above ? region.minY - spacing - height : region.maxY + spacing
+      return CGRect(x: x, y: y, width: size.width, height: height)
+    }
+
+    return CGRect(
+      x: min(region.maxX, area.maxX) - spacing - size.width,
+      y: min(max(region.minY + spacing, area.minY), area.maxY - sideHeight),
+      width: size.width,
+      height: sideHeight
     )
-    return CGRect(origin: CGPoint(x: x, y: y), size: size)
   }
 }
 
@@ -127,10 +147,8 @@ struct LongCapturePanelView: View {
       .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
     }
     .padding(10)
-    .frame(
-      width: LongCaptureLayout.panelSize.width,
-      height: LongCaptureLayout.panelSize.height
-    )
+    .frame(width: LongCaptureLayout.panelSize.width)
+    .frame(maxHeight: LongCaptureLayout.panelSize.height, alignment: .bottom)
     .foregroundStyle(SnapClipDesign.textPrimary(for: colorScheme))
   }
 
