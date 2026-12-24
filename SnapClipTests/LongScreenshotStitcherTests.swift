@@ -168,6 +168,43 @@ final class LongScreenshotStitcherTests: XCTestCase {
     assertRows(try pixels(of: stitcher)) { y, x in page.contentPixel(y, x) }
   }
 
+  /// Lists and logs repeat the same words on every line; only a small part of
+  /// each line tells it apart from its neighbours.
+  func testNearlyIdenticalLinesAreNotConfused() throws {
+    func pixel(_ row: Int, _ x: Int) -> UInt32 {
+      let line = row / 40
+      let y = row % 40
+      if (8..<32).contains(y), x < 80, x % 10 < 8, line >> (x / 10) & 1 == 1 {
+        return 0xFF00_0000
+      }
+      if (12..<26).contains(y), x >= 100, (y * 31 + x / 3 * 17) % 5 < 2 {
+        return 0xFF20_2020
+      }
+      return 0xFFFF_FFFF
+    }
+    for (bar, step) in [0, 40].flatMap({ bar in
+      [30, 38, 40, 42, 90, 170].map { (bar, $0) }
+    }) {
+      func framePixel(_ y: Int, _ x: Int, _ scroll: Int) -> UInt32 {
+        y < bar ? 0xFF30_A0A0 : pixel(y - bar + scroll, x)
+      }
+      let stitcher = try makeStitcher()
+      var scroll = 0
+      while scroll < 1600 {
+        let offset = scroll
+        append(
+          (0..<FakePage.viewport).flatMap { y in
+            (0..<FakePage.width).map { x in framePixel(y, x, offset) }
+          },
+          to: stitcher
+        )
+        scroll += step
+      }
+      XCTAssertEqual(stitcher.height, FakePage.viewport + scroll - step, "step \(step)")
+      assertRows(try pixels(of: stitcher)) { y, x in framePixel(y, x, 0) }
+    }
+  }
+
   func testStopsAtTheHeightLimit() throws {
     let page = FakePage()
     let stitcher = try makeStitcher(maximumHeight: 500)

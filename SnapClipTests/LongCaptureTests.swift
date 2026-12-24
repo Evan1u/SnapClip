@@ -188,6 +188,7 @@ final class LongCaptureTests: XCTestCase {
     let finished = try await engine.finish()
     let image = try XCTUnwrap(finished)
     print("LONG_CAPTURE_LIVE frames=\(log.all.count) size=\(image.cgImage.width)x\(image.cgImage.height)")
+    print("LONG_CAPTURE_LIVE \(log.all.map { "\($0.outcome) \($0.height)" })")
     try attach(image.pngData(), name: "long-capture")
 
     let scale = image.pointScale

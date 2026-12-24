@@ -66,7 +66,7 @@ struct LongScreenshotSignature {
 
 /// How one frame relates to an earlier frame of the same region.
 enum LongScreenshotMotion: Equatable {
-  /// Nothing scrolled. `isReliable` is false when much of the frame changed.
+  /// Nothing scrolled. `isReliable` is false when part of the frame changed.
   case still(isReliable: Bool)
   /// Content moved up by `offset` rows (negative: moved down). Rows outside
   /// `moving` looked the same in both frames, e.g. fixed bars.
@@ -76,7 +76,7 @@ enum LongScreenshotMotion: Equatable {
 
 enum LongScreenshotMatcher {
   private static let anchorCount = 32
-  private static let candidateCount = 8
+  private static let candidateCount = 12
 
   static func motion(
     from previous: LongScreenshotSignature,
@@ -97,10 +97,44 @@ enum LongScreenshotMatcher {
       return .scrolled(offset: offset, moving: change.rows, columns: change.columns)
     }
 
-    let still = comparison.stillFraction()
-    if still >= 0.8 { return .still(isReliable: true) }
-    if still >= 0.5 { return .still(isReliable: false) }
-    return .unknown
+    let still = comparison.stillScore()
+    guard still.fraction >= 0.5 else { return .unknown }
+    // A near miss may be a scroll that could not be measured. Only an almost
+    // identical frame may replace the reference, or that scroll would be lost.
+    return .still(isReliable: still.exactness >= 0.98)
+  }
+
+  private struct Score {
+    private(set) var matches = 0
+    private(set) var total = 0
+    private var activeCells = 0
+    private var differentCells = 0
+
+    var fraction: Double {
+      total == 0 ? 0 : Double(matches) / Double(total)
+    }
+
+    var exactness: Double {
+      guard activeCells > 0 else { return 0 }
+      return max(0, 1 - Double(differentCells) / Double(activeCells))
+    }
+
+    /// Lines of a list or log can look alike apart from a number, so even a
+    /// small share of differing cells weighs more than a larger overlap.
+    var value: Double {
+      Double(matches) * fraction * pow(exactness, 16)
+    }
+
+    /// Rows without detail match anything and are left out.
+    mutating func add(_ row: (active: Int, different: Int)) {
+      guard row.active > 0 else { return }
+      total += 1
+      activeCells += row.active
+      differentCells += row.different
+      if row.different * 4 <= row.active {
+        matches += 1
+      }
+    }
   }
 
   private struct Comparison {
@@ -145,11 +179,10 @@ enum LongScreenshotMatcher {
       return (first..<(last + 1), columns)
     }
 
-    /// Share of meaningful rows that did not change at all.
-    func stillFraction() -> Double {
+    /// Compares both frames as if nothing had scrolled.
+    func stillScore() -> Score {
       let all = [UInt8](repeating: 1, count: cells)
-      let result = score(offset: 0, rows: 0..<rows, columns: all)
-      return result.total == 0 ? 0 : Double(result.matches) / Double(result.total)
+      return score(offset: 0, rows: 0..<rows, columns: all)
     }
 
     func offset(rows region: Range<Int>, columns: [UInt8]) -> Int? {
@@ -161,16 +194,12 @@ enum LongScreenshotMatcher {
       var candidates: [(offset: Int, score: Double)] = []
       for distance in 1...limit {
         for offset in [distance, -distance] {
-          var matches = 0
-          var total = 0
+          var score = Score()
           for y in anchors where region.contains(y + offset) {
-            total += 1
-            if compare(previousRow: y + offset, nextRow: y, columns: columns) == true {
-              matches += 1
-            }
+            score.add(compare(previousRow: y + offset, nextRow: y, columns: columns))
           }
-          guard matches > 0 else { continue }
-          candidates.append((offset, Double(matches * matches) / Double(total)))
+          guard score.matches > 0 else { continue }
+          candidates.append((offset, score.value))
         }
       }
       candidates.sort {
@@ -182,14 +211,16 @@ enum LongScreenshotMatcher {
       var best: (offset: Int, score: Double)?
       for candidate in candidates.prefix(LongScreenshotMatcher.candidateCount) {
         let result = score(offset: candidate.offset, rows: region, columns: columns)
-        let fraction = Double(result.matches) / Double(max(result.total, 1))
         // A small overlap has to match better, or a coincidence would do.
         let overlap = region.count - abs(candidate.offset)
         let required = overlap * 2 >= region.count ? 0.6 : 0.8
-        guard result.matches >= 6, fraction >= required else { continue }
-        let value = Double(result.matches) * fraction * fraction
-        if best.map({ value > $0.score }) ?? true {
-          best = (candidate.offset, value)
+        // So does a match that rests on only a few detailed rows.
+        guard
+          result.fraction >= required,
+          result.matches >= 12 || (result.matches >= 4 && result.exactness >= 0.95)
+        else { continue }
+        if best.map({ result.value > $0.score }) ?? true {
+          best = (candidate.offset, result.value)
         }
       }
       return best?.offset
@@ -219,21 +250,20 @@ enum LongScreenshotMatcher {
       offset: Int,
       rows region: Range<Int>,
       columns: [UInt8]
-    ) -> (matches: Int, total: Int) {
-      var matches = 0
-      var total = 0
+    ) -> Score {
+      var result = Score()
       for y in region where region.contains(y + offset) {
-        guard
-          let same = compare(previousRow: y + offset, nextRow: y, columns: columns)
-        else { continue }
-        total += 1
-        matches += same ? 1 : 0
+        result.add(compare(previousRow: y + offset, nextRow: y, columns: columns))
       }
-      return (matches, total)
+      return result
     }
 
-    /// Nil when neither row carries any detail.
-    private func compare(previousRow: Int, nextRow: Int, columns: [UInt8]) -> Bool? {
+    /// Counts the cells with detail in either row and the cells that differ.
+    private func compare(
+      previousRow: Int,
+      nextRow: Int,
+      columns: [UInt8]
+    ) -> (active: Int, different: Int) {
       let cells = cells
       return previous.values.withUnsafeBufferPointer { a in
         next.values.withUnsafeBufferPointer { b in
@@ -250,8 +280,7 @@ enum LongScreenshotMatcher {
                   different &+= (Self.differs(a[startA + cell], b[startB + cell]) ? 1 : 0)
                     & used
                 }
-                guard active > 0 else { return nil }
-                return Int(different) * 4 <= Int(active)
+                return (Int(active), Int(different))
               }
             }
           }
@@ -439,7 +468,7 @@ final class LongScreenshotStitcher {
         signature.activity[start + $0] & columns[$0] == 1
       }) {
         detailed += 1
-        if detailed > 2 { return false }
+        if detailed > 1 { return false }
       }
     }
     return true
