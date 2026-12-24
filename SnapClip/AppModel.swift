@@ -21,6 +21,7 @@ final class AppModel: ObservableObject {
   private static let currentShortcutDefaultsVersion = 2
 
   let history: HistoryStore
+  let updater: AppUpdater
 
   @Published private(set) var isCapturing = false
   @Published private(set) var isEditing = false
@@ -68,6 +69,7 @@ final class AppModel: ObservableObject {
     editorController: any ScreenshotEditing = EditorWindowController(),
     pinService: any PinServing = PinWindowController(),
     ocrGate: OCRExecutionGate? = nil,
+    updater: AppUpdater? = nil,
     userDefaults: UserDefaults = .standard,
     hotKeyServiceFactory: @escaping @MainActor () throws -> any HotKeyServing = {
       try HotKeyService()
@@ -82,6 +84,7 @@ final class AppModel: ObservableObject {
     self.editorController = editorController
     self.pinService = pinService
     self.ocrGate = ocrGate ?? OCRExecutionGate(ocrService: ocrService)
+    self.updater = updater ?? AppUpdater(userDefaults: userDefaults)
     self.userDefaults = userDefaults
     self.hotKeyServiceFactory = hotKeyServiceFactory
 
@@ -145,6 +148,10 @@ final class AppModel: ObservableObject {
   func start() {
     guard !didStart else { return }
     didStart = true
+
+    updater.start { [weak self] in
+      self?.canRestartSilently ?? false
+    }
 
     refreshLoginItemStatus()
 
@@ -494,7 +501,15 @@ final class AppModel: ObservableObject {
     loginItemService.openSystemSettings()
   }
 
+  /// Restarting clears the in-memory history and any open editor, so an
+  /// automatic update may only happen while there is nothing to lose.
+  private var canRestartSilently: Bool {
+    history.items.isEmpty && !isCapturing && !isEditing && savingItemID == nil
+      && recognizingItemID == nil && !NSApp.isActive
+  }
+
   func shutdown() {
+    updater.stop()
     captureTask?.cancel()
     ocrTask?.cancel()
     exportTask?.cancel()

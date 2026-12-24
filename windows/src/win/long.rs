@@ -348,7 +348,7 @@ impl Long {
             if hot && !main {
                 d.round(b, 10.0, fg, 0.1);
             }
-            d.icon(icon, b.inset(10.5), if main { WHITE } else { fg }, 0.95, 1.8);
+            d.icon(icon, b.inset(10.0), if main { WHITE } else { fg }, 0.95, 1.6);
             hits.push((b, hit));
             x += BUTTON + gap;
         }

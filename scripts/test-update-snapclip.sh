@@ -218,6 +218,51 @@ test_signal_rollback() {
   [ "$status" -ne 0 ] && /usr/bin/grep -q '已恢复原版本' "$case_dir/output" && assert_version "$case_dir" 1.4.1
 }
 
+test_app_check() {
+  case_dir=$(prepare_case app-check)
+  make_release "$case_dir" 1.5.0 || return 1
+  output=$(run_updater "$case_dir" --app-check 2>/dev/null) || return 1
+  [ "$output" = "available 1.5.0" ] || return 1
+  make_release "$case_dir" 1.4.1 || return 1
+  output=$(run_updater "$case_dir" --app-check 2>/dev/null) || return 1
+  [ "$output" = "current 1.4.1" ] && assert_version "$case_dir" 1.4.1
+}
+
+test_skips_release_without_mac_archive() {
+  case_dir=$(prepare_case windows-only-release)
+  make_release "$case_dir" 1.5.0 || return 1
+  /usr/bin/sed -i '' 's/^\[/[{"tag_name":"v1.6.0","draft":false,"assets":[{"name":"SnapClip-v1.6.0-windows-x64.exe"}]},/' "$case_dir/releases.json"
+  output=$(run_updater "$case_dir" --app-check 2>/dev/null) || return 1
+  [ "$output" = "available 1.5.0" ]
+}
+
+test_app_install_confirmed() {
+  case_dir=$(prepare_case app-install)
+  make_release "$case_dir" 1.5.0 || return 1
+  output=$(echo install | SNAPCLIP_UPDATE_LOG="$case_dir/log" run_updater "$case_dir" --app-install 2>/dev/null) || return 1
+  [ "$output" = "ready 1.5.0" ] && /usr/bin/grep -q '更新完成' "$case_dir/log" &&
+    assert_version "$case_dir" 1.5.0
+}
+
+test_app_install_declined() {
+  case_dir=$(prepare_case app-install-declined)
+  make_release "$case_dir" 1.5.0 || return 1
+  if run_updater "$case_dir" --app-install </dev/null >"$case_dir/output" 2>&1; then return 1; fi
+  /usr/bin/grep -q '取消了安装' "$case_dir/output" && assert_version "$case_dir" 1.4.1
+}
+
+test_app_install_read_only_parent() {
+  case_dir=$(prepare_case app-install-read-only)
+  make_release "$case_dir" 1.5.0 || return 1
+  /bin/chmod 555 "$case_dir/install"
+  result=0
+  if echo install | run_updater "$case_dir" --app-install >"$case_dir/output" 2>&1; then result=1; fi
+  /bin/chmod 755 "$case_dir/install"
+  /usr/bin/grep -q '没有写入' "$case_dir/output" || result=1
+  assert_version "$case_dir" 1.4.1 || result=1
+  return "$result"
+}
+
 record "same version check" test_same_version
 record "dry run has no mutation" test_dry_run
 record "successful update" test_successful_update
@@ -229,6 +274,11 @@ record "second move rollback" test_second_move_rollback
 record "launch failure rollback" test_launch_failure_rollback
 record "active lock" test_active_lock
 record "signal rollback" test_signal_rollback
+record "app check protocol" test_app_check
+record "release without Mac archive" test_skips_release_without_mac_archive
+record "app install after confirmation" test_app_install_confirmed
+record "app install declined" test_app_install_declined
+record "app install without write access" test_app_install_read_only_parent
 
 /bin/echo "$PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

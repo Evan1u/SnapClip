@@ -10,8 +10,10 @@ pub enum Tool {
     Ellipse,
     Line,
     Arrow,
+    Pen,
     Text,
     Mosaic,
+    Spot,
     Crop,
     Ocr,
     Qr,
@@ -62,6 +64,17 @@ pub enum MosaicMode {
     Pixelate,
 }
 
+/// Outline of a highlighted area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Rect,
+    Rounded,
+    Ellipse,
+}
+
+/// How dark everything around the highlighted areas can get.
+pub const DIM: (f32, f32) = (0.1, 0.95);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Rect(R),
@@ -79,6 +92,15 @@ pub enum Kind {
         points: Vec<P>,
         mode: MosaicMode,
     },
+    /// Freehand line.
+    Pen(Vec<P>),
+    /// Stays as it is while a black veil covers the rest of the picture.
+    /// There is one veil for all of them, so `dim` is always the same.
+    Spot {
+        area: R,
+        shape: Shape,
+        dim: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,7 +108,7 @@ pub struct Annotation {
     pub id: u64,
     pub kind: Kind,
     pub color: Color,
-    /// Stroke or brush width in source pixels.
+    /// Stroke or brush width in source pixels; corner radius of a rounded spot.
     pub width: f32,
 }
 
@@ -100,6 +122,8 @@ pub struct Style {
     pub text_color: Color,
     pub brush: f32,
     pub mosaic: MosaicMode,
+    pub shape: Shape,
+    pub dim: f32,
 }
 
 impl Default for Style {
@@ -112,6 +136,8 @@ impl Default for Style {
             text_color: Color::CORAL,
             brush: 24.0,
             mosaic: MosaicMode::Blackout,
+            shape: Shape::Rounded,
+            dim: 0.75,
         }
     }
 }
@@ -152,6 +178,8 @@ pub enum Gesture {
     CropMove { original: R, start: P },
     CropResize { edge: (i8, i8), original: R },
     CropNew { start: P, original: R },
+    /// Dragging the veil slider.
+    Dim { before: Record, was: f32, changed: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,6 +190,8 @@ pub struct Record {
 }
 
 pub const MIN_CROP: f32 = 32.0;
+/// Corner radius of rounded highlights, in display-independent units.
+const CORNER: f32 = 12.0;
 
 #[derive(Clone, Debug)]
 pub struct Editor {
@@ -281,8 +311,12 @@ impl Editor {
 
     pub fn hit(&self, q: P) -> Option<&Annotation> {
         let tol = 6.0 * self.scale;
-        self.annotations.iter().rev().find(|a| match &a.kind {
-            Kind::Rect(b) | Kind::Ellipse(b) => b.inset(-tol).contains(q),
+        let near = |pts: &[P], tol: f32| match pts {
+            [one] => q.dist(*one) <= tol,
+            many => many.windows(2).any(|s| q.dist_to_segment(s[0], s[1]) <= tol),
+        };
+        let hits = |a: &&Annotation| match &a.kind {
+            Kind::Rect(b) | Kind::Ellipse(b) | Kind::Spot { area: b, .. } => b.inset(-tol).contains(q),
             Kind::Line(s, e) | Kind::Arrow(s, e) => {
                 q.dist_to_segment(*s, *e) <= tol.max(a.width / 2.0)
             }
@@ -290,13 +324,48 @@ impl Editor {
                 frame.contains(q.rotated(frame.center(), -angle))
             }
             Kind::Mosaic { points, .. } => {
-                let tol = a.width / 2.0 + 4.0 * self.scale;
-                match points.as_slice() {
-                    [one] => q.dist(*one) <= tol,
-                    many => many.windows(2).any(|s| q.dist_to_segment(s[0], s[1]) <= tol),
-                }
+                near(points, a.width / 2.0 + 4.0 * self.scale)
             }
-        })
+            Kind::Pen(points) => near(points, tol.max(a.width / 2.0)),
+        };
+        // Highlights are large and lie below: whatever is inside comes first.
+        let spot = |a: &&Annotation| matches!(a.kind, Kind::Spot { .. });
+        let all = || self.annotations.iter().rev();
+        all().filter(|a| !spot(a)).find(hits).or_else(|| all().filter(spot).find(hits))
+    }
+
+    /// Strength of the veil: that of the picture, else of the next highlight.
+    pub fn dim(&self) -> f32 {
+        let of = |a: &Annotation| if let Kind::Spot { dim, .. } = a.kind { Some(dim) } else { None };
+        self.annotations.iter().find_map(of).unwrap_or(self.style.dim)
+    }
+
+    /// One drag of the slider is one undoable step.
+    pub fn begin_dim(&mut self) {
+        self.cancel_gesture();
+        self.gesture = Some(Gesture::Dim { before: self.record(), was: self.style.dim, changed: false });
+    }
+
+    pub fn drag_dim(&mut self, to: f32) {
+        let Some(Gesture::Dim { changed, .. }) = &mut self.gesture else { return };
+        let to = to.clamp(DIM.0, DIM.1);
+        self.style.dim = to;
+        for a in &mut self.annotations {
+            if let Kind::Spot { dim, .. } = &mut a.kind {
+                *changed |= *dim != to;
+                *dim = to;
+            }
+        }
+    }
+
+    /// Shape of the next highlight and of the selected one.
+    pub fn set_shape(&mut self, to: Shape) {
+        self.style.shape = to;
+        let Some(mut a) = self.selection().cloned() else { return };
+        if let Kind::Spot { shape, .. } = &mut a.kind {
+            *shape = to;
+            self.replace(a);
+        }
     }
 
     /// Drag handles of the selected annotation.
@@ -305,7 +374,7 @@ impl Editor {
             return Vec::new();
         };
         match &a.kind {
-            Kind::Rect(b) | Kind::Ellipse(b) => EDGES
+            Kind::Rect(b) | Kind::Ellipse(b) | Kind::Spot { area: b, .. } => EDGES
                 .iter()
                 .map(|e| (Handle::Edge(e.0, e.1), edge_point(*b, *e)))
                 .collect(),
@@ -321,7 +390,7 @@ impl Editor {
                 v.push((Handle::Rotate, top.rotated(c, *angle)));
                 v
             }
-            Kind::Mosaic { .. } => Vec::new(),
+            Kind::Mosaic { .. } | Kind::Pen(_) => Vec::new(),
         }
     }
 
@@ -381,7 +450,7 @@ impl Editor {
         let Some(mut a) = self.selection().cloned() else {
             return;
         };
-        if matches!(a.kind, Kind::Text { .. } | Kind::Mosaic { .. }) {
+        if matches!(a.kind, Kind::Text { .. } | Kind::Mosaic { .. } | Kind::Spot { .. }) {
             return;
         }
         if let Some(w) = stroke {
@@ -461,6 +530,11 @@ impl Editor {
             Tool::Ellipse => (Kind::Ellipse(R { x: q.x, y: q.y, w: 0.0, h: 0.0 }), s.stroke_color, s.stroke),
             Tool::Line => (Kind::Line(q, q), s.stroke_color, s.stroke),
             Tool::Arrow => (Kind::Arrow(q, q), s.stroke_color, s.stroke),
+            Tool::Pen => (Kind::Pen(vec![q]), s.stroke_color, s.stroke),
+            Tool::Spot => {
+                let area = r(q.x, q.y, 0.0, 0.0);
+                (Kind::Spot { area, shape: s.shape, dim: self.dim() }, Color(0), CORNER)
+            }
             Tool::Mosaic => (Kind::Mosaic { points: vec![q], mode: s.mosaic }, Color(0), s.brush),
             _ => return,
         };
@@ -478,7 +552,7 @@ impl Editor {
             Gesture::Create { start, draft } => {
                 let c = crop.clamp(q);
                 match &mut draft.kind {
-                    Kind::Rect(b) | Kind::Ellipse(b) => {
+                    Kind::Rect(b) | Kind::Ellipse(b) | Kind::Spot { area: b, .. } => {
                         let c = if constrain { square_corner(*start, c) } else { c };
                         *b = R::from_points(*start, c);
                     }
@@ -487,6 +561,12 @@ impl Editor {
                     }
                     Kind::Mosaic { points, .. } => {
                         if points.last() != Some(&c) {
+                            points.push(c);
+                        }
+                    }
+                    Kind::Pen(points) => {
+                        // Closer points only add jitter.
+                        if points.last().is_none_or(|l| l.dist(c) >= 1.5 * self.scale) {
                             points.push(c);
                         }
                     }
@@ -517,6 +597,7 @@ impl Editor {
                 let n = R::from_points(*start, self.bounds.clamp(q));
                 self.crop_draft = Some(if n.w >= MIN_CROP && n.h >= MIN_CROP { n } else { *original });
             }
+            Gesture::Dim { .. } => {}
         }
         self.gesture = Some(g);
     }
@@ -525,7 +606,8 @@ impl Editor {
         match self.gesture.take() {
             Some(Gesture::Create { draft, .. }) => self.finish_create(draft),
             Some(Gesture::Move { before, changed: true, .. })
-            | Some(Gesture::Resize { before, changed: true, .. }) => self.commit(before),
+            | Some(Gesture::Resize { before, changed: true, .. })
+            | Some(Gesture::Dim { before, changed: true, .. }) => self.commit(before),
             _ => {}
         }
     }
@@ -534,6 +616,10 @@ impl Editor {
         match self.gesture.take() {
             Some(Gesture::Move { before, .. }) | Some(Gesture::Resize { before, .. }) => {
                 self.annotations = before.annotations;
+            }
+            Some(Gesture::Dim { before, was, .. }) => {
+                self.annotations = before.annotations;
+                self.style.dim = was;
             }
             Some(Gesture::CropMove { original, .. })
             | Some(Gesture::CropResize { original, .. })
@@ -544,7 +630,7 @@ impl Editor {
 
     fn finish_create(&mut self, mut a: Annotation) {
         match &mut a.kind {
-            Kind::Rect(b) | Kind::Ellipse(b) => {
+            Kind::Rect(b) | Kind::Ellipse(b) | Kind::Spot { area: b, .. } => {
                 if b.w <= 0.0 && b.h <= 0.0 {
                     return;
                 }
@@ -561,7 +647,8 @@ impl Editor {
             _ => {}
         }
         let before = self.record();
-        self.selected = Some(a.id);
+        // The next colour is for the next stroke, not for this one.
+        self.selected = (!matches!(a.kind, Kind::Pen(_))).then_some(a.id);
         self.annotations.push(a);
         self.commit(before);
     }
@@ -601,11 +688,20 @@ fn snap45(start: P, c: P) -> P {
     p(start.x + len * a.cos(), start.y + len * a.sin())
 }
 
+pub fn bounds_of(points: &[P]) -> R {
+    let (mut lo, mut hi) = (points[0], points[0]);
+    for q in points {
+        lo = p(lo.x.min(q.x), lo.y.min(q.y));
+        hi = p(hi.x.max(q.x), hi.y.max(q.y));
+    }
+    R::from_points(lo, hi)
+}
+
 /// Moves an annotation, stopping at the crop edges.
 fn translated(a: &Annotation, dx: f32, dy: f32, crop: R) -> Annotation {
     let mut out = a.clone();
     match &mut out.kind {
-        Kind::Rect(b) | Kind::Ellipse(b) => *b = b.offset(dx, dy).shifted_into(crop),
+        Kind::Rect(b) | Kind::Ellipse(b) | Kind::Spot { area: b, .. } => *b = b.offset(dx, dy).shifted_into(crop),
         Kind::Line(s, e) | Kind::Arrow(s, e) => {
             let b = R::from_points(*s, *e);
             let m = b.offset(dx, dy).shifted_into(crop);
@@ -618,6 +714,13 @@ fn translated(a: &Annotation, dx: f32, dy: f32, crop: R) -> Annotation {
             let m = crop.clamp(c.offset(dx, dy));
             *frame = frame.offset(m.x - c.x, m.y - c.y);
         }
+        Kind::Pen(points) => {
+            let b = bounds_of(points);
+            let m = b.offset(dx, dy).shifted_into(crop);
+            for q in points {
+                *q = q.offset(m.x - b.x, m.y - b.y);
+            }
+        }
         Kind::Mosaic { .. } => {}
     }
     out
@@ -626,7 +729,7 @@ fn translated(a: &Annotation, dx: f32, dy: f32, crop: R) -> Annotation {
 fn resized(a: &Annotation, handle: Handle, q: P, crop: R, constrain: bool, scale: f32) -> Annotation {
     let mut out = a.clone();
     match (&mut out.kind, handle) {
-        (Kind::Rect(b), Handle::Edge(hx, hy)) | (Kind::Ellipse(b), Handle::Edge(hx, hy)) => {
+        (Kind::Rect(b) | Kind::Ellipse(b) | Kind::Spot { area: b, .. }, Handle::Edge(hx, hy)) => {
             let c = crop.clamp(q);
             let anchor = edge_point(*b, (-hx, -hy));
             let mut moving = p(
@@ -867,5 +970,57 @@ mod tests {
         e.pointer_up();
         let Kind::Line(_, end) = e.annotations[1].kind else { panic!() };
         assert!((end.y - 200.0).abs() < 0.01 && (end.x - 300.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn highlights_share_one_veil_and_a_slider_drag_is_one_step() {
+        let mut e = ed();
+        e.set_tool(Tool::Spot);
+        for x in [100.0, 400.0] {
+            e.pointer_down(p(x, 100.0), 5.0);
+            e.pointer_drag(p(x + 200.0, 200.0), false);
+            e.pointer_up();
+        }
+        e.set_shape(Shape::Ellipse);
+        let spots = |e: &Editor| -> Vec<(Shape, f32)> {
+            let of = |a: &Annotation| if let Kind::Spot { shape, dim, .. } = a.kind { (shape, dim) } else { panic!() };
+            e.annotations.iter().map(of).collect()
+        };
+        assert_eq!(spots(&e), [(Shape::Rounded, 0.75), (Shape::Ellipse, 0.75)]);
+        e.begin_dim();
+        e.drag_dim(0.5);
+        e.drag_dim(0.0);
+        e.pointer_up();
+        assert_eq!(spots(&e), [(Shape::Rounded, DIM.0), (Shape::Ellipse, DIM.0)]);
+        e.undo();
+        assert_eq!(spots(&e), [(Shape::Rounded, 0.75), (Shape::Ellipse, 0.75)]);
+        assert_eq!(e.dim(), 0.75, "the slider follows undo");
+        e.begin_dim();
+        e.drag_dim(0.3);
+        e.cancel_gesture();
+        assert_eq!(e.dim(), 0.75);
+    }
+
+    #[test]
+    fn pen_strokes_stay_unselected_but_can_be_picked_and_moved() {
+        let mut e = ed();
+        e.set_tool(Tool::Spot);
+        e.pointer_down(p(50.0, 50.0), 5.0);
+        e.pointer_drag(p(500.0, 500.0), false);
+        e.pointer_up();
+        e.set_tool(Tool::Pen);
+        e.pointer_down(p(100.0, 100.0), 5.0);
+        for i in 1..=20 {
+            e.pointer_drag(p(100.0 + 5.0 * i as f32, 100.0), false);
+        }
+        e.pointer_up();
+        assert_eq!(e.selected, None);
+        e.set_tool(Tool::Select);
+        // The highlight around it was drawn first and is larger.
+        e.pointer_down(p(150.0, 101.0), 5.0);
+        e.pointer_drag(p(-900.0, 131.0), false);
+        e.pointer_up();
+        let Some(Kind::Pen(pts)) = e.selection().map(|a| &a.kind) else { panic!() };
+        assert_eq!(bounds_of(pts), r(e.crop.x, 130.0, 100.0, 0.0), "stops at the edge");
     }
 }

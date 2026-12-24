@@ -20,6 +20,7 @@ struct MenuBarContentView: View {
 
       VStack(alignment: .leading, spacing: SnapClipDesign.spaceM) {
         header
+        UpdateBanner(updater: model.updater)
         captureSection
         historySection
         footer
@@ -299,6 +300,23 @@ private struct PermissionBanner: View {
     .overlay {
       RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous)
         .stroke(SnapClipDesign.accent.opacity(0.36), lineWidth: 1)
+    }
+  }
+}
+
+private struct UpdateBanner: View {
+  @ObservedObject var updater: AppUpdater
+
+  var body: some View {
+    if let version = updater.availableVersion {
+      PermissionBanner(
+        message: updater.isInstalling
+          ? "正在更新到 v\(version)，完成后会自动重新打开。"
+          : "新版本 v\(version) 可用。更新会重启 SnapClip 并清空最近截图。",
+        primaryTitle: updater.isInstalling ? "正在更新…" : "更新并重启",
+        primaryAction: updater.installNow
+      )
+      .disabled(updater.isInstalling)
     }
   }
 }

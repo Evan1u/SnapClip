@@ -269,8 +269,10 @@ impl Shots {
     }
 }
 
+/// Button number `i` of the toolbar: 10 for editing, 4 others, 4 to finish.
 fn tool(bar: R, i: usize) -> P {
-    p(bar.x + 10.0 + 42.0 * i as f32 + 19.0, bar.y + 28.0)
+    let splits = (i >= 10) as u8 + (i >= 14) as u8;
+    p(bar.x + 26.0 + 40.0 * i as f32 + 13.0 * splits as f32, bar.y + 26.0)
 }
 
 /// A page with text and a QR code, so that recognition has something to find.
@@ -361,8 +363,8 @@ fn whole_workflow() {
     mouse(MOUSE_EVENT_FLAGS(0), p(sel.right(), sel.bottom()));
     shots.take("02-selecting");
     mouse(MOUSEEVENTF_LEFTUP, p(sel.right(), sel.bottom()));
-    let bar = layout::toolbar(sel, screen, 675.0, 56.0);
-    hover(tool(bar, 6));
+    let bar = layout::toolbar(sel, screen, 758.0, 52.0);
+    hover(tool(bar, 7));
     shots.take("03-editor");
 
     // 2. Annotate.
@@ -372,14 +374,14 @@ fn whole_workflow() {
     drag(p(330.0, 330.0), p(460.0, 420.0));
     click(tool(bar, 4));
     drag(p(500.0, 420.0), p(600.0, 330.0));
-    click(tool(bar, 5));
+    click(tool(bar, 6));
     click(p(640.0, 380.0));
     type_text("你好 SnapClip");
     chord(&[VK_RETURN]);
     type_text("第二行x");
     chord(&[VK_BACK]);
     shots.take("04-typing");
-    click(tool(bar, 6));
+    click(tool(bar, 7));
     drag(p(215.0, 212.0), p(400.0, 212.0));
     hover(p(420.0, 260.0));
     let drawn = shots.take("05-annotated");
@@ -394,13 +396,13 @@ fn whole_workflow() {
     assert_eq!(shots.take("07-redone").pixel(300, 212), [0, 0, 0, 255], "redo brings it back");
 
     // 4. QR code: preview first, nothing opens by itself.
-    click(tool(bar, 9));
+    click(tool(bar, 11));
     pump(1500);
     click(p(680.0, 200.0));
     shots.take("08-qr");
 
     // 5. OCR where the system supports it.
-    click(tool(bar, 8));
+    click(tool(bar, 10));
     pump(4000);
     drag(p(135.0, 130.0), p(330.0, 130.0));
     shots.take("09-ocr");
@@ -432,7 +434,41 @@ fn whole_workflow() {
     chord(&[VK_MENU, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
     pump(200);
-    shots.take("12-full-screen");
+    let plain = shots.take("12-full-screen");
+
+    // Highlights and the pen. Without room below, options go above the bar.
+    let bar = layout::toolbar(screen, screen, 758.0, 52.0);
+    let options = r(bar.center().x - 166.0, bar.y - 50.0, 332.0, 44.0);
+    let option = |x: f32| p(options.x + 12.0 + x, options.center().y);
+    let level = |img: &Image| img.pixel(500, 380)[1] as f32 / plain.pixel(500, 380)[1] as f32;
+    click(tool(bar, 8));
+    drag(p(120.0, 110.0), p(480.0, 270.0));
+    drag(p(600.0, 120.0), p(800.0, 300.0));
+    click(option(88.0));
+    hover(p(1000.0, 700.0));
+    let lit = shots.take("12-spots");
+    assert!((level(&lit) - 0.25).abs() < 0.02, "veil: {}", level(&lit));
+    assert_eq!(lit.pixel(300, 260), plain.pixel(300, 260), "highlighted area");
+    assert_eq!(lit.pixel(700, 285), plain.pixel(700, 285), "highlighted circle");
+    // Drag the slider from 75% to its left end: 10%.
+    drag(option(156.0 + 8.0 + 75.0), option(150.0));
+    hover(p(1000.0, 700.0));
+    let faint = shots.take("12-spots-faint");
+    assert!((level(&faint) - 0.9).abs() < 0.02, "veil: {}", level(&faint));
+    chord(&[VK_CONTROL, VK_Z]);
+    hover(p(1001.0, 700.0));
+    assert!((level(&shots.take("12-spots-undone")) - 0.25).abs() < 0.02, "one undo step");
+    click(tool(bar, 5));
+    mouse(MOUSEEVENTF_LEFTDOWN, p(200.0, 440.0));
+    for i in 0..=60 {
+        let t = i as f32 / 60.0;
+        mouse(MOUSE_EVENT_FLAGS(0), p(200.0 + 500.0 * t, 440.0 + 50.0 * (t * 18.0).sin()));
+        pump(5);
+    }
+    mouse(MOUSEEVENTF_LEFTUP, p(700.0, 440.0));
+    let inked = shots.take("12-pen");
+    let ink = |i: &Image| i.bgra.chunks_exact(4).filter(|c| c[..3] == [0x48, 0x65, 0xE9]).count();
+    assert!(ink(&inked) > ink(&lit) + 1500, "pen stroke visible");
     chord(&[VK_ESCAPE]);
     wait("cancel", || overlay().is_none());
     assert_eq!(clipboard_image().map(|i| i.w), Some(sw), "cancel keeps the clipboard");
@@ -457,8 +493,8 @@ fn whole_workflow() {
         sw as f32 * z,
         sh as f32 * z,
     );
-    let bar = layout::toolbar(img, screen, 675.0, 56.0);
-    click(tool(bar, 7));
+    let bar = layout::toolbar(img, screen, 758.0, 52.0);
+    click(tool(bar, 9));
     drag(p(img.right(), img.bottom()), p(img.x + 400.0 * z, img.y + 300.0 * z));
     shots.take("14-history-crop");
     chord(&[VK_RETURN]);
@@ -609,7 +645,13 @@ fn whole_workflow() {
     shots.take("23-pin-zoomed");
     chord(&[VK_CONTROL, VK_C]);
     wait("pin copied at full size", || clipboard_image().is_some_and(|i| (i.w, i.h) == (300, 200)));
-    chord(&[VK_ESCAPE]);
+    // The cross closes on release, unless the mouse has left it by then.
+    let cross = p(big.x + 14.0, big.y + 14.0);
+    drag(cross, big.center());
+    assert_eq!(pin().unwrap().1, big, "dragging from the cross does nothing");
+    hover(cross);
+    shots.take("23-pin-close");
+    click(cross);
     wait("pin to close", || pin().is_none());
 
     // 13. A tall history item opens at a readable size and scrolls.
@@ -631,6 +673,16 @@ fn whole_workflow() {
     assert!(at_top != below, "the editor scrolls");
     chord(&[VK_ESCAPE]);
     wait("cancel", || overlay().is_none());
+    // Escape closes a pin too.
+    chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+    wait("overlay", || overlay().is_some());
+    pump(300);
+    drag(p(100.0, 100.0), p(400.0, 300.0));
+    chord(&[VK_P]);
+    wait("pin", || pin().is_some());
+    pump(300);
+    chord(&[VK_ESCAPE]);
+    wait("pin to close by key", || pin().is_none());
 
     // 14. Settings.
     assert!(Command::new(EXE).status().unwrap().success());

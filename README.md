@@ -122,7 +122,7 @@ SnapClip 是一款面向 **Apple Silicon、macOS 14+** 的原生菜单栏截图�
 
 ### 完全本地
 
-OCR、二维码扫描、实况文本、历史与标注合成全部在本机完成。SnapClip 没有账号、网络接口、分析统计或第三方运行时依赖；只有用户明确确认打开二维码链接后，才把该链接交给系统默认浏览器。
+OCR、二维码扫描、实况文本、历史与标注合成全部在本机完成。SnapClip 没有账号、分析统计或第三方运行时依赖，只在检查和下载更新时访问 GitHub，可在设置中关闭；只有用户明确确认打开二维码链接后，才把该链接交给系统默认浏览器。
 
 ## 下载
 
@@ -157,9 +157,18 @@ OCR、二维码扫描、实况文本、历史与标注合成全部在本机完�
 2. 首次打开若被 Gatekeeper 阻止，前往 **系统设置 → 隐私与安全性**，选择 **仍要打开**。
 3. 启动 SnapClip，按提示授予辅助功能与屏幕录制权限。
 
-### 自动更新脚本
+### 自动更新
 
-从源码克隆仓库后，可以用脚本检查并安装最新 GitHub Release（包括 Pre-release）：
+安装在“应用程序”文件夹中的 SnapClip 会在启动时以及之后每 6 小时检查一次 GitHub Release（包括 Pre-release）。发现新版后：
+
+- 没有截图记录、也没有正在截图或编辑时，自动下载、验证、安装并重新打开。
+- 有截图记录时不会打断你，菜单里会出现“更新并重启”；点击后会清空最近截图。
+
+可以在 **设置 → 通用 → 更新** 中关闭自动更新，或手动检查。更新来源是已发布的 Release，仅推送代码不会触发更新。安装日志在 `~/Library/Logs/SnapClip-Update.log`。
+
+### 更新脚本
+
+应用内更新使用的就是这个脚本。从源码克隆仓库后，可以用脚本检查并安装最新 GitHub Release（包括 Pre-release）：
 
 ```sh
 ./scripts/update-snapclip.sh --check
@@ -172,7 +181,7 @@ OCR、二维码扫描、实况文本、历史与标注合成全部在本机完�
 ./scripts/update-snapclip.sh --dry-run
 ```
 
-脚本不会创建常驻进程或定时任务，也不会静默联网。非标准安装位置可通过 `SNAPCLIP_APP_PATH` 指定；遇到 GitHub 匿名 API 限流时，可通过环境变量 `GITHUB_TOKEN` 提供访问令牌，脚本不会打印该令牌。
+脚本本身不会创建常驻进程或定时任务。非标准安装位置可通过 `SNAPCLIP_APP_PATH` 指定；遇到 GitHub 匿名 API 限流时，可通过环境变量 `GITHUB_TOKEN` 提供访问令牌，脚本不会打印该令牌。
 
 <details>
 <summary><strong>关于 v1.5.1 的签名</strong></summary>
@@ -251,7 +260,7 @@ xcodebuild -project SnapClip.xcodeproj \
 ## 路线图
 
 - 图片搜索与 ChatGPT 流程。
-- 对外分发所需的 Developer ID 签名、公证与应用内自动更新机制。
+- 对外分发所需的 Developer ID 签名与公证。
 
 图片搜索尚未进入当前版本，也没有隐藏的联网或上传逻辑。若未来接入 OpenAI API，会使用 Keychain 保存 API Key，并在上传前明确提示费用、隐私与用户同意。
 
