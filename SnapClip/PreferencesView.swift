@@ -615,7 +615,7 @@ private struct SettingsCallout<Actions: View>: View {
 
 // MARK: - Buttons
 
-private struct SettingsPrimaryButtonStyle: ButtonStyle {
+struct SettingsPrimaryButtonStyle: ButtonStyle {
   @Environment(\.colorScheme) private var colorScheme
 
   func makeBody(configuration: Configuration) -> some View {
@@ -639,7 +639,7 @@ private struct SettingsPrimaryButtonStyle: ButtonStyle {
   }
 }
 
-private struct SettingsSecondaryButtonStyle: ButtonStyle {
+struct SettingsSecondaryButtonStyle: ButtonStyle {
   @Environment(\.colorScheme) private var colorScheme
 
   func makeBody(configuration: Configuration) -> some View {

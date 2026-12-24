@@ -88,6 +88,16 @@ final class EditorCanvasView: NSView {
   /// 1pt breathing room; the in-place overlay sets zero for exact mapping.
   var viewportEdgeInsets = NSEdgeInsets(top: 1, left: 1, bottom: 1, right: 1)
 
+  /// Shows very tall images at a readable width with vertical scrolling.
+  var scrollsTallImages = false
+  private var scrollOffset: CGFloat = 0
+  private var isScrolling: Bool {
+    scrollsTallImages && EditorTallImageLayout.isTall(
+      pixelSize: visibleModelRect.size,
+      viewport: insetBounds.size
+    )
+  }
+
   var onStateChanged: (() -> Void)?
   var onCanvasInteraction: (() -> Void)?
   var onRequestFirstResponder: ((NSTextView) -> Void)?
@@ -201,6 +211,7 @@ final class EditorCanvasView: NSView {
       hints: nil
     )
     mosaicPreviewCache.removeAll()
+    scrollOffset = 0
     needsDisplay = true
   }
 
@@ -470,28 +481,70 @@ final class EditorCanvasView: NSView {
 
   private func recomputeViewport() {
     guard bounds.width > 0, bounds.height > 0 else { return }
-    let modelRect: CGRect
-    let modelPixelSize: CGSize
-    if interactionState.isCropModeActive {
-      modelRect = interactionState.originalPixelBounds
-      modelPixelSize = interactionState.originalPixelBounds.size
+    let modelRect = visibleModelRect
+    let insetBounds = insetBounds
+    let displayRect: CGRect
+    if isScrolling {
+      let scale = EditorTallImageLayout.displayScale(
+        pixelWidth: modelRect.width,
+        viewportWidth: insetBounds.width,
+        backingScale: window?.backingScaleFactor ?? 2
+      )
+      let size = CGSize(width: modelRect.width * scale, height: modelRect.height * scale)
+      scrollOffset = min(
+        max(scrollOffset, 0),
+        EditorTallImageLayout.maximumOffset(
+          displayHeight: size.height,
+          viewportHeight: insetBounds.height
+        )
+      )
+      displayRect = CGRect(
+        x: insetBounds.midX - size.width / 2,
+        y: insetBounds.minY - scrollOffset,
+        width: size.width,
+        height: size.height
+      )
     } else {
-      modelRect = interactionState.crop.appliedCropRect
-      modelPixelSize = modelRect.size
+      displayRect = EditorGeometry.aspectFitRect(for: modelRect.size, in: insetBounds)
     }
-    let insetBounds = CGRect(
+    lastViewport = EditorCanvasViewport(modelRect: modelRect, displayRect: displayRect)
+    qrCodeOverlayView.frame = bounds
+    qrCodeOverlayView.updateViewport(lastViewport)
+    if !ocrSelectionView.isHidden, ocrSelectionView.frame != displayRect {
+      ocrSelectionView.frame = displayRect
+    }
+  }
+
+  private var visibleModelRect: CGRect {
+    interactionState.isCropModeActive
+      ? interactionState.originalPixelBounds
+      : interactionState.crop.appliedCropRect
+  }
+
+  private var insetBounds: CGRect {
+    CGRect(
       x: bounds.minX + viewportEdgeInsets.left,
       y: bounds.minY + viewportEdgeInsets.top,
       width: max(bounds.width - viewportEdgeInsets.left - viewportEdgeInsets.right, 1),
       height: max(bounds.height - viewportEdgeInsets.top - viewportEdgeInsets.bottom, 1)
     )
-    let displayRect = EditorGeometry.aspectFitRect(
-      for: modelPixelSize,
-      in: insetBounds
-    )
-    lastViewport = EditorCanvasViewport(modelRect: modelRect, displayRect: displayRect)
-    qrCodeOverlayView.frame = bounds
-    qrCodeOverlayView.updateViewport(lastViewport)
+  }
+
+  override func scrollWheel(with event: NSEvent) {
+    guard isScrolling else {
+      super.scrollWheel(with: event)
+      return
+    }
+    // Moving the page under an unfinished stroke would bend it.
+    guard interactionState.creationDraft == nil, activeResize == nil, !isRotatingText
+    else { return }
+    commitPendingInlineText()
+    let delta = event.hasPreciseScrollingDeltas
+      ? event.scrollingDeltaY
+      : event.scrollingDeltaY * 24
+    scrollOffset -= delta
+    recomputeViewport()
+    needsDisplay = true
   }
 
   private var viewport: EditorCanvasViewport {
@@ -508,11 +561,24 @@ final class EditorCanvasView: NSView {
     } else {
       sourceRect = interactionState.crop.appliedCropRect
     }
-    guard let displayImage = croppedDisplayImage(cgImage, sourceRect: sourceRect) else {
+    // Only the part on screen is scaled, or scrolling a long image would lag.
+    var visibleRect = sourceRect
+    if isScrolling {
+      let onScreen = CGRect(
+        origin: viewport.modelPoint(fromView: bounds.origin),
+        size: CGSize(
+          width: bounds.width / viewport.viewPointsPerModelPixel,
+          height: bounds.height / viewport.viewPointsPerModelPixel
+        )
+      )
+      visibleRect = onScreen.integral.intersection(sourceRect)
+      guard !visibleRect.isEmpty else { return }
+    }
+    guard let displayImage = croppedDisplayImage(cgImage, sourceRect: visibleRect) else {
       return
     }
     displayImage.draw(
-      in: viewport.displayRect,
+      in: viewport.viewRect(fromModel: visibleRect),
       from: .zero,
       operation: .sourceOver,
       fraction: 1,

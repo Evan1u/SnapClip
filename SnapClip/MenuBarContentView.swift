@@ -167,6 +167,18 @@ struct MenuBarContentView: View {
 
       Spacer()
 
+      if model.pinCount > 0 {
+        Button {
+          model.closeAllPins()
+        } label: {
+          Label("关闭全部贴图（\(model.pinCount)）", systemImage: "pin.slash")
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+        }
+
+        Spacer()
+      }
+
       Button {
         NSApp.terminate(nil)
       } label: {
@@ -359,6 +371,19 @@ private struct HistoryItemView: View {
           Text(timeText)
             .font(SnapClipDesign.caption)
             .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
+
+          Button {
+            model.pin(item)
+          } label: {
+            Image(systemName: "pin")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(SnapClipDesign.accent)
+              .frame(width: 22, height: 18)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help("贴图：把截图钉在屏幕最前面")
+          .accessibilityLabel("把 \(timeText) 的截图贴到屏幕上")
         }
 
         HStack(spacing: SnapClipDesign.spaceXS) {

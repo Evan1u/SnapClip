@@ -37,6 +37,7 @@ final class AppModel: ObservableObject {
   @Published private(set) var loginItemRequiresApproval = false
   @Published private(set) var recognizingItemID: UUID?
   @Published private(set) var savingItemID: UUID?
+  @Published private(set) var pinCount = 0
 
   private let captureSession: any InPlaceCapturePresenting
   private let clipboardService: any ClipboardServing
@@ -44,6 +45,7 @@ final class AppModel: ObservableObject {
   private let permissionService: any ScreenCapturePermissionServing
   private let loginItemService: any LoginItemServing
   private let editorController: any ScreenshotEditing
+  private let pinService: any PinServing
   private let ocrGate: OCRExecutionGate
   private let userDefaults: UserDefaults
   private let hotKeyServiceFactory: @MainActor () throws -> any HotKeyServing
@@ -64,6 +66,7 @@ final class AppModel: ObservableObject {
     permissionService: any ScreenCapturePermissionServing = ScreenCapturePermissionService(),
     loginItemService: any LoginItemServing = LoginItemService(),
     editorController: any ScreenshotEditing = EditorWindowController(),
+    pinService: any PinServing = PinWindowController(),
     ocrGate: OCRExecutionGate? = nil,
     userDefaults: UserDefaults = .standard,
     hotKeyServiceFactory: @escaping @MainActor () throws -> any HotKeyServing = {
@@ -77,6 +80,7 @@ final class AppModel: ObservableObject {
     self.permissionService = permissionService
     self.loginItemService = loginItemService
     self.editorController = editorController
+    self.pinService = pinService
     self.ocrGate = ocrGate ?? OCRExecutionGate(ocrService: ocrService)
     self.userDefaults = userDefaults
     self.hotKeyServiceFactory = hotKeyServiceFactory
@@ -126,6 +130,16 @@ final class AppModel: ObservableObject {
     }
     editorController.sessionDelegate = self
     captureSession.sessionDelegate = self
+    pinService.onCopy = { [weak self] data in
+      self?.clipboardService.copyImage(pngData: data) ?? false
+    }
+    pinService.onSave = { data, capturedAt in
+      let url = try? await desktopExportService.savePNG(data, capturedAt: capturedAt)
+      return url != nil
+    }
+    pinService.onCountChanged = { [weak self] count in
+      self?.pinCount = count
+    }
   }
 
   func start() {
@@ -207,6 +221,18 @@ final class AppModel: ObservableObject {
     } else {
       showError("无法把截图写入剪贴板。")
     }
+  }
+
+  func pin(_ item: ScreenshotItem) {
+    guard pinService.pin(pngData: item.pngData, capturedAt: item.capturedAt, frame: nil) else {
+      showError("无法读取这张截图。")
+      return
+    }
+    showFeedback("已贴到屏幕上")
+  }
+
+  func closeAllPins() {
+    pinService.closeAll()
   }
 
   func openPreview(_ item: ScreenshotItem) {
@@ -476,6 +502,7 @@ final class AppModel: ObservableObject {
     iconTask?.cancel()
     captureSession.shutdown()
     editorController.shutdown()
+    pinService.closeAll()
     hotKeyService?.stop()
     hotKeyService = nil
   }
@@ -574,22 +601,45 @@ extension AppModel: EditorSessionDelegate {
   }
 
   func editorDidRequestCommit(_ output: EditorOutput) -> EditorCommitResult {
+    commit(output, feedback: nil) {
+      clipboardService.copyImage(pngData: output.pngData)
+        ? nil
+        : "截图成功，但无法写入剪贴板。"
+    }
+  }
+
+  func editorDidRequestPin(_ output: EditorOutput, frame: CGRect?) -> EditorCommitResult {
+    commit(output, feedback: "已贴到屏幕上") {
+      pinService.pin(
+        pngData: output.pngData,
+        capturedAt: output.target.capturedAt,
+        frame: frame
+      ) ? nil : "无法读取这张截图。"
+    }
+  }
+
+  /// `deliver` returns an error message, in which case history stays as it was.
+  private func commit(
+    _ output: EditorOutput,
+    feedback: String?,
+    deliver: () -> String?
+  ) -> EditorCommitResult {
     switch output.target {
     case .newCapture(let capturedAt):
-      guard clipboardService.copyImage(pngData: output.pngData) else {
-        return .rejected(message: "截图成功，但无法写入剪贴板。")
+      if let message = deliver() {
+        return .rejected(message: message)
       }
       history.insert(pngData: output.pngData, capturedAt: capturedAt)
       flashMenuBarIcon()
       isEditing = false
-      showFeedback("已复制截图")
+      showFeedback(feedback ?? "已复制截图")
       return .accepted
     case .historyItem(let id, _, let sourceRevision):
       guard let item = history.item(id: id), item.imageRevision == sourceRevision else {
         return .rejected(message: "原历史截图已不存在。")
       }
-      guard clipboardService.copyImage(pngData: output.pngData) else {
-        return .rejected(message: "截图成功，但无法写入剪贴板。")
+      if let message = deliver() {
+        return .rejected(message: message)
       }
       guard history.commitEditorOutput(
         id: id,
@@ -601,7 +651,7 @@ extension AppModel: EditorSessionDelegate {
         return .rejected(message: "原历史截图已不存在。")
       }
       isEditing = false
-      showFeedback("已复制并更新截图")
+      showFeedback(feedback ?? "已复制并更新截图")
       return .accepted
     }
   }

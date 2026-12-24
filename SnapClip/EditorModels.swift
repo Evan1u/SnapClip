@@ -6,6 +6,13 @@ import Foundation
 enum EditorTarget: Equatable, Sendable {
   case newCapture(capturedAt: Date)
   case historyItem(id: UUID, capturedAt: Date, sourceRevision: UInt64)
+
+  var capturedAt: Date {
+    switch self {
+    case .newCapture(let capturedAt), .historyItem(_, let capturedAt, _):
+      return capturedAt
+    }
+  }
 }
 
 enum EditorTool: Equatable, Sendable {

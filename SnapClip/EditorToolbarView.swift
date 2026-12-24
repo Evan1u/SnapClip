@@ -12,6 +12,8 @@ struct EditorToolbarModel {
   var isFrozen: Bool
   var isSaving: Bool
   var hasCropDraft: Bool
+  var showsLongCapture = false
+  var canLongCapture = false
   var strokeWidth: CGFloat = 4
   var strokeColor: RGBAColor = .coral
   var mosaicWidth: CGFloat = 24
@@ -56,6 +58,8 @@ struct EditorToolbarView: View {
 
   let onSelectTool: (EditorTool) -> Void
   let onUndo: () -> Void
+  let onLongCapture: () -> Void
+  let onPin: () -> Void
   let onSaveToDesktop: () -> Void
   let onCancel: () -> Void
   let onConfirm: () -> Void
@@ -84,6 +88,23 @@ struct EditorToolbarView: View {
 
       actionButton("撤销", symbol: "arrow.uturn.backward", disabled: !viewModel.model.canUndo || viewModel.model.isFrozen) {
         onUndo()
+      }
+      if viewModel.model.showsLongCapture {
+        actionButton(
+          viewModel.model.canLongCapture ? "长截图（L）" : "已有标注，不能截长图",
+          symbol: "rectangle.expand.vertical",
+          disabled: viewModel.model.isFrozen || viewModel.model.isSaving
+            || !viewModel.model.canLongCapture
+        ) {
+          onLongCapture()
+        }
+      }
+      actionButton(
+        "贴图（P）",
+        symbol: "pin",
+        disabled: viewModel.model.isFrozen || viewModel.model.isSaving
+      ) {
+        onPin()
       }
       actionButton(
         "保存到桌面",

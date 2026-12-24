@@ -91,6 +91,27 @@ private final class StubCaptureSession: InPlaceCapturePresenting {
   }
 }
 
+@MainActor
+private final class StubPinService: PinServing {
+  var onCopy: ((Data) -> Bool)?
+  var onSave: ((Data, Date) async -> Bool)?
+  var onCountChanged: ((Int) -> Void)?
+  var succeeds = true
+  private(set) var pins: [(data: Data, frame: CGRect?)] = []
+
+  func pin(pngData: Data, capturedAt: Date, frame: CGRect?) -> Bool {
+    guard succeeds else { return false }
+    pins.append((pngData, frame))
+    onCountChanged?(pins.count)
+    return true
+  }
+
+  func closeAll() {
+    pins.removeAll()
+    onCountChanged?(0)
+  }
+}
+
 private struct StubDesktopExportService: DesktopExportServing {
   let destination: URL
   var error: DesktopExportError?
@@ -177,6 +198,48 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(result, .accepted)
     XCTAssertEqual(clipboard.copiedImages, [data])
     XCTAssertEqual(model.history.items.map(\.pngData), [data])
+  }
+
+  func testPinAddsToHistoryWithoutTouchingTheClipboard() {
+    let clipboard = StubClipboardService()
+    let pins = StubPinService()
+    let model = makeModel(clipboard: clipboard, pins: pins)
+    let frame = CGRect(x: 10, y: 20, width: 30, height: 40)
+    let output = EditorOutput(
+      target: .newCapture(capturedAt: Date()),
+      pngData: Data([1, 2]),
+      contentChanged: true,
+      ocrCache: .clear
+    )
+
+    XCTAssertEqual(model.editorDidRequestPin(output, frame: frame), .accepted)
+    XCTAssertEqual(pins.pins.map(\.frame), [frame])
+    XCTAssertEqual(model.history.items.map(\.pngData), [Data([1, 2])])
+    XCTAssertTrue(clipboard.copiedImages.isEmpty)
+    XCTAssertEqual(model.pinCount, 1)
+
+    model.pin(model.history.items[0])
+    XCTAssertEqual(model.pinCount, 2)
+    XCTAssertEqual(model.history.items.count, 1)
+    model.closeAllPins()
+    XCTAssertEqual(model.pinCount, 0)
+  }
+
+  func testFailedPinLeavesHistoryUntouched() {
+    let pins = StubPinService()
+    pins.succeeds = false
+    let model = makeModel(clipboard: StubClipboardService(), pins: pins)
+    let result = model.editorDidRequestPin(
+      EditorOutput(
+        target: .newCapture(capturedAt: Date()),
+        pngData: Data([1]),
+        contentChanged: true,
+        ocrCache: .clear
+      ),
+      frame: nil
+    )
+    XCTAssertEqual(result, .rejected(message: "无法读取这张截图。"))
+    XCTAssertTrue(model.history.items.isEmpty)
   }
 
   func testClipboardFailureDoesNotAddScreenshotToHistory() async {
@@ -452,6 +515,7 @@ final class AppModelTests: XCTestCase {
     captureSession: StubCaptureSession? = nil,
     defaults: UserDefaults = UserDefaults(suiteName: UUID().uuidString)!,
     hotKeys: StubHotKeyService? = nil,
+    pins: StubPinService? = nil,
     desktopExporter: any DesktopExportServing = StubDesktopExportService(
       destination: URL(fileURLWithPath: "/Desktop/SnapClip.png")
     )
@@ -466,6 +530,7 @@ final class AppModelTests: XCTestCase {
       permissionService: AuthorizedPermissionService(),
       loginItemService: DisabledLoginItemService(),
       editorController: editor ?? StubEditorController(),
+      pinService: pins ?? StubPinService(),
       userDefaults: defaults,
       hotKeyServiceFactory: { hotKeys }
     )

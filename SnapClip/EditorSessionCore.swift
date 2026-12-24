@@ -25,6 +25,9 @@ protocol EditorSessionDelegate: AnyObject {
   func editorDidBeginSession()
   func editorDidCancelSession()
   func editorDidRequestCommit(_ output: EditorOutput) -> EditorCommitResult
+  /// Keeps the image and floats it on screen without touching the clipboard.
+  /// `frame` is in AppKit screen points, nil when it has no place on screen.
+  func editorDidRequestPin(_ output: EditorOutput, frame: CGRect?) -> EditorCommitResult
 }
 
 @MainActor
@@ -79,6 +82,10 @@ final class EditorSessionCore {
   var forcesPanelOnTop = false
   /// When set and non-nil, the overlay host takes over crop interactions.
   var onCropStart: (() -> Bool)?
+  /// Set by hosts whose image still matches a live region of the screen.
+  var onLongCaptureStart: (() -> Void)?
+  /// Where the edited image sits on screen, for pinning it in place.
+  var pinFrameProvider: (() -> CGRect)?
 
   init(
     canvas: EditorCanvasView,
@@ -236,6 +243,26 @@ final class EditorSessionCore {
     return canvas.performUndoShortcut(shortcut)
   }
 
+  /// Single-letter shortcuts for the toolbar: L long capture, P pin.
+  func handleToolbarShortcut(_ event: NSEvent) -> Bool {
+    guard
+      session != nil,
+      !canvas.isInlineTextEditing,
+      event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty
+    else {
+      return false
+    }
+    switch event.charactersIgnoringModifiers?.lowercased() {
+    case "l" where onLongCaptureStart != nil:
+      startLongCapture()
+    case "p":
+      pin()
+    default:
+      return false
+    }
+    return true
+  }
+
   // MARK: Toolbar state
 
   func handleRightClick() {
@@ -282,6 +309,8 @@ final class EditorSessionCore {
       isFrozen: renderTask != nil,
       isSaving: false,
       hasCropDraft: state.isCropModeActive,
+      showsLongCapture: onLongCaptureStart != nil,
+      canLongCapture: state.annotations.isEmpty && !canvas.isInlineTextEditing,
       strokeWidth: styleStore.strokeDefaults.nominalLineWidth,
       strokeColor: styleStore.strokeDefaults.color,
       mosaicWidth: styleStore.mosaicDefaults.nominalBrushWidth,
@@ -649,8 +678,33 @@ final class EditorSessionCore {
     }
   }
 
+  func startLongCapture() {
+    guard session != nil, renderTask == nil else { return }
+    let state = canvas.snapshotInteractionState()
+    guard state.annotations.isEmpty, !canvas.isInlineTextEditing else {
+      showStatus("已有标注，不能再截长图。请先撤销标注。", isError: true)
+      return
+    }
+    onLongCaptureStart?()
+  }
+
   func confirm() {
-    guard let session else { return }
+    submit { delegate, output in
+      delegate.editorDidRequestCommit(output)
+    }
+  }
+
+  func pin() {
+    let frame = pinFrameProvider?()
+    submit { delegate, output in
+      delegate.editorDidRequestPin(output, frame: frame)
+    }
+  }
+
+  private func submit(
+    _ deliver: @escaping (EditorSessionDelegate, EditorOutput) -> EditorCommitResult
+  ) {
+    guard let session, renderTask == nil else { return }
     if canvas.snapshotInteractionState().activeTool == .qrCode {
       invalidateQRCodeRequest()
       canvas.setActiveTool(.selection)
@@ -691,10 +745,11 @@ final class EditorSessionCore {
           contentChanged: contentChanged,
           ocrCache: ocrCache
         )
-        guard let result = self.sessionDelegate?.editorDidRequestCommit(output) else {
+        guard let delegate = self.sessionDelegate else {
           self.showStatus("无法提交截图。", isError: true)
           return
         }
+        let result = deliver(delegate, output)
         if result == .accepted {
           self.discard()
           self.onRequestClose?()
