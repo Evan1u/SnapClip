@@ -239,6 +239,11 @@ final class LongCaptureTests: XCTestCase {
       name: "long-capture-panel-lost"
     )
 
+    // A misspelt symbol name would leave an empty button.
+    for symbol in ["arrow.up.and.down.square", "arrow.up.right", "square.grid.3x3", "pin"] {
+      XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
+    }
+
     let toolbar = EditorToolbarViewModel(
       model: EditorToolbarModel(
         tool: .selection, canUndo: false, isFrozen: false, isSaving: false,
