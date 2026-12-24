@@ -132,12 +132,17 @@ struct LongCapturePanelView: View {
       }
 
       HStack(spacing: 4) {
-        button("编辑", symbol: "pencil", isEnabled: canFinish, action: onEdit)
-        button("取消（Esc）", symbol: "xmark", isEnabled: true, action: onCancel)
-        button(
-          "完成（回车）", symbol: "checkmark", isEnabled: canFinish,
-          color: SnapClipDesign.accent, action: onFinish
-        )
+        button("编辑", isEnabled: canFinish, action: onEdit) {
+          PencilOutline()
+            .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            .frame(width: 18, height: 18)
+        }
+        button("取消（Esc）", isEnabled: true, action: onCancel) {
+          Image(systemName: "xmark")
+        }
+        button("完成（回车）", isEnabled: canFinish, isPrimary: true, action: onFinish) {
+          Image(systemName: "checkmark")
+        }
       }
       .padding(4)
       .background(
@@ -152,25 +157,56 @@ struct LongCapturePanelView: View {
     .foregroundStyle(SnapClipDesign.textPrimary(for: colorScheme))
   }
 
+  /// Same icon size, weight and filled √ as the editor toolbar.
   private func button(
     _ title: String,
-    symbol: String,
     isEnabled: Bool,
-    color: Color? = nil,
-    action: @escaping () -> Void
+    isPrimary: Bool = false,
+    action: @escaping () -> Void,
+    @ViewBuilder icon: () -> some View
   ) -> some View {
     Button(action: action) {
-      Image(systemName: symbol)
-        .font(.system(size: 14, weight: .semibold))
-        .foregroundStyle(color ?? SnapClipDesign.textPrimary(for: colorScheme))
-        .opacity(isEnabled ? 1 : 0.4)
+      icon()
+        .font(.system(size: 15, weight: .medium))
+        .foregroundStyle(
+          isPrimary ? Color.white : SnapClipDesign.textPrimary(for: colorScheme)
+        )
         .frame(width: 40, height: 32)
+        .background {
+          if isPrimary {
+            RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous)
+              .fill(SnapClipDesign.accent)
+          }
+        }
+        .opacity(isEnabled ? 1 : 0.4)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .disabled(!isEnabled)
     .help(title)
     .accessibilityLabel(title)
+  }
+}
+
+/// The system pencil is a solid shape, unlike every other icon in the app.
+struct PencilOutline: Shape {
+  func path(in rect: CGRect) -> Path {
+    // Drawn on a 24 × 24 grid.
+    var path = Path()
+    path.move(to: CGPoint(x: 4, y: 20))
+    path.addLine(to: CGPoint(x: 5, y: 15.6))
+    path.addArc(
+      tangent1End: CGPoint(x: 17.7, y: 2.9), tangent2End: CGPoint(x: 21.1, y: 6.3), radius: 2)
+    path.addArc(
+      tangent1End: CGPoint(x: 21.1, y: 6.3), tangent2End: CGPoint(x: 8.4, y: 19), radius: 2)
+    path.addLine(to: CGPoint(x: 8.4, y: 19))
+    path.closeSubpath()
+    path.move(to: CGPoint(x: 13.9, y: 6.7))
+    path.addLine(to: CGPoint(x: 17.3, y: 10.1))
+    return path.applying(
+      CGAffineTransform(translationX: rect.minX, y: rect.minY)
+        .scaledBy(x: rect.width / 24, y: rect.height / 24)
+    )
   }
 }
 
