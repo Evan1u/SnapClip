@@ -312,7 +312,7 @@ private struct UpdateBanner: View {
       PermissionBanner(
         message: updater.isInstalling
           ? "正在更新到 v\(version)，完成后会自动重新打开。"
-          : "新版本 v\(version) 可用。更新会重启 SnapClip 并清空最近截图。",
+          : "新版本 v\(version) 可用。更新会重启 SnapClip，清空最近截图并关闭贴图。",
         primaryTitle: updater.isInstalling ? "正在更新…" : "更新并重启",
         primaryAction: updater.installNow
       )

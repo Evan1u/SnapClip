@@ -225,6 +225,29 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(model.pinCount, 0)
   }
 
+  func testPinsAndRunningCapturesHoldBackAutomaticRestarts() async throws {
+    let session = StubCaptureSession(flowResult: .editorOpened)
+    let model = makeModel(clipboard: StubClipboardService(), captureSession: session)
+    XCTAssertFalse(model.hasWorkToLose)
+
+    let output = EditorOutput(
+      target: .newCapture(capturedAt: Date()),
+      pngData: Data([1]),
+      contentChanged: true,
+      ocrCache: .clear
+    )
+    XCTAssertEqual(model.editorDidRequestPin(output, frame: nil), .accepted)
+    model.clearHistory()
+    XCTAssertTrue(model.hasWorkToLose, "a pin is left")
+    model.closeAllPins()
+    XCTAssertFalse(model.hasWorkToLose)
+
+    _ = try await session.begin(mode: .interactive, soundEnabled: false)
+    XCTAssertTrue(model.hasWorkToLose, "a capture is open")
+    session.discardActiveSession()
+    XCTAssertFalse(model.hasWorkToLose)
+  }
+
   func testEditingALongCaptureKeepsItAndOpensTheWindow() {
     let clipboard = StubClipboardService()
     let editor = StubEditorController()

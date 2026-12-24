@@ -501,11 +501,16 @@ final class AppModel: ObservableObject {
     loginItemService.openSystemSettings()
   }
 
-  /// Restarting clears the in-memory history and any open editor, so an
-  /// automatic update may only happen while there is nothing to lose.
+  /// Restarting clears the in-memory history, the pinned screenshots and any
+  /// open editor or long capture, so an automatic update may only happen while
+  /// there is nothing to lose.
   private var canRestartSilently: Bool {
-    history.items.isEmpty && !isCapturing && !isEditing && savingItemID == nil
-      && recognizingItemID == nil && !NSApp.isActive
+    !hasWorkToLose && !NSApp.isActive
+  }
+
+  var hasWorkToLose: Bool {
+    !history.items.isEmpty || pinCount > 0 || isCapturing || isEditing
+      || captureSession.isPresenting || savingItemID != nil || recognizingItemID != nil
   }
 
   func shutdown() {
