@@ -90,6 +90,7 @@ final class AppUpdater: ObservableObject {
 
   func start(canRestartSilently: @escaping @MainActor () -> Bool) {
     self.canRestartSilently = canRestartSilently
+    if isSupported { UpdateScriptSession.removeLeftovers() }
     startLoopIfNeeded()
   }
 
@@ -247,7 +248,9 @@ struct ScriptUpdateRunner: UpdateRunning {
 }
 
 @MainActor
-private final class UpdateScriptSession {
+final class UpdateScriptSession {
+  private static let directoryPrefix = "SnapClip-Updater-"
+
   private let process = Process()
   private let input = Pipe()
   private let output = Pipe()
@@ -259,7 +262,7 @@ private final class UpdateScriptSession {
     guard let scriptURL else { throw UpdateError(message: "应用中缺少更新脚本。") }
     let fileManager = FileManager.default
     directory = fileManager.temporaryDirectory
-      .appendingPathComponent("SnapClip-Updater-\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent(UpdateScriptSession.directoryPrefix + UUID().uuidString, isDirectory: true)
     try fileManager.createDirectory(
       at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     // The shell reads a script while running it, and the original sits inside
@@ -297,6 +300,15 @@ private final class UpdateScriptSession {
     exitStatus = Task {
       for await status in exits { return status }
       return -1
+    }
+  }
+
+  /// A successful update quits the app before `finish` can clean up, so the
+  /// next launch does. The script may still be running: it keeps its file open.
+  static func removeLeftovers(in folder: URL = FileManager.default.temporaryDirectory) {
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+    for name in names where name.hasPrefix(directoryPrefix) {
+      try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
     }
   }
 

@@ -201,6 +201,18 @@ final class AppUpdaterTests: XCTestCase {
     return ScriptUpdateRunner(scriptURL: url)
   }
 
+  func testLeftoversOfAFinishedUpdateAreRemoved() throws {
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    scripts.append(folder)
+    for name in ["SnapClip-Updater-1", "Other"] {
+      try FileManager.default.createDirectory(
+        at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+    }
+    UpdateScriptSession.removeLeftovers(in: folder)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["Other"])
+  }
+
   func testScriptCheckResults() async throws {
     let available = try await scriptRunner("echo log >&2; echo available 2.0.0").check()
     XCTAssertEqual(available, .available(version: "2.0.0"))
