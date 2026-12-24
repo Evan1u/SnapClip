@@ -118,7 +118,7 @@ struct EditorToolbarView: View {
       actionButton(
         "确认",
         symbol: "checkmark",
-        color: accent,
+        isPrimary: true,
         disabled: viewModel.model.isFrozen,
         action: onConfirm
       )
@@ -219,14 +219,22 @@ struct EditorToolbarView: View {
   private func actionButton(
     _ title: String,
     symbol: String,
-    color: Color? = nil,
+    isPrimary: Bool = false,
     disabled: Bool,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
       icon(symbol)
         .frame(width: 38, height: 40)
-        .foregroundStyle(disabled ? Color.secondary.opacity(0.5) : color ?? primaryText)
+        .background {
+          if isPrimary {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+              .fill(accent.opacity(disabled ? 0.4 : 1))
+          }
+        }
+        .foregroundStyle(
+          isPrimary ? Color.white : disabled ? Color.secondary.opacity(0.5) : primaryText
+        )
     }
     .buttonStyle(.plain)
     .disabled(disabled)
