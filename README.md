@@ -4,6 +4,9 @@
 
 # SnapClip
 
+<a href="README.md"><img src="docs/assets/readme/lang-zh-on.png" height="32" alt="简体中文"></a>
+<a href="README.en.md"><img src="docs/assets/readme/lang-en-off.png" height="32" alt="English"></a>
+
 **截图、标注、复制，都在原地完成。**
 
 macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统托盘里。<br>
