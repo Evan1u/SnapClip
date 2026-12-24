@@ -177,6 +177,8 @@ struct PreferencesView: View {
       }
     }
 
+    UpdateSettingsSection(updater: model.updater)
+
     SettingsSection(title: "默认设置", systemImage: "arrow.counterclockwise") {
       SettingsRow(
         title: "恢复快捷键与音效",
@@ -203,7 +205,7 @@ struct PreferencesView: View {
       SettingsCallout(
         systemImage: "checkmark.shield.fill",
         title: "仅在本机，且仅限当前会话",
-        message: "截图历史和 OCR 不离开这台 Mac；SnapClip 不访问网络，退出后自动清空历史。"
+        message: "截图历史和 OCR 不离开这台 Mac；SnapClip 只在检查和下载更新时访问 GitHub，退出后自动清空历史。"
       ) {
         EmptyView()
       }
@@ -226,6 +228,37 @@ struct PreferencesView: View {
       ) {
         Button("打开系统设置", action: model.openAccessibilitySettings)
           .buttonStyle(SettingsSecondaryButtonStyle())
+      }
+    }
+  }
+}
+
+private struct UpdateSettingsSection: View {
+  @ObservedObject var updater: AppUpdater
+
+  var body: some View {
+    SettingsSection(title: "更新", systemImage: "arrow.down.circle") {
+      ToggleRow(
+        title: "自动更新",
+        subtitle: "定期检查 GitHub 上的新版本，在没有截图记录且空闲时自动安装。",
+        isOn: Binding(
+          get: { updater.automaticUpdatesEnabled },
+          set: { updater.setAutomaticUpdates($0) }
+        )
+      )
+
+      SettingsRowDivider()
+
+      SettingsRow(
+        title: "当前版本 v\(updater.currentVersion)",
+        subtitle: updater.statusText
+      ) {
+        Button(
+          updater.availableVersion == nil ? "检查更新" : "更新并重启",
+          action: updater.availableVersion == nil ? updater.checkNow : updater.installNow
+        )
+        .buttonStyle(SettingsSecondaryButtonStyle())
+        .disabled(updater.isBusy)
       }
     }
   }

@@ -22,8 +22,12 @@ COMMITTED=0
 SUDO_NEEDED=0
 ROLLING_BACK=0
 
+# In the app modes stdout belongs to the machine-readable protocol.
 log() {
-  /bin/echo "SnapClip Updater: $*"
+  case "$MODE" in
+    app-check | app-install) /bin/echo "SnapClip Updater: $*" >&2 ;;
+    *) /bin/echo "SnapClip Updater: $*" ;;
+  esac
 }
 
 fail() {
@@ -33,11 +37,16 @@ fail() {
 
 usage() {
   /bin/cat <<'EOF'
-用法：./scripts/update-snapclip.sh [--check | --dry-run | --help]
+用法：./scripts/update-snapclip.sh [--check | --dry-run | --app-check | --app-install | --help]
 
   --check    只比较本地与远端版本
   --dry-run  显示将要执行的更新，不下载或替换应用
   --help     显示帮助
+
+以下两个模式供 SnapClip 应用内更新调用，标准输出只有一行机器可读结果，日志走标准错误：
+  --app-check    输出 "available 版本号" 或 "current 版本号"
+  --app-install  下载并验证后输出 "ready 版本号"，从标准输入读到 install 才替换应用；
+                 读到其他内容或标准输入关闭时放弃，不修改现有应用
 
 默认安装路径是 /Applications/SnapClip.app；可用 SNAPCLIP_APP_PATH 覆盖。
 EOF
@@ -52,6 +61,14 @@ for argument in "$@"; do
     --dry-run)
       [ "$MODE" = update ] || fail "参数不能组合使用"
       MODE=dry-run
+      ;;
+    --app-check)
+      [ "$MODE" = update ] || fail "参数不能组合使用"
+      MODE=app-check
+      ;;
+    --app-install)
+      [ "$MODE" = update ] || fail "参数不能组合使用"
+      MODE=app-install
       ;;
     --help)
       [ "$#" -eq 1 ] || fail "--help 不能与其他参数组合"
@@ -76,7 +93,8 @@ esac
 
 case "$APP_PATH_INPUT" in
   *"
-"* | *""*) fail "目标路径不能包含换行符" ;;
+"* | *"
+"*) fail "目标路径不能包含换行符" ;;
 esac
 
 APP_PARENT_INPUT=$(/usr/bin/dirname "$APP_PATH_INPUT") || fail "无法解析目标父目录"
@@ -494,6 +512,7 @@ fetch_releases() {
 
     if [ -n "${GITHUB_TOKEN:-}" ]; then
       http_status=$(/usr/bin/curl --fail --silent --show-error --location \
+    --connect-timeout 20 --speed-limit 1 --speed-time 60 \
         --proto '=https' --proto-redir '=https' \
         -H 'Accept: application/vnd.github+json' \
         -H 'X-GitHub-Api-Version: 2022-11-28' \
@@ -504,6 +523,7 @@ fetch_releases() {
       curl_status=$?
     else
       http_status=$(/usr/bin/curl --fail --silent --show-error --location \
+    --connect-timeout 20 --speed-limit 1 --speed-time 60 \
         --proto '=https' --proto-redir '=https' \
         -H 'Accept: application/vnd.github+json' \
         -H 'X-GitHub-Api-Version: 2022-11-28' \
@@ -565,6 +585,9 @@ log "远端版本：${NEW_VERSION}（${BEST_TAG}）"
 
 if ! version_gt "$BEST_TAG" "v$OLD_VERSION"; then
   log "当前已经是最新版或本地版本更高，无需更新。"
+  case "$MODE" in
+    app-check | app-install) printf 'current %s\n' "$OLD_VERSION" ;;
+  esac
   COMMITTED=1
   exit 0
 fi
@@ -573,6 +596,17 @@ if [ "$MODE" = check ]; then
   log "发现可用更新。"
   COMMITTED=1
   exit 0
+fi
+
+if [ "$MODE" = app-check ]; then
+  printf 'available %s\n' "$NEW_VERSION"
+  COMMITTED=1
+  exit 0
+fi
+
+# There is no terminal to answer a sudo prompt, so stop before quitting the app.
+if [ "$MODE" = app-install ] && [ ! -w "$APP_PARENT" ]; then
+  fail "没有写入 $APP_PARENT 的权限，请手动更新"
 fi
 
 if [ "$MODE" = dry-run ]; then
@@ -602,9 +636,11 @@ esac
 
 ARCHIVE_PATH="$TEMP_DIR/SnapClip-${BEST_TAG}-arm64.zip"
 if [ "$TEST_MODE" = 1 ]; then
-  /usr/bin/curl --fail --silent --show-error --location -o "$ARCHIVE_PATH" "$BEST_URL" || fail "无法读取测试更新包"
+  /usr/bin/curl --fail --silent --show-error --location \
+    --connect-timeout 20 --speed-limit 1 --speed-time 60 -o "$ARCHIVE_PATH" "$BEST_URL" || fail "无法读取测试更新包"
 else
   /usr/bin/curl --fail --silent --show-error --location \
+    --connect-timeout 20 --speed-limit 1 --speed-time 60 \
     --proto '=https' --proto-redir '=https' \
     -H 'User-Agent: SnapClip-Updater' \
     -o "$ARCHIVE_PATH" "$BEST_URL" || fail "下载更新包失败"
@@ -634,6 +670,16 @@ NEW_TEAM=$(signature_team "$CANDIDATE_APP") || fail "无法读取新版本 TeamI
 NEW_REQUIREMENT=$(signature_requirement "$CANDIDATE_APP") || fail "无法读取新版本 designated requirement"
 [ "$NEW_TEAM" = "$OLD_TEAM" ] || fail "新旧版本 TeamIdentifier 不一致，已停止更新"
 [ "$NEW_REQUIREMENT" = "$OLD_REQUIREMENT" ] || fail "新旧版本 designated requirement 不一致，已停止更新"
+
+if [ "$MODE" = app-install ]; then
+  printf 'ready %s\n' "$NEW_VERSION"
+  answer=
+  read -r answer || answer=
+  [ "$answer" = install ] || fail "SnapClip 取消了安装，未修改现有应用"
+  # SnapClip owns the other end of these pipes and is about to quit.
+  UPDATE_LOG=${SNAPCLIP_UPDATE_LOG:-/dev/null}
+  exec </dev/null >"$UPDATE_LOG" 2>&1 || fail "无法写入更新日志：$UPDATE_LOG"
+fi
 
 running=$(running_pids "$APP_PATH") || fail "无法检查 SnapClip 运行状态"
 [ -n "$running" ] && OLD_WAS_RUNNING=1

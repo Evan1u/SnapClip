@@ -1,0 +1,207 @@
+import Foundation
+import XCTest
+
+@testable import SnapClip
+
+@MainActor
+private final class StubUpdateRunner: UpdateRunning {
+  var checkResult = UpdateCheckResult.available(version: "9.0.0")
+  var installError: UpdateError?
+  /// Runs while the "download" is in progress.
+  var duringDownload: () -> Void = {}
+  private(set) var checkCount = 0
+  private(set) var downloadCount = 0
+  private(set) var installCount = 0
+
+  func check() async throws -> UpdateCheckResult {
+    checkCount += 1
+    return checkResult
+  }
+
+  func install(shouldInstall: @escaping @MainActor (String) -> Bool) async throws -> Bool {
+    downloadCount += 1
+    duringDownload()
+    if let installError { throw installError }
+    guard shouldInstall("9.0.0") else { return false }
+    installCount += 1
+    return true
+  }
+}
+
+@MainActor
+final class AppUpdaterTests: XCTestCase {
+  private var defaults: UserDefaults!
+  private var suiteName = ""
+  private var updater: AppUpdater?
+
+  override func setUp() async throws {
+    suiteName = "AppUpdaterTests.\(UUID().uuidString)"
+    defaults = UserDefaults(suiteName: suiteName)
+  }
+
+  override func tearDown() async throws {
+    updater?.stop()
+    updater = nil
+    defaults.removePersistentDomain(forName: suiteName)
+  }
+
+  private func makeUpdater(
+    _ runner: StubUpdateRunner, isSupported: Bool = true
+  ) -> AppUpdater {
+    let updater = AppUpdater(
+      runner: runner,
+      userDefaults: defaults,
+      currentVersion: "1.0.0",
+      isSupported: isSupported,
+      checkInterval: .seconds(60),
+      idleRetryInterval: .milliseconds(10)
+    )
+    self.updater = updater
+    return updater
+  }
+
+  private func waitUntil(
+    _ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line
+  ) async {
+    for _ in 0..<500 where !condition() {
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertTrue(condition(), "timed out", file: file, line: line)
+  }
+
+  private func settle() async {
+    try? await Task.sleep(for: .milliseconds(150))
+  }
+
+  func testInstallsAutomaticallyWhenIdle() async {
+    let runner = StubUpdateRunner()
+    makeUpdater(runner).start { true }
+    await waitUntil { runner.installCount == 1 }
+    await settle()
+    XCTAssertEqual(runner.installCount, 1)
+  }
+
+  func testWaitsUntilThereIsNothingToLose() async {
+    let runner = StubUpdateRunner()
+    let updater = makeUpdater(runner)
+    var idle = false
+    updater.start { idle }
+    await waitUntil { updater.availableVersion == "9.0.0" }
+    await settle()
+    XCTAssertEqual(runner.downloadCount, 0)
+    idle = true
+    await waitUntil { runner.installCount == 1 }
+  }
+
+  func testDoesNotRestartWhenScreenshotIsTakenDuringDownload() async {
+    let runner = StubUpdateRunner()
+    var idle = true
+    runner.duringDownload = { idle = false }
+    makeUpdater(runner).start { idle }
+    await waitUntil { runner.downloadCount == 1 }
+    await settle()
+    XCTAssertEqual(runner.installCount, 0)
+    XCTAssertNil(defaults.string(forKey: AppUpdater.PreferenceKey.attemptedVersion))
+  }
+
+  func testRolledBackVersionIsNotRetriedAutomaticallyButCanBeByHand() async {
+    defaults.set("9.0.0", forKey: AppUpdater.PreferenceKey.attemptedVersion)
+    let runner = StubUpdateRunner()
+    let updater = makeUpdater(runner)
+    updater.start { true }
+    await waitUntil { updater.availableVersion == "9.0.0" }
+    await settle()
+    XCTAssertEqual(runner.downloadCount, 0)
+    updater.installNow()
+    await waitUntil { runner.installCount == 1 }
+  }
+
+  func testManualInstallIgnoresHistory() async {
+    let runner = StubUpdateRunner()
+    let updater = makeUpdater(runner)
+    updater.start { false }
+    await waitUntil { updater.availableVersion != nil && !updater.isBusy }
+    updater.installNow()
+    await waitUntil { runner.installCount == 1 }
+  }
+
+  func testDisabledUpdaterStaysOffline() async {
+    defaults.set(false, forKey: AppUpdater.PreferenceKey.automaticUpdates)
+    let runner = StubUpdateRunner()
+    let updater = makeUpdater(runner)
+    updater.start { true }
+    await settle()
+    XCTAssertEqual(runner.checkCount, 0)
+    updater.setAutomaticUpdates(true)
+    await waitUntil { runner.installCount == 1 }
+  }
+
+  func testDevelopmentBuildNeverUpdates() async {
+    let runner = StubUpdateRunner()
+    let updater = makeUpdater(runner, isSupported: false)
+    updater.start { true }
+    updater.checkNow()
+    updater.installNow()
+    await settle()
+    XCTAssertEqual(runner.checkCount, 0)
+    XCTAssertEqual(runner.downloadCount, 0)
+    XCTAssertFalse(AppUpdater.isInstalledCopy(Bundle.main.bundleURL))
+    XCTAssertTrue(AppUpdater.isInstalledCopy(URL(fileURLWithPath: "/Applications/SnapClip.app")))
+  }
+
+  func testInstallFailureIsReported() async {
+    let runner = StubUpdateRunner()
+    runner.installError = UpdateError(message: "下载更新包失败")
+    let updater = makeUpdater(runner)
+    updater.installNow()
+    await waitUntil { updater.statusText == "更新失败：下载更新包失败" }
+  }
+
+  func testFailedAutomaticInstallWaitsForNextCheck() async {
+    let runner = StubUpdateRunner()
+    runner.installError = UpdateError(message: "下载更新包失败")
+    makeUpdater(runner).start { true }
+    await waitUntil { runner.downloadCount == 1 }
+    await settle()
+    XCTAssertEqual(runner.downloadCount, 1)
+  }
+
+  // MARK: - Script protocol
+
+  func testUpdateScriptIsBundled() {
+    XCTAssertNotNil(ScriptUpdateRunner().scriptURL)
+  }
+
+  private func scriptRunner(_ body: String) throws -> ScriptUpdateRunner {
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("\(UUID().uuidString).sh")
+    try body.write(to: url, atomically: true, encoding: .utf8)
+    addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+    return ScriptUpdateRunner(scriptURL: url)
+  }
+
+  func testScriptCheckResults() async throws {
+    let available = try await scriptRunner("echo log >&2; echo available 2.0.0").check()
+    XCTAssertEqual(available, .available(version: "2.0.0"))
+    let current = try await scriptRunner("echo current 1.0.0").check()
+    XCTAssertEqual(current, .current)
+  }
+
+  func testScriptErrorMessageIsSurfaced() async throws {
+    let runner = try scriptRunner("echo 'SnapClip Updater: 错误：网络不可用' >&2; exit 1")
+    do {
+      _ = try await runner.check()
+      XCTFail("expected an error")
+    } catch {
+      XCTAssertEqual(error as? UpdateError, UpdateError(message: "网络不可用"))
+    }
+  }
+
+  func testScriptInstallWaitsForConfirmation() async throws {
+    let body = "echo ready 2.0.0; read -r answer; [ \"$answer\" = install ]"
+    let accepted = try await scriptRunner(body).install { $0 == "2.0.0" }
+    XCTAssertTrue(accepted)
+    let declined = try await scriptRunner(body).install { _ in false }
+    XCTAssertFalse(declined)
+  }
+}

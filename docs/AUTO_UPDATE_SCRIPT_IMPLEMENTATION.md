@@ -1,5 +1,7 @@
 # SnapClip 自动更新脚本实施规格
 
+> 2026-12-24 更新：脚本现已打包进应用，由 `AppUpdater.swift` 通过 `--app-check` 与 `--app-install` 调用，实现应用内自动更新。下文“不在后台联网”“不修改 Swift/Xcode 工程”等限制只描述最初的脚本版本。
+
 ## 目标
 
 为已经安装在 `/Applications/SnapClip.app` 的用户提供一个可审计、可回滚的命令行更新入口。脚本自动发现 `Evan1u/SnapClip` 最新可用的 GitHub Release，下载 Apple Silicon ZIP，完成完整性与应用包校验后替换现有应用。
