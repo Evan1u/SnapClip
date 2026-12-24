@@ -134,7 +134,7 @@ final class PinPanel: NSPanel {
   var onRequestCloseAll: (() -> Void)?
 
   private let originalSize: CGSize
-  private let pinView: PinImageView
+  let pinView: PinImageView
 
   init(image: CGImage, frame: CGRect, originalSize: CGSize) {
     self.originalSize = originalSize
@@ -267,6 +267,55 @@ final class PinPanel: NSPanel {
   }
 }
 
+/// A small cross without a background. The soft shadow keeps it visible on
+/// light images.
+@MainActor
+final class PinCloseButton: NSButton {
+  static let side: CGFloat = 22
+  static let restingOpacity: CGFloat = 0.55
+
+  init(target: AnyObject, action: Selector) {
+    super.init(frame: CGRect(x: 0, y: 0, width: Self.side, height: Self.side))
+    self.target = target
+    self.action = action
+    isBordered = false
+    imagePosition = .imageOnly
+    image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭贴图")?
+      .withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
+    contentTintColor = .white
+    toolTip = "关闭贴图"
+    alphaValue = Self.restingOpacity
+    wantsLayer = true
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.8)
+    shadow.shadowBlurRadius = 2
+    shadow.shadowOffset = .zero
+    self.shadow = shadow
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        owner: self
+      )
+    )
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  // Works on the first click, even while another app is active.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func mouseEntered(with event: NSEvent) {
+    alphaValue = 1
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    alphaValue = Self.restingOpacity
+  }
+}
+
 @MainActor
 final class PinImageView: NSView {
   /// Core Animation cannot show a texture larger than this.
@@ -274,6 +323,10 @@ final class PinImageView: NSView {
 
   private let noticeLabel = NSTextField(labelWithString: "")
   private var noticeTask: Task<Void, Never>?
+  private(set) lazy var closeButton = PinCloseButton(
+    target: self,
+    action: #selector(closeButtonPressed)
+  )
 
   var isHighlighted = false {
     didSet { updateBorder() }
@@ -296,6 +349,7 @@ final class PinImageView: NSView {
     noticeLabel.layer?.cornerRadius = 5
     noticeLabel.isHidden = true
     addSubview(noticeLabel)
+    addSubview(closeButton)
     setAccessibilityLabel("贴图")
   }
 
@@ -339,8 +393,15 @@ final class PinImageView: NSView {
     }
   }
 
+  @objc private func closeButtonPressed() {
+    panel?.closePin()
+  }
+
   override func layout() {
     super.layout()
+    closeButton.setFrameOrigin(
+      CGPoint(x: 2, y: bounds.maxY - PinCloseButton.side - 2)
+    )
     let size = noticeLabel.fittingSize
     noticeLabel.frame = CGRect(
       x: bounds.midX - (size.width + 16) / 2,

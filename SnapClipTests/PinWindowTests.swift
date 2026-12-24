@@ -63,6 +63,31 @@ final class PinWindowTests: XCTestCase {
     XCTAssertEqual(counts, [1, 2, 1, 0])
   }
 
+  func testCloseButtonSitsInTheTopLeftCorner() throws {
+    let controller = PinWindowController()
+    let frame = CGRect(x: 120, y: 140, width: 200, height: 100)
+    XCTAssertTrue(controller.pin(pngData: try makePNG(), capturedAt: Date(), frame: frame))
+    let panel = try XCTUnwrap(controller.panels.first)
+    panel.pinView.layoutSubtreeIfNeeded()
+    let button = panel.pinView.closeButton
+    XCTAssertNotNil(button.image)
+    XCTAssertLessThan(button.alphaValue, 1)
+    XCTAssertEqual(button.frame.minX, 2)
+    XCTAssertEqual(button.frame.maxY, 98)
+
+    if let directory = ProcessInfo.processInfo.environment["SNAPCLIP_SHOT_DIR"],
+      let bitmap = panel.pinView.bitmapImageRepForCachingDisplay(in: panel.pinView.bounds)
+    {
+      panel.pinView.cacheDisplay(in: panel.pinView.bounds, to: bitmap)
+      try bitmap.representation(using: .png, properties: [:])?
+        .write(to: URL(fileURLWithPath: directory).appendingPathComponent("pin.png"))
+    }
+
+    button.performClick(nil)
+    XCTAssertTrue(controller.panels.isEmpty)
+    XCTAssertFalse(panel.isVisible)
+  }
+
   func testUnreadableImageIsRejected() {
     let controller = PinWindowController()
     XCTAssertFalse(controller.pin(pngData: Data([1, 2]), capturedAt: Date(), frame: nil))
