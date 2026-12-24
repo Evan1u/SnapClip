@@ -9,3 +9,4 @@ pub mod ocr;
 pub mod qr;
 pub mod stitch;
 pub mod text_edit;
+pub mod update;

@@ -153,3 +153,75 @@ fn ocr_reads_rendered_text() {
     }
     assert!(qr::detect(&img).is_empty());
 }
+
+mod updating {
+    use snapclip::core::update::Release;
+    use snapclip::win::update::*;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    const EXE: &str = env!("CARGO_BIN_EXE_SnapClip");
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("snapclip-update-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn release(version: &str, data: &[u8]) -> Release {
+        Release { version: version.into(), url: String::new(), sha256: sha256(data).unwrap() }
+    }
+
+    #[test]
+    fn sha256_matches_the_standard_vector() {
+        let hex: String = sha256(b"abc").unwrap().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    /// Needs the network: `cargo test --test windows -- --ignored`.
+    #[test]
+    #[ignore]
+    fn reads_the_real_release_list() {
+        match check() {
+            Ok(found) => println!("newer release: {found:?}"),
+            // Shared CI addresses run into GitHub's anonymous rate limit.
+            Err(e) => assert!(e.contains("403") || e.contains("429"), "{e}"),
+        }
+    }
+
+    #[test]
+    fn replaces_an_executable_that_is_running() {
+        let dir = folder("swap");
+        let exe = dir.join("SnapClip.exe");
+        std::fs::copy(EXE, &exe).unwrap();
+        // Waits for this test process, and so keeps the file in use.
+        let pid = std::process::id().to_string();
+        let mut running = Command::new(&exe).args(["--background", "--after-update", &pid]).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+
+        let mut data = std::fs::read(EXE).unwrap();
+        data.extend_from_slice(b"new build");
+        let staged = stage(&exe, &data, &release(VERSION, &data)).unwrap();
+        let swapped = swap(&exe, &staged);
+        let _ = running.kill();
+        let _ = running.wait();
+        swapped.unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), data);
+        assert!(!staged.exists());
+        assert!(dir.join("SnapClip.old.exe").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_damaged_or_mislabelled_builds() {
+        let dir = folder("reject");
+        let exe = dir.join("SnapClip.exe");
+        let data = std::fs::read(EXE).unwrap();
+        let good = release(VERSION, &data);
+        assert!(stage(&exe, &data[1..], &good).unwrap_err().contains("校验失败"));
+        assert!(stage(&exe, &data, &release("99.0.0", &data)).unwrap_err().contains("版本不符"));
+        assert!(stage(&exe, b"not a program", &release(VERSION, b"not a program")).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing left behind");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -28,6 +28,14 @@ macOS 版 SnapClip 的 Windows 原生重写：同样的“冻结屏幕 → 框�
 
 首次运行时，Windows SmartScreen 可能提示“未知发布者”，因为 exe 没有代码签名。点“更多信息 → 仍要运行”即可。
 
+## 自动更新
+
+启动时和之后每 6 小时检查一次 GitHub Release（包括 Pre-release）。新版下载并核对 SHA-256 后，在没有截图记录且空闲时自动替换并重启；否则托盘面板和菜单里会出现“更新到 vX.Y.Z 并重启”。exe 需要放在当前用户可写的文件夹里。
+
+发布时在 Release 里附上名为 `SnapClip-vX.Y.Z-windows-x64.exe` 的文件，并先把 `Cargo.toml` 的 `version` 改成同一版本号，版本不符的文件会被拒绝安装。
+
+exe 没有代码签名，更新的可信度来自 HTTPS 和 GitHub 提供的 SHA-256。
+
 ## 与 macOS 版的差异
 
 - 窗口截图取自冻结画面，所见即所得；被其他窗口挡住的部分不会还原。
@@ -58,8 +66,9 @@ cargo test --test e2e -- --ignored --nocapture   # 真实操作测试，会接�
 | `src/win/panel.rs` | 托盘面板与设置窗口 |
 | `src/win/gfx.rs` | Direct2D 绘制与导出，预览和导出共用同一套代码 |
 | `src/win/sys.rs` | 截屏、剪贴板、设置、文件 |
+| `src/win/update.rs` | 自动更新：检查、下载校验、替换 exe、重启 |
 | `src/win/mod.rs` | 托盘、全局快捷键、消息分发 |
 
 ## 隐私
 
-不联网，不写临时文件。历史最多三张，只在内存里，退出即清空。设置保存在 `HKCU\Software\SnapClip`；开启登录启动时会写入当前用户的 `Run` 项。
+除了检查和下载更新时访问 GitHub（可在设置中关闭），不联网，不写临时文件。历史最多三张，只在内存里，退出即清空。设置保存在 `HKCU\Software\SnapClip`；开启登录启动时会写入当前用户的 `Run` 项。

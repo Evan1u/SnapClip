@@ -89,6 +89,8 @@ pub(super) enum Hit {
     Record(bool),
     Sound,
     Autostart,
+    AutoUpdate,
+    Update,
     Restore,
     LongAuto,
     LongCancel,
@@ -207,6 +209,10 @@ impl Panel {
         self.view.as_ref().is_some_and(|v| v.hwnd == hwnd)
     }
 
+    pub fn is_open(&self) -> bool {
+        self.view.is_some()
+    }
+
     pub fn hide(&mut self) {
         if self.view.take().is_some() {
             self.closed = Some(Instant::now());
@@ -290,6 +296,7 @@ impl Panel {
                     Some(Hit::Item(id, c)) => Cmd::Item(id, c),
                     Some(Hit::Prefs) => Cmd::ShowPrefs,
                     Some(Hit::Quit) => Cmd::Quit,
+                    Some(Hit::Update) => Cmd::InstallUpdate,
                     _ => return Some(LRESULT(0)),
                 };
                 cx.cmds.push(c);
@@ -468,11 +475,19 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
         d.text(label, r(b.x + 23.0, b.y, b.w - 23.0, 30.0), ty(11.5).bold(), ink, 1.0);
         hits.push((b, hit));
     }
+    if let Some(release) = &cx.update.found {
+        let b = r(M + 84.0, y + 6.0, w - 152.0, 26.0);
+        let hot = hover == Some(Hit::Update);
+        d.round(b, 7.0, ACCENT, if hot { 0.3 } else { 0.16 });
+        let label = if cx.update.busy { "正在更新…".into() } else { format!("更新到 v{} 并重启", release.version) };
+        d.text(&label, b, ty(11.5).bold().center(), t.text, 1.0);
+        hits.push((b, Hit::Update));
+    }
 }
 
 // MARK: settings
 
-const PREFS: (f32, f32) = (720.0, 460.0);
+const PREFS: (f32, f32) = (720.0, 490.0);
 const SIDE: f32 = 208.0;
 const PANES: [(&str, &str); 3] =
     [(icons::KEYBOARD, "快捷键"), (icons::SLIDERS, "通用"), (icons::SHIELD, "隐私")];
@@ -612,6 +627,9 @@ impl Prefs {
                         }
                         Some(Hit::Sound) => cx.cmds.push(Cmd::SetSound(!cx.settings.sound)),
                         Some(Hit::Autostart) => cx.cmds.push(Cmd::SetAutostart(!cx.autostart)),
+                        Some(Hit::AutoUpdate) => cx.cmds.push(Cmd::SetAutoUpdate(!cx.settings.auto_update)),
+                        Some(Hit::Update) if cx.update.found.is_some() => cx.cmds.push(Cmd::InstallUpdate),
+                        Some(Hit::Update) => cx.cmds.push(Cmd::CheckUpdate),
                         Some(Hit::Restore) => cx.cmds.push(Cmd::RestoreDefaults),
                         _ => {}
                     }
@@ -670,6 +688,11 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
         d.text(sub, r(b.x + 16.0, y + 32.0, 300.0, 18.0), ty(11.5), t.dim, 1.0);
         y
     };
+    let switch = |b: R, y: f32, on: bool| {
+        let s = r(b.right() - 60.0, y + 19.0, 44.0, 24.0);
+        d.round(s, 12.0, if on { ACCENT } else { t.line }, 1.0);
+        d.disc(p(if on { s.right() - 12.0 } else { s.x + 12.0 }, s.center().y), 9.0, WHITE, 1.0);
+    };
     match pane {
         0 => {
             let b = section(24.0, "截图快捷键", 124.0);
@@ -708,9 +731,7 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
             .enumerate()
             {
                 let y = row(b, i, title, sub);
-                let s = r(b.right() - 60.0, y + 19.0, 44.0, 24.0);
-                d.round(s, 12.0, if on { ACCENT } else { t.line }, 1.0);
-                d.disc(p(if on { s.right() - 12.0 } else { s.x + 12.0 }, s.center().y), 9.0, WHITE, 1.0);
+                switch(b, y, on);
                 hits.push((r(b.x, y, b.w, 62.0), hit));
             }
             let b = section(198.0, "默认设置", 62.0);
@@ -722,11 +743,24 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
             d.icon(icons::RESET, r(btn.x + 11.0, btn.y + 9.5, 13.0, 13.0), t.text, 1.0, 1.3);
             d.text("恢复默认", r(btn.x + 30.0, btn.y, 64.0, 32.0), ty(12.0), t.text, 1.0);
             hits.push((btn, Hit::Restore));
+
+            let b = section(308.0, "更新", 124.0);
+            let y = row(b, 0, "自动更新", "跟随 GitHub 上发布的新版本，空闲时安装。");
+            switch(b, y, cx.settings.auto_update);
+            hits.push((r(b.x, y, b.w, 62.0), Hit::AutoUpdate));
+            let y = row(b, 1, concat!("当前版本 v", env!("CARGO_PKG_VERSION")), &cx.update.status);
+            let btn = r(b.right() - 112.0, y + 15.0, 96.0, 32.0);
+            let hot = hover == Some(Hit::Update) && !cx.update.busy;
+            d.round(btn, 7.0, if hot { t.porcelain } else { t.bg }, 1.0);
+            d.round_frame(btn, 7.0, if hot { ACCENT } else { t.line }, 1.0, 1.0);
+            let label = if cx.update.found.is_some() { "更新并重启" } else { "检查更新" };
+            d.text(label, btn, ty(12.0).center(), t.text, if cx.update.busy { 0.5 } else { 1.0 });
+            hits.push((btn, Hit::Update));
         }
         _ => {
             let b = section(24.0, "本机处理", 186.0);
             for (i, (title, sub)) in [
-                ("不联网", "没有账号、上传或统计，识别全部在本机完成。"),
+                ("只为更新联网", "只访问 GitHub，可关闭；没有账号、上传或统计。"),
                 ("历史只在内存里", "最多三张，退出即清空，不写入临时文件。"),
                 ("链接由你决定", "二维码内容先预览，只有你点击后才打开网页。"),
             ]

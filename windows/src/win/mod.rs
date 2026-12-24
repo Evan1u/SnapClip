@@ -12,6 +12,7 @@ mod overlay;
 mod panel;
 mod pin;
 pub mod sys;
+pub mod update;
 
 use crate::core::editor::{Color, Style};
 use crate::core::history::*;
@@ -58,6 +59,7 @@ enum Event {
     ItemOcr { id: u64, revision: u32, result: std::result::Result<Vec<Word>, String> },
     EditOcr { gen: u64, result: std::result::Result<Vec<Word>, String> },
     EditQr { gen: u64, codes: Vec<qr::Code> },
+    Update(update::Progress),
 }
 
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
@@ -103,6 +105,9 @@ enum Cmd {
     SuspendHotkeys(bool),
     SetSound(bool),
     SetAutostart(bool),
+    SetAutoUpdate(bool),
+    CheckUpdate,
+    InstallUpdate,
     RestoreDefaults,
 }
 
@@ -125,6 +130,7 @@ struct Ctx {
     status: (String, bool),
     hotkey_error: Option<String>,
     autostart: bool,
+    update: update::Updater,
     /// Bumped to invalidate results of older OCR and QR requests.
     gen: u64,
     cmds: Vec<Cmd>,
@@ -142,6 +148,8 @@ struct App {
     taskbar_created: u32,
     saving: bool,
     recognizing: bool,
+    /// Confirmed shots that have not reached the history yet.
+    encoding: usize,
 }
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
@@ -182,6 +190,10 @@ fn key_down(vk: VIRTUAL_KEY) -> bool {
 }
 
 pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = update::startup(&args) {
+        std::process::exit(code);
+    }
     if let Err(e) = start() {
         let msg = sys::wide(&format!("SnapClip 无法启动：{}", e.message()));
         unsafe { MessageBoxW(None, PCWSTR(msg.as_ptr()), w!("SnapClip"), MB_ICONERROR) };
@@ -234,6 +246,7 @@ fn start() -> Result<()> {
                 status: ("就绪".into(), false),
                 hotkey_error: None,
                 autostart: sys::autostart(),
+                update: Default::default(),
                 gen: 0,
                 cmds: Vec::new(),
                 modal: Vec::new(),
@@ -247,6 +260,7 @@ fn start() -> Result<()> {
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             saving: false,
             recognizing: false,
+            encoding: 0,
         };
         app.register_hotkeys();
         app.tray(NIM_ADD);
@@ -254,6 +268,7 @@ fn start() -> Result<()> {
         if let Some(e) = app.cx.hotkey_error.clone() {
             app.notify(&e, true);
         }
+        app.start_updates();
         if first_run {
             settings.save();
         }
@@ -340,9 +355,10 @@ fn run_modal() {
 fn tray_menu() {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        let Some((main, region, screen, pins)) =
-            with_app(|a| (a.cx.main, a.cx.settings.region.display(), a.cx.settings.screen.display(), a.pins.len()))
-        else {
+        let Some((main, region, screen, pins, update)) = with_app(|a| {
+            let update = a.cx.update.found.as_ref().map(|r| r.version.clone());
+            (a.cx.main, a.cx.settings.region.display(), a.cx.settings.screen.display(), a.pins.len(), update)
+        }) else {
             return;
         };
         let item = |id: usize, s: &str| {
@@ -355,6 +371,9 @@ fn tray_menu() {
             item(5, &format!("关闭全部贴图（{pins}）"));
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        if let Some(v) = update {
+            item(6, &format!("更新到 v{v} 并重启"));
+        }
         item(3, "设置…");
         item(4, "退出 SnapClip");
         let mut pt = POINT::default();
@@ -370,6 +389,7 @@ fn tray_menu() {
                 3 => Some(Cmd::ShowPrefs),
                 4 => Some(Cmd::Quit),
                 5 => Some(Cmd::PinCloseAll),
+                6 => Some(Cmd::InstallUpdate),
                 _ => None,
             })
         });
@@ -456,16 +476,16 @@ impl App {
             }
             WM_TRAY => match l.0 as u32 & 0xFFFF {
                 WM_LBUTTONUP => {
-                    if self.idle() {
+                    if !self.capturing() {
                         self.cx.autostart = sys::autostart();
                         self.panel.toggle(&mut self.cx, &self.history);
                     }
                 }
-                WM_RBUTTONUP if self.idle() => self.cx.modal.push(Modal::TrayMenu),
+                WM_RBUTTONUP if !self.capturing() => self.cx.modal.push(Modal::TrayMenu),
                 _ => return None,
             },
             WM_SHOW_PANEL => {
-                if self.idle() {
+                if !self.capturing() {
                     self.panel.show(&mut self.cx, &self.history);
                 }
             }
@@ -476,12 +496,13 @@ impl App {
             }
             // Frozen frames no longer match the screens.
             WM_DISPLAYCHANGE => {
-                if !self.idle() {
+                if self.capturing() {
                     self.end_session();
                     self.end_long();
                     self.notify("显示器设置已变化，请重试。", true);
                 }
             }
+            WM_TIMER => self.update_timer(),
             WM_ENDSESSION => return None,
             m if m == self.taskbar_created => self.tray(NIM_ADD),
             _ => return None,
@@ -613,9 +634,12 @@ impl App {
                 self.cx.autostart = sys::autostart();
                 self.refresh();
             }
+            Cmd::SetAutoUpdate(on) => self.set_auto_update(on),
+            Cmd::CheckUpdate => self.check_update(),
+            Cmd::InstallUpdate => self.install_update(),
             Cmd::RestoreDefaults => {
                 self.unregister_hotkeys();
-                self.cx.settings = Settings::default();
+                self.cx.settings = Settings { auto_update: self.cx.settings.auto_update, ..Settings::default() };
                 self.cx.settings.save();
                 self.register_hotkeys();
                 if self.cx.hotkey_error.is_none() {
@@ -627,13 +651,13 @@ impl App {
 
     // MARK: capture
 
-    /// No capture of any kind is going on.
-    fn idle(&self) -> bool {
-        self.session.is_none() && self.long.is_none()
+    /// A selection, an editor or a long screenshot is open.
+    fn capturing(&self) -> bool {
+        self.session.is_some() || self.long.is_some()
     }
 
     fn capture(&mut self, full: bool) {
-        if !self.idle() {
+        if self.capturing() {
             return;
         }
         self.panel.hide_before_capture();
@@ -661,7 +685,8 @@ impl App {
     }
 
     /// Adds a finished picture to the history and usually to the clipboard.
-    fn keep(&self, img: Image, origin: Origin, stamp: Stamp, copy: bool) {
+    fn keep(&mut self, img: Image, origin: Origin, stamp: Stamp, copy: bool) {
+        self.encoding += 1;
         std::thread::spawn(move || {
             let dib = if copy { sys::to_dib(&img) } else { Vec::new() };
             let thumb = img.preview(THUMB.0, THUMB.1);
@@ -727,6 +752,7 @@ impl App {
     fn on_event(&mut self, e: Event) {
         match e {
             Event::Encoded { origin, stamp, copy, png, dib, thumb } => {
+                self.encoding -= 1;
                 let png = match png {
                     Ok(p) => p,
                     Err(e) => return self.notify(&format!("无法生成截图：{e}"), true),
@@ -756,6 +782,7 @@ impl App {
                 Ok(_) => self.tell_pin(pin, "已保存到桌面"),
                 Err(e) => self.notify(&format!("保存失败：{e}"), true),
             },
+            Event::Update(p) => self.on_update(p),
             Event::Saved { result, in_editor } => {
                 self.saving = false;
                 let (msg, err) = match result {
@@ -863,6 +890,16 @@ impl App {
             Ok(()) => self.set_status(&format!("已复制 {} 个字符", text.chars().count()), false),
             Err(_) => self.set_status("无法把文字写入剪贴板。", true),
         }
+    }
+
+    fn idle(&self) -> bool {
+        !self.capturing() && self.encoding == 0 && !self.saving && !self.recognizing
+    }
+
+    /// Restarting clears the history and closes every window, so automatic
+    /// updates wait for a moment when nobody would notice.
+    fn nothing_to_lose(&self) -> bool {
+        self.idle() && self.pins.is_empty() && self.history.items.is_empty() && self.prefs.is_none() && !self.panel.is_open()
     }
 
     // MARK: feedback

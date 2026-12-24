@@ -357,11 +357,12 @@ pub struct Settings {
     pub region: Hotkey,
     pub screen: Hotkey,
     pub sound: bool,
+    pub auto_update: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true }
+        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true, auto_update: true }
     }
 }
 
@@ -374,6 +375,7 @@ impl Settings {
             region: key(w!("HotkeyRegion")).unwrap_or(d.region),
             screen: key(w!("HotkeyScreen")).unwrap_or(d.screen),
             sound: read_dword(KEY, w!("Sound")).unwrap_or(1) != 0,
+            auto_update: read_dword(KEY, w!("AutoUpdate")).unwrap_or(1) != 0,
         };
         // The first test build stored its defaults. Move on from them once.
         if read_dword(KEY, w!("Version")).is_none() {
@@ -392,6 +394,7 @@ impl Settings {
         write_dword(w!("HotkeyScreen"), self.screen.pack());
         write_dword(w!("Sound"), self.sound as u32);
         write_dword(w!("Version"), 2);
+        write_dword(w!("AutoUpdate"), self.auto_update as u32);
     }
 }
 
