@@ -72,53 +72,56 @@ struct EditorToolbarView: View {
   ) -> Void
 
   var body: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: 2) {
+      // Drawing on the image.
       toolButton(.selection, title: "选择", symbol: "cursorarrow")
       toolButton(.rectangle, title: "矩形", symbol: "rectangle")
       toolButton(.ellipse, title: "椭圆", symbol: "circle")
       toolButton(.line, title: "直线", symbol: "line.diagonal")
-      toolButton(.arrow, title: "箭头", symbol: "arrow.right")
+      toolButton(.arrow, title: "箭头", symbol: "arrow.up.right")
       toolButton(.text, title: "文字", symbol: "textformat")
-      toolButton(.mosaic, title: "马赛克", symbol: "square.grid.3x3.fill")
+      toolButton(.mosaic, title: "马赛克", symbol: "square.grid.3x3")
       toolButton(.crop, title: "裁剪", symbol: "crop")
-      toolButton(.ocr, title: "OCR", symbol: "text.viewfinder")
-      toolButton(.qrCode, title: "二维码识别", symbol: "qrcode.viewfinder")
 
       divider
 
-      actionButton("撤销", symbol: "arrow.uturn.backward", disabled: !viewModel.model.canUndo || viewModel.model.isFrozen) {
-        onUndo()
-      }
+      // Doing something else with it.
+      toolButton(.ocr, title: "OCR", symbol: "text.viewfinder")
+      toolButton(.qrCode, title: "二维码识别", symbol: "qrcode.viewfinder")
       if viewModel.model.showsLongCapture {
         actionButton(
           viewModel.model.canLongCapture ? "长截图（L）" : "已有标注，不能截长图",
-          symbol: "rectangle.expand.vertical",
-          disabled: viewModel.model.isFrozen || viewModel.model.isSaving
-            || !viewModel.model.canLongCapture
-        ) {
-          onLongCapture()
-        }
+          symbol: "arrow.up.and.down.square",
+          disabled: isBusy || !viewModel.model.canLongCapture,
+          action: onLongCapture
+        )
       }
+      actionButton("贴图（P）", symbol: "pin", disabled: isBusy, action: onPin)
+
+      divider
+
+      // Finishing.
       actionButton(
-        "贴图（P）",
-        symbol: "pin",
-        disabled: viewModel.model.isFrozen || viewModel.model.isSaving
-      ) {
-        onPin()
-      }
+        "撤销",
+        symbol: "arrow.uturn.backward",
+        disabled: !viewModel.model.canUndo || viewModel.model.isFrozen,
+        action: onUndo
+      )
       actionButton(
         "保存到桌面",
         symbol: "square.and.arrow.down",
-        disabled: viewModel.model.isFrozen || viewModel.model.isSaving
-      ) {
-        onSaveToDesktop()
-      }
-      actionButton("取消", symbol: "xmark", disabled: viewModel.model.isFrozen) {
-        onCancel()
-      }
-      actionButton("确认", symbol: "checkmark", disabled: viewModel.model.isFrozen) {
-        onConfirm()
-      }
+        disabled: isBusy,
+        action: onSaveToDesktop
+      )
+      actionButton(
+        "取消", symbol: "xmark", disabled: viewModel.model.isFrozen, action: onCancel)
+      actionButton(
+        "确认",
+        symbol: "checkmark",
+        color: accent,
+        disabled: viewModel.model.isFrozen,
+        action: onConfirm
+      )
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 8)
@@ -186,16 +189,8 @@ struct EditorToolbarView: View {
           ProgressView()
             .controlSize(.small)
             .frame(width: 32, height: 28)
-        } else if tool == .text {
-          Text("T")
-            .font(.system(size: 17, weight: .bold))
-            .frame(width: 32, height: 28)
-            .contentShape(Rectangle())
         } else {
-          Image(systemName: symbol)
-            .font(.system(size: 15, weight: .semibold))
-            .frame(width: 32, height: 28)
-            .contentShape(Rectangle())
+          icon(symbol)
         }
         if tool == .crop, viewModel.model.hasCropDraft {
           Circle()
@@ -203,12 +198,12 @@ struct EditorToolbarView: View {
             .frame(width: 5, height: 5)
         }
       }
-      .frame(width: 38, height: 44)
+      .frame(width: 38, height: 40)
       .background {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
           .fill(isSelected ? accent.opacity(0.22) : Color.clear)
       }
-      .foregroundStyle(isSelected ? accent : secondaryText)
+      .foregroundStyle(isSelected ? accent : primaryText)
     }
     .buttonStyle(.plain)
     .disabled(
@@ -224,19 +219,31 @@ struct EditorToolbarView: View {
   private func actionButton(
     _ title: String,
     symbol: String,
+    color: Color? = nil,
     disabled: Bool,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      Image(systemName: symbol)
-        .font(.system(size: 14, weight: .semibold))
-        .frame(width: 34, height: 34)
-        .foregroundStyle(disabled ? Color.secondary.opacity(0.5) : primaryText)
+      icon(symbol)
+        .frame(width: 38, height: 40)
+        .foregroundStyle(disabled ? Color.secondary.opacity(0.5) : color ?? primaryText)
     }
     .buttonStyle(.plain)
     .disabled(disabled)
     .help(title)
     .accessibilityLabel(title)
+  }
+
+  /// Every toolbar symbol shares one size and stroke weight.
+  private func icon(_ symbol: String) -> some View {
+    Image(systemName: symbol)
+      .font(.system(size: 15, weight: .medium))
+      .frame(width: 32, height: 28)
+      .contentShape(Rectangle())
+  }
+
+  private var isBusy: Bool {
+    viewModel.model.isFrozen || viewModel.model.isSaving
   }
 
   private var divider: some View {
@@ -258,10 +265,6 @@ struct EditorToolbarView: View {
 
   private var primaryText: Color {
     colorScheme == .dark ? Color.white : Color.black.opacity(0.85)
-  }
-
-  private var secondaryText: Color {
-    primaryText.opacity(0.65)
   }
 
   private var accent: Color {
