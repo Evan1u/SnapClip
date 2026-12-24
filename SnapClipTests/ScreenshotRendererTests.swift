@@ -277,17 +277,22 @@ final class ScreenshotRendererTests: XCTestCase {
     )
 
     let bitmap = try makeBitmap(output)
+    // Raw values: colorAt would convert mid tones from another color space.
+    func component(_ index: Int, _ x: Int, _ y: Int) -> CGFloat {
+      var pixel = [Int](repeating: 0, count: 5)
+      bitmap.getPixel(&pixel, atX: x, y: y)
+      return CGFloat(pixel[index]) / 255
+    }
     func red(_ x: Int, _ y: Int) -> CGFloat {
-      bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? -1
+      component(0, x, y)
     }
     XCTAssertEqual(red(8, 6), 1, accuracy: 0.03, "first highlight")
     XCTAssertEqual(red(20, 14), 1, accuracy: 0.03, "overlap")
     XCTAssertEqual(red(32, 21), 1, accuracy: 0.03, "second highlight")
     XCTAssertEqual(red(2, 10), 0.4, accuracy: 0.03, "left of both")
     XCTAssertEqual(red(8, 28), 0.4, accuracy: 0.03, "below both")
-    let stroke = bitmap.colorAt(x: 20, y: 35)?.usingColorSpace(.sRGB)
-    XCTAssertEqual(stroke?.blueComponent ?? 0, 1, accuracy: 0.03)
-    XCTAssertEqual(stroke?.redComponent ?? 1, 0, accuracy: 0.03)
+    XCTAssertEqual(component(2, 20, 35), 1, accuracy: 0.03, "stroke")
+    XCTAssertEqual(red(20, 35), 0, accuracy: 0.03, "stroke")
   }
 
   // MARK: Helpers
