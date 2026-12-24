@@ -49,6 +49,13 @@ jobs:
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build -configuration Release \
             | grep -vE "passed \(|started\.$"
+      - name: Print screenshots
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/shots"
+          for f in toolbar.png editor-*.png highlight-*.png; do
+            echo "SHOT ${f%.png}"; base64 -b 4000 -i "$f"; echo "SHOT_END"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

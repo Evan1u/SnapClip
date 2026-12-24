@@ -232,7 +232,8 @@ final class LongCaptureTests: XCTestCase {
     )
 
     // A misspelt symbol name would leave an empty button.
-    for symbol in ["arrow.up.and.down.square", "arrow.up.right", "square.grid.3x3", "pin"] {
+    for symbol in ["arrow.up.and.down.square", "arrow.up.right", "square.grid.3x3", "pin", "scribble",
+      "rectangle.inset.filled"] {
       XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
     }
 
@@ -250,8 +251,107 @@ final class LongCaptureTests: XCTestCase {
     )
     let width = NSHostingView(rootView: view).fittingSize.width
     print("TOOLBAR_WIDTH \(width)")
-    XCTAssertLessThanOrEqual(width, 720)
+    XCTAssertLessThanOrEqual(width, 800)
     try render(view, name: "toolbar")
+  }
+
+  /// Draws with real mouse events, then writes the canvas, the exported image
+  /// and the slider panel so they can be compared by eye.
+  func testDrawsBrushAndHighlightOnTheCanvas() async throws {
+    let size = CGSize(width: 520, height: 320)
+    let bitmap = try XCTUnwrap(
+      NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 520, pixelsHigh: 320, bitsPerSample: 8,
+        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+        bytesPerRow: 0, bitsPerPixel: 0))
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    NSColor.white.setFill()
+    NSRect(origin: .zero, size: size).fill()
+    for line in 0..<16 {
+      ("第 \(line) 行 highlight and brush sample text" as NSString)
+        .draw(at: CGPoint(x: 20, y: 296 - line * 19), withAttributes: nil)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+
+    let styles = EditorToolStyleStore()
+    let canvas = EditorCanvasView(
+      frame: CGRect(origin: .zero, size: size), sourcePixelSize: size, styleStore: styles)
+    canvas.viewportEdgeInsets = NSEdgeInsets()
+    let core = EditorSessionCore(canvas: canvas)
+    let window = NSWindow(
+      contentRect: canvas.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    try core.begin(
+      pngData: png, pixelSize: size, capturedAt: Date(), target: .newCapture(capturedAt: Date()),
+      sourceRevision: 0, pointsToImageScale: 1)
+    canvas.layoutSubtreeIfNeeded()
+
+    func drag(_ points: [CGPoint]) throws {
+      for (index, point) in points.enumerated() {
+        let type: NSEvent.EventType = index == 0 ? .leftMouseDown : .leftMouseDragged
+        let event = try mouse(type, at: point, in: window)
+        index == 0 ? canvas.mouseDown(with: event) : canvas.mouseDragged(with: event)
+      }
+      canvas.mouseUp(with: try mouse(.leftMouseUp, at: points[points.count - 1], in: window))
+    }
+
+    core.handleToolSelection(.highlight)
+    try drag([CGPoint(x: 15, y: 30), CGPoint(x: 100, y: 60), CGPoint(x: 290, y: 85)])
+    XCTAssertEqual(canvas.interactionState.activeTool, .selection)
+    XCTAssertEqual(core.toolbarModel.styleMenuPresentedTool, .selection)
+    XCTAssertTrue(core.toolbarModel.model.selectionIsHighlight)
+    core.handleStyleAction(.highlightOpacity(0.5))
+    core.handleStyleAction(.highlightOpacity(0.6))
+    core.handleStyleAction(.endHighlightOpacityChange)
+    XCTAssertEqual(core.toolbarModel.model.highlightOpacity, 0.6)
+
+    core.handleToolSelection(.highlight)
+    core.handleStyleAction(.highlightShape(.ellipse))
+    try drag([CGPoint(x: 330, y: 120), CGPoint(x: 480, y: 220)])
+    core.handleToolSelection(.brush)
+    try drag(
+      (0...60).map {
+        CGPoint(x: 40 + CGFloat($0) * 4, y: 180 + 40 * sin(CGFloat($0) / 6))
+      })
+    XCTAssertEqual(canvas.interactionState.activeTool, .brush)
+    XCTAssertEqual(canvas.interactionState.annotations.count, 3)
+    try attach(try snapshot(canvas), name: "editor-canvas")
+
+    let state = canvas.interactionState
+    try attach(
+      try await ScreenshotRenderer().render(
+        sourcePNG: png, cropRect: state.crop.appliedCropRect, annotations: state.annotations),
+      name: "editor-export")
+
+    let panel = NSHostingView(
+      rootView: EditorToolStylePanel(
+        model: core.toolbarModel.model, tool: .highlight,
+        onAction: { _ in }, onDismiss: {}, onPalette: {}))
+    panel.frame = CGRect(origin: .zero, size: panel.fittingSize)
+    window.contentView = panel
+    panel.layoutSubtreeIfNeeded()
+    try attach(try snapshot(panel), name: "highlight-panel")
+  }
+
+  private func mouse(
+    _ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow
+  ) throws -> NSEvent {
+    let height = window.contentView?.bounds.height ?? 0
+    return try XCTUnwrap(
+      NSEvent.mouseEvent(
+        with: type, location: CGPoint(x: point.x, y: height - point.y), modifierFlags: [],
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+        clickCount: 1, pressure: 1))
+  }
+
+  private func snapshot(_ view: NSView) throws -> Data {
+    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
   }
 
   private func samplePreview() throws -> CGImage {

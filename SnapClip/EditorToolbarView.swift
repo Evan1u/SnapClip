@@ -25,6 +25,9 @@ struct EditorToolbarModel {
   var isOCRWorking = false
   var isQRCodeWorking = false
   var selectionIsText = false
+  var highlightShape: HighlightShape = .roundedRectangle
+  var highlightOpacity = 0.75
+  var selectionIsHighlight = false
 }
 
 enum EditorStyleMenuAction: Equatable {
@@ -32,6 +35,9 @@ enum EditorStyleMenuAction: Equatable {
   case strokeColor(RGBAColor)
   case mosaicWidth(CGFloat)
   case mosaicMode(MosaicMode)
+  case highlightShape(HighlightShape)
+  case highlightOpacity(Double)
+  case endHighlightOpacityChange
   case textFont(EditorFontDesign)
   case textFontSize(CGFloat)
   case textRotation(Double)
@@ -79,8 +85,10 @@ struct EditorToolbarView: View {
       toolButton(.ellipse, title: "椭圆", symbol: "circle")
       toolButton(.line, title: "直线", symbol: "line.diagonal")
       toolButton(.arrow, title: "箭头", symbol: "arrow.up.right")
+      toolButton(.brush, title: "画笔", symbol: "scribble")
       toolButton(.text, title: "文字", symbol: "t.square")
       toolButton(.mosaic, title: "马赛克", symbol: "square.grid.3x3")
+      toolButton(.highlight, title: "高亮选框", symbol: "rectangle.inset.filled")
       toolButton(.crop, title: "裁剪", symbol: "crop")
 
       divider
@@ -280,7 +288,7 @@ struct EditorToolbarView: View {
   }
 }
 
-private struct EditorToolStylePanel: View {
+struct EditorToolStylePanel: View {
   let model: EditorToolbarModel
   let tool: EditorTool
   let onAction: (EditorStyleMenuAction) -> Void
@@ -292,12 +300,14 @@ private struct EditorToolStylePanel: View {
   var body: some View {
     Group {
       switch tool {
-      case .rectangle, .ellipse, .line, .arrow:
+      case .rectangle, .ellipse, .line, .arrow, .brush:
         shapeMenu
       case .text:
         textMenu
       case .mosaic:
         mosaicMenu
+      case .highlight:
+        highlightMenu
       case .ocr:
         ocrMenu
       case .qrCode:
@@ -305,6 +315,8 @@ private struct EditorToolStylePanel: View {
       case .selection:
         if model.selectionIsText {
           textMenu
+        } else if model.selectionIsHighlight {
+          highlightMenu
         } else {
           shapeMenu
         }
@@ -420,6 +432,68 @@ private struct EditorToolStylePanel: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+  }
+
+  private var highlightMenu: some View {
+    VStack(spacing: 10) {
+      HStack(spacing: 2) {
+        highlightShapeButton(.rectangle, title: "矩形", shape: Rectangle())
+        highlightShapeButton(
+          .roundedRectangle, title: "圆角矩形", shape: RoundedRectangle(cornerRadius: 4))
+        highlightShapeButton(.ellipse, title: "圆形", shape: Ellipse())
+      }
+      .padding(2)
+      .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+
+      HStack(spacing: 8) {
+        Text("遮罩浓度")
+        Slider(
+          value: Binding(
+            get: { model.highlightOpacity },
+            set: { onAction(.highlightOpacity($0)) }
+          ),
+          in: HighlightStyle.opacityRange
+        ) { isEditing in
+          if !isEditing {
+            onAction(.endHighlightOpacityChange)
+          }
+        }
+        .accessibilityLabel("遮罩浓度")
+        Text("\(Int((model.highlightOpacity * 100).rounded()))%")
+          .monospacedDigit()
+          .frame(width: 36, alignment: .trailing)
+      }
+      .font(.system(size: 12))
+    }
+  }
+
+  private func highlightShapeButton(
+    _ value: HighlightShape,
+    title: String,
+    shape: some InsettableShape
+  ) -> some View {
+    let isSelected = value == model.highlightShape
+    return Button {
+      onAction(.highlightShape(value))
+    } label: {
+      HStack(spacing: 6) {
+        shape
+          .strokeBorder(Color.primary, lineWidth: 1.5)
+          .frame(width: 18, height: 13)
+        Text(title)
+          .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+      }
+      .frame(maxWidth: .infinity)
+      .frame(height: 26)
+      .background {
+        if isSelected {
+          RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.18))
+        }
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
   }
 
   private var ocrMenu: some View {

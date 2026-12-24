@@ -115,6 +115,10 @@ final class EditorSessionCore {
     canvas.onCanvasDoubleClick = { [weak self] in
       self?.handleCanvasDoubleClick()
     }
+    canvas.onHighlightCreated = { [weak self] in
+      // The slider belongs right after drawing, when the effect is visible.
+      self?.toolbarModel.styleMenuPresentedTool = .selection
+    }
     canvas.onQRCodeSelected = { [weak self] result, anchorRect in
       self?.presentQRCodeActions(for: result, anchorRect: anchorRect)
     }
@@ -297,13 +301,20 @@ final class EditorSessionCore {
 
   func updateToolbar() {
     let state = canvas.snapshotInteractionState()
-    let selectedIsText: Bool
-    if let id = state.selectedObjectID,
-      case .text? = state.annotation(withID: id)
-    {
+    var selectedIsText = false
+    var selectedIsHighlight = false
+    var highlight = styleStore.highlightDefaults
+    switch state.selectedObjectID.flatMap(state.annotation(withID:)) {
+    case .text:
       selectedIsText = true
-    } else {
-      selectedIsText = false
+    case .highlight(let value):
+      selectedIsHighlight = true
+      highlight.shape = value.style.shape
+    default:
+      break
+    }
+    if let existing = state.highlights.last {
+      highlight.opacity = existing.style.opacity
     }
     toolbarModel.model = EditorToolbarModel(
       tool: state.activeTool,
@@ -323,7 +334,10 @@ final class EditorSessionCore {
       textColor: styleStore.textDefaults.color,
       isOCRWorking: isOCRWorking,
       isQRCodeWorking: isQRCodeWorking,
-      selectionIsText: selectedIsText
+      selectionIsText: selectedIsText,
+      highlightShape: highlight.shape,
+      highlightOpacity: highlight.opacity,
+      selectionIsHighlight: selectedIsHighlight
     )
   }
 
@@ -341,6 +355,14 @@ final class EditorSessionCore {
     case .mosaicMode(let mode):
       styleStore.setMosaicMode(mode)
       canvas.refreshMosaicCursor()
+    case .highlightShape(let shape):
+      styleStore.setHighlightShape(shape)
+      canvas.updateSelectedHighlightShape(shape)
+    case .highlightOpacity(let opacity):
+      styleStore.setHighlightOpacity(opacity)
+      canvas.previewHighlightOpacity(opacity)
+    case .endHighlightOpacityChange:
+      canvas.commitHighlightOpacity()
     case .textFont(let design):
       styleStore.setTextFontDesign(design)
       canvas.updateSelectedTextStyle(
@@ -402,7 +424,7 @@ final class EditorSessionCore {
     case .selection:
       toolbarModel.styleMenuPresentedTool =
         canvas.snapshotInteractionState().selectedObjectID != nil ? .selection : nil
-    case .rectangle, .ellipse, .line, .arrow, .text, .mosaic, .ocr:
+    case .rectangle, .ellipse, .line, .arrow, .brush, .text, .mosaic, .highlight, .ocr:
       toolbarModel.styleMenuPresentedTool = tool
     case .crop, .qrCode:
       toolbarModel.styleMenuPresentedTool = nil

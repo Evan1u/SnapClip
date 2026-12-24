@@ -267,6 +267,14 @@ enum CropAnnotationMath {
           CGPoint(x: $0.x + offset.width, y: $0.y + offset.height)
         }
         return .mosaic(value)
+      case .brush(var value):
+        value.points = value.points.map {
+          CGPoint(x: $0.x + offset.width, y: $0.y + offset.height)
+        }
+        return .brush(value)
+      case .highlight(var value):
+        value.rect = value.rect.offsetBy(dx: offset.width, dy: offset.height)
+        return .highlight(value)
       }
     }
   }

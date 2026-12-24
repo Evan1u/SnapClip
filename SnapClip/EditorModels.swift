@@ -21,8 +21,10 @@ enum EditorTool: Equatable, Sendable {
   case ellipse
   case line
   case arrow
+  case brush
   case text
   case mosaic
+  case highlight
   case crop
   case ocr
   case qrCode
@@ -165,11 +167,117 @@ enum MosaicBrushGeometry {
   }
 }
 
+/// Freehand line drawn with the stroke width and color of the shapes.
+enum BrushGeometry {
+  /// Curves through the middle of each step, so a quick stroke has no corners.
+  static func path(points: [CGPoint]) -> CGPath {
+    let path = CGMutablePath()
+    guard let first = points.first, let last = points.last else { return path }
+    path.move(to: first)
+    for (point, next) in zip(points.dropFirst(), points.dropFirst(2)) {
+      path.addQuadCurve(
+        to: CGPoint(x: (point.x + next.x) / 2, y: (point.y + next.y) / 2),
+        control: point
+      )
+    }
+    path.addLine(to: last)
+    return path
+  }
+
+  static func draw(points: [CGPoint], width: CGFloat, color: CGColor, in context: CGContext) {
+    guard let first = points.first else { return }
+    context.saveGState()
+    if points.allSatisfy({ $0 == first }) {
+      // A single click leaves a dot; a zero-length line may draw nothing.
+      context.setFillColor(color)
+      context.fillEllipse(
+        in: CGRect(x: first.x - width / 2, y: first.y - width / 2, width: width, height: width))
+    } else {
+      context.setStrokeColor(color)
+      context.setLineWidth(width)
+      context.setLineCap(.round)
+      context.setLineJoin(.round)
+      context.addPath(path(points: points))
+      context.strokePath()
+    }
+    context.restoreGState()
+  }
+
+  static func bounds(points: [CGPoint]) -> CGRect {
+    guard let first = points.first else { return .null }
+    return points.dropFirst().reduce(CGRect(origin: first, size: .zero)) {
+      $0.union(CGRect(origin: $1, size: .zero))
+    }
+  }
+}
+
+enum HighlightShape: CaseIterable, Equatable, Hashable, Sendable {
+  case rectangle
+  case roundedRectangle
+  case ellipse
+}
+
+struct HighlightStyle: Equatable, Sendable {
+  static let opacityRange: ClosedRange<Double> = 0.1...0.95
+
+  var shape: HighlightShape = .roundedRectangle
+  /// How dark everything outside the highlights gets.
+  var opacity: Double = 0.75
+  var maximumCornerRadiusInPixels: CGFloat = 12
+}
+
+/// Darkens an image except for the highlighted areas. The canvas and the
+/// exported PNG both draw through here.
+enum HighlightGeometry {
+  static let maximumCornerRadius: CGFloat = 12
+
+  struct Opening {
+    var rect: CGRect
+    var shape: HighlightShape
+    var maximumCornerRadius: CGFloat
+  }
+
+  static func path(for opening: Opening) -> CGPath {
+    let rect = opening.rect
+    switch opening.shape {
+    case .rectangle:
+      return CGPath(rect: rect, transform: nil)
+    case .roundedRectangle:
+      let radius = min(min(rect.width, rect.height) / 4, opening.maximumCornerRadius)
+      return CGPath(
+        roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    case .ellipse:
+      return CGPath(ellipseIn: rect, transform: nil)
+    }
+  }
+
+  static func drawMask(
+    over area: CGRect,
+    openings: [Opening],
+    opacity: Double,
+    in context: CGContext
+  ) {
+    guard !openings.isEmpty else { return }
+    context.saveGState()
+    context.clip(to: area)
+    // Clipping one opening after another keeps overlapping ones clear.
+    for opening in openings {
+      context.addRect(area.union(opening.rect).insetBy(dx: -1, dy: -1))
+      context.addPath(path(for: opening))
+      context.clip(using: .evenOdd)
+    }
+    context.setFillColor(CGColor(gray: 0, alpha: opacity))
+    context.fill(area)
+    context.restoreGState()
+  }
+}
+
 /// A value snapshot of the app-run style defaults, usable by the pure reducer.
 struct EditorStyleSnapshot: Equatable, Sendable {
   var stroke: EditorStrokeStyle
   var text: EditorTextStyle
   var mosaic: MosaicStyle
+  var highlight = HighlightStyle()
 }
 
 // MARK: - Session style store
@@ -180,6 +288,7 @@ final class EditorToolStyleStore {
   private(set) var strokeDefaults: EditorStrokeStyleDefaults
   private(set) var textDefaults: EditorTextStyleDefaults
   private(set) var mosaicDefaults: MosaicStyleDefaults
+  private(set) var highlightDefaults = HighlightStyle()
 
   init() {
     strokeDefaults = EditorStrokeStyleDefaults(nominalLineWidth: 4, color: .coral)
@@ -224,6 +333,14 @@ final class EditorToolStyleStore {
     mosaicDefaults.mode = mode
   }
 
+  func setHighlightShape(_ shape: HighlightShape) {
+    highlightDefaults.shape = shape
+  }
+
+  func setHighlightOpacity(_ opacity: Double) {
+    highlightDefaults.opacity = opacity
+  }
+
   func renderedStrokeStyle(scale: CGFloat) -> EditorStrokeStyle {
     EditorStrokeStyle(
       nominalLineWidth: strokeDefaults.nominalLineWidth,
@@ -251,11 +368,18 @@ final class EditorToolStyleStore {
     )
   }
 
+  func renderedHighlightStyle(scale: CGFloat) -> HighlightStyle {
+    var style = highlightDefaults
+    style.maximumCornerRadiusInPixels = HighlightGeometry.maximumCornerRadius * scale
+    return style
+  }
+
   func styleSnapshot(scale: CGFloat) -> EditorStyleSnapshot {
     EditorStyleSnapshot(
       stroke: renderedStrokeStyle(scale: scale),
       text: renderedTextStyle(scale: scale),
-      mosaic: renderedMosaicStyle(scale: scale)
+      mosaic: renderedMosaicStyle(scale: scale),
+      highlight: renderedHighlightStyle(scale: scale)
     )
   }
 }
@@ -330,6 +454,24 @@ struct MosaicAnnotation: Identifiable, Equatable, Sendable {
   var style: MosaicStyle
 }
 
+struct BrushAnnotation: Identifiable, Equatable, Sendable {
+  let id: UUID
+  var points: [CGPoint]
+  var style: EditorStrokeStyle
+
+  /// Area covered by the line, including its width.
+  var frame: CGRect {
+    let margin = style.renderedLineWidthInPixels / 2
+    return BrushGeometry.bounds(points: points).insetBy(dx: -margin, dy: -margin)
+  }
+}
+
+struct HighlightAnnotation: Identifiable, Equatable, Sendable {
+  let id: UUID
+  var rect: CGRect
+  var style: HighlightStyle
+}
+
 enum EditorAnnotation: Identifiable, Equatable, Sendable {
   case rectangle(ShapeAnnotation)
   case ellipse(ShapeAnnotation)
@@ -337,6 +479,8 @@ enum EditorAnnotation: Identifiable, Equatable, Sendable {
   case arrow(LineAnnotation)
   case text(TextAnnotation)
   case mosaic(MosaicAnnotation)
+  case brush(BrushAnnotation)
+  case highlight(HighlightAnnotation)
 
   var id: UUID {
     switch self {
@@ -347,6 +491,10 @@ enum EditorAnnotation: Identifiable, Equatable, Sendable {
     case .text(let value):
       return value.id
     case .mosaic(let value):
+      return value.id
+    case .brush(let value):
+      return value.id
+    case .highlight(let value):
       return value.id
     }
   }
@@ -497,6 +645,8 @@ enum EditorShapeKind: Equatable, Sendable {
 enum EditorCreationDraft: Equatable, Sendable {
   case shape(kind: EditorShapeKind, start: CGPoint, current: CGPoint, style: EditorStrokeStyle)
   case mosaic(points: [CGPoint], style: MosaicStyle)
+  case brush(points: [CGPoint], style: EditorStrokeStyle)
+  case highlight(start: CGPoint, current: CGPoint, style: HighlightStyle)
   case selectionMove(original: EditorAnnotation, startPoint: CGPoint, hasChanged: Bool)
 }
 
@@ -520,6 +670,7 @@ struct EditorInteractionState: Equatable, Sendable {
   var pendingTextRotationUndo: EditorUndoRecord?
   var pendingTextRotationOriginalDegrees: Double?
   var pendingResizeUndo: EditorUndoRecord?
+  private var pendingHighlightUndo: EditorUndoRecord?
   private(set) var undoStack: [EditorUndoRecord]
   private(set) var redoStack: [EditorUndoRecord]
   private(set) var contentRevision: UInt64
@@ -554,6 +705,7 @@ struct EditorInteractionState: Equatable, Sendable {
     self.pendingTextRotationUndo = nil
     self.pendingTextRotationOriginalDegrees = nil
     self.pendingResizeUndo = nil
+    self.pendingHighlightUndo = nil
     self.undoStack = []
     self.redoStack = []
     self.contentRevision = 0
@@ -604,6 +756,7 @@ struct EditorInteractionState: Equatable, Sendable {
     pendingTextRotationUndo = nil
     pendingTextRotationOriginalDegrees = nil
     pendingResizeUndo = nil
+    pendingHighlightUndo = nil
     contentRevision &+= 1
   }
 
@@ -700,7 +853,12 @@ struct EditorInteractionState: Equatable, Sendable {
       if changed {
         annotations[index] = .arrow(value)
       }
-    case .text, .mosaic:
+    case .brush(var value):
+      changed = mutateStroke(&value.style, nominalLineWidth: nominalLineWidth, color: color)
+      if changed {
+        annotations[index] = .brush(value)
+      }
+    case .text, .mosaic, .highlight:
       return false
     }
     guard changed else { return false }
@@ -732,7 +890,10 @@ struct EditorInteractionState: Equatable, Sendable {
     case .arrow(var value):
       _ = mutateStroke(&value.style, nominalLineWidth: nominalLineWidth, color: color)
       annotations[index] = .arrow(value)
-    case .text, .mosaic:
+    case .brush(var value):
+      _ = mutateStroke(&value.style, nominalLineWidth: nominalLineWidth, color: color)
+      annotations[index] = .brush(value)
+    case .text, .mosaic, .highlight:
       return false
     }
     return true
@@ -754,6 +915,58 @@ struct EditorInteractionState: Equatable, Sendable {
       changed = true
     }
     return changed
+  }
+
+  // MARK: Highlights
+
+  var highlights: [HighlightAnnotation] {
+    annotations.compactMap {
+      if case .highlight(let value) = $0 { return value }
+      return nil
+    }
+  }
+
+  @discardableResult
+  mutating func updateSelectedHighlightShape(_ shape: HighlightShape) -> Bool {
+    guard let id = selectedObjectID,
+      let index = annotations.firstIndex(where: { $0.id == id }),
+      case .highlight(var value) = annotations[index],
+      value.style.shape != shape
+    else {
+      return false
+    }
+    pushUndoSnapshot()
+    value.style.shape = shape
+    annotations[index] = .highlight(value)
+    contentRevision &+= 1
+    return true
+  }
+
+  /// Dragging the slider previews many values but leaves one undo step.
+  mutating func previewHighlightOpacity(_ opacity: Double) {
+    guard !highlights.isEmpty else { return }
+    if pendingHighlightUndo == nil {
+      pendingHighlightUndo = currentRecord
+    }
+    setHighlightOpacity(opacity)
+  }
+
+  mutating func commitHighlightOpacity() {
+    guard let pending = pendingHighlightUndo else { return }
+    pendingHighlightUndo = nil
+    guard pending.annotations != annotations else { return }
+    recordUndo(pending)
+    contentRevision &+= 1
+  }
+
+  /// All highlights share one mask, so they also share its opacity.
+  private mutating func setHighlightOpacity(_ opacity: Double) {
+    for index in annotations.indices {
+      if case .highlight(var value) = annotations[index] {
+        value.style.opacity = opacity
+        annotations[index] = .highlight(value)
+      }
+    }
   }
 
   // MARK: Text rotation transactions
@@ -881,7 +1094,12 @@ struct EditorInteractionState: Equatable, Sendable {
         return annotation
       }
     }
-    return nil
+    // A highlight usually has other annotations inside, so it comes last.
+    return annotations.last { annotation in
+      guard case .highlight(let value) = annotation else { return false }
+      return value.rect.insetBy(dx: -metrics.hitTolerance, dy: -metrics.hitTolerance)
+        .contains(point)
+    }
   }
 
   private func annotationHit(
@@ -913,23 +1131,31 @@ struct EditorInteractionState: Equatable, Sendable {
         degrees: value.style.rotationDegrees
       )
     case .mosaic(let value):
-      guard !value.points.isEmpty else { return false }
-      let tolerance = metrics.mosaicHitTolerance(
-        brushWidthPixels: value.style.renderedBrushWidthInPixels
+      return strokeHit(
+        value.points,
+        at: point,
+        tolerance: metrics.mosaicHitTolerance(
+          brushWidthPixels: value.style.renderedBrushWidthInPixels
+        )
       )
-      if value.points.count == 1 {
-        return EditorGeometry.distance(point, value.points[0]) <= tolerance
-      }
-      for index in value.points.indices.dropLast() {
-        if EditorGeometry.distance(
-          from: point,
-          toSegment: value.points[index],
-          end: value.points[index + 1]
-        ) <= tolerance {
-          return true
-        }
-      }
+    case .brush(let value):
+      return strokeHit(
+        value.points,
+        at: point,
+        tolerance: max(tolerance, value.style.renderedLineWidthInPixels / 2)
+      )
+    case .highlight:
       return false
+    }
+  }
+
+  private func strokeHit(_ points: [CGPoint], at point: CGPoint, tolerance: CGFloat) -> Bool {
+    guard !points.isEmpty else { return false }
+    if points.count == 1 {
+      return EditorGeometry.distance(point, points[0]) <= tolerance
+    }
+    return zip(points, points.dropFirst()).contains { start, end in
+      EditorGeometry.distance(from: point, toSegment: start, end: end) <= tolerance
     }
   }
 
@@ -995,12 +1221,20 @@ struct EditorInteractionState: Equatable, Sendable {
         points: [point],
         style: styleSnapshot.mosaic
       )
+    case .brush:
+      guard crop.appliedCropRect.contains(point) else { return }
+      creationDraft = .brush(points: [point], style: styleSnapshot.stroke)
+    case .highlight:
+      guard crop.appliedCropRect.contains(point) else { return }
+      creationDraft = .highlight(
+        start: point, current: point, style: styleSnapshot.highlight)
     case .text, .crop, .ocr, .qrCode:
       break
     }
   }
 
-  mutating func pointerDragged(to point: CGPoint) {
+  /// `keepsSquare` turns a highlight into a square or a true circle.
+  mutating func pointerDragged(to point: CGPoint, keepsSquare: Bool = false) {
     guard let draft = creationDraft else { return }
     let bounds = crop.appliedCropRect
 
@@ -1026,6 +1260,28 @@ struct EditorInteractionState: Equatable, Sendable {
         }
         creationDraft = .mosaic(points: points, style: style)
       }
+    case .brush(var points, let style):
+      let current = EditorGeometry.clamp(point, to: bounds)
+      // Steps below one point on screen only add noise.
+      let step = activePointerMetrics?.modelPixelsPerPoint ?? 1
+      if let last = points.last, EditorGeometry.distance(last, current) >= step {
+        points.append(current)
+        creationDraft = .brush(points: points, style: style)
+      }
+    case .highlight(let start, _, let style):
+      var current = EditorGeometry.clamp(point, to: bounds)
+      if keepsSquare {
+        let dx = current.x - start.x
+        let dy = current.y - start.y
+        let roomX = dx < 0 ? start.x - bounds.minX : bounds.maxX - start.x
+        let roomY = dy < 0 ? start.y - bounds.minY : bounds.maxY - start.y
+        let side = min(max(abs(dx), abs(dy)), roomX, roomY)
+        current = CGPoint(
+          x: start.x + (dx < 0 ? -side : side),
+          y: start.y + (dy < 0 ? -side : side)
+        )
+      }
+      creationDraft = .highlight(start: start, current: current, style: style)
     case .selectionMove(let original, let startPoint, let hasChanged):
       let delta = CGPoint(x: point.x - startPoint.x, y: point.y - startPoint.y)
       let didChange = hasChanged || abs(delta.x) > 0 || abs(delta.y) > 0
@@ -1062,7 +1318,42 @@ struct EditorInteractionState: Equatable, Sendable {
       commitShape(kind: kind, current: point == current ? current : point, style: style)
     case .mosaic(let points, let style):
       commitMosaic(points: points, style: style)
+    case .brush(let points, let style):
+      commitBrush(points: points, style: style)
+    case .highlight(let start, let current, let style):
+      commitHighlight(from: start, to: current, style: style)
     }
+  }
+
+  private mutating func commitBrush(points: [CGPoint], style: EditorStrokeStyle) {
+    guard !points.isEmpty else { return }
+    pushUndoSnapshot()
+    // Stays unselected: the next color choice is for the next stroke.
+    annotations.append(.brush(BrushAnnotation(id: UUID(), points: points, style: style)))
+    contentRevision &+= 1
+  }
+
+  private mutating func commitHighlight(
+    from start: CGPoint,
+    to end: CGPoint,
+    style: HighlightStyle
+  ) {
+    let extent = activePointerMetrics?.minimumShapeExtent ?? 0
+    guard
+      let rect = constrainedRect(
+        from: start,
+        to: end,
+        minimumWidth: extent,
+        minimumHeight: extent,
+        bounds: crop.appliedCropRect
+      )
+    else { return }
+    pushUndoSnapshot()
+    let annotation = HighlightAnnotation(id: UUID(), rect: rect, style: style)
+    annotations.append(.highlight(annotation))
+    setHighlightOpacity(style.opacity)
+    selectedObjectID = annotation.id
+    contentRevision &+= 1
   }
 
   private mutating func commitShape(kind: EditorShapeKind, current: CGPoint, style: EditorStrokeStyle) {
@@ -1173,6 +1464,16 @@ struct EditorInteractionState: Equatable, Sendable {
       guard bounds.contains(center) else { return }
       value.frame = frame
       annotations[index] = .text(value)
+    case .brush(var value):
+      let moved = value.points.map { CGPoint(x: $0.x + delta.x, y: $0.y + delta.y) }
+      guard moved.allSatisfy({ EditorGeometry.clamp($0, to: bounds) == $0 }) else { return }
+      value.points = moved
+      annotations[index] = .brush(value)
+    case .highlight(var value):
+      let candidate = value.rect.offsetBy(dx: delta.x, dy: delta.y)
+      guard bounds.contains(candidate) else { return }
+      value.rect = candidate
+      annotations[index] = .highlight(value)
     case .mosaic:
       break
     }

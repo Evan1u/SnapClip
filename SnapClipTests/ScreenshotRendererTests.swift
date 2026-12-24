@@ -251,6 +251,45 @@ final class ScreenshotRendererTests: XCTestCase {
     _ = try makeBitmap(output)
   }
 
+  func testHighlightDarkensOnlyTheOutside() async throws {
+    let source = try makePNG(width: 60, height: 40, color: .init(red: 1, green: 1, blue: 1))
+    let style = HighlightStyle(shape: .rectangle, opacity: 0.6, maximumCornerRadiusInPixels: 12)
+    func highlight(_ rect: CGRect) -> EditorAnnotation {
+      .highlight(HighlightAnnotation(id: UUID(), rect: rect, style: style))
+    }
+    let output = try await ScreenshotRenderer().render(
+      sourcePNG: source,
+      cropRect: CGRect(x: 10, y: 0, width: 50, height: 40),
+      annotations: [
+        // A stroke outside the highlights keeps its own color.
+        .brush(
+          BrushAnnotation(
+            id: UUID(),
+            points: [CGPoint(x: 15, y: 35), CGPoint(x: 30, y: 35), CGPoint(x: 45, y: 35)],
+            style: EditorStrokeStyle(
+              nominalLineWidth: 4, renderedLineWidthInPixels: 4,
+              color: RGBAColor(red: 0, green: 0, blue: 1))
+          )
+        ),
+        highlight(CGRect(x: 15, y: 4, width: 20, height: 16)),
+        highlight(CGRect(x: 25, y: 8, width: 20, height: 16)),
+      ]
+    )
+
+    let bitmap = try makeBitmap(output)
+    func red(_ x: Int, _ y: Int) -> CGFloat {
+      bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? -1
+    }
+    XCTAssertEqual(red(8, 6), 1, accuracy: 0.03, "first highlight")
+    XCTAssertEqual(red(20, 14), 1, accuracy: 0.03, "overlap")
+    XCTAssertEqual(red(32, 21), 1, accuracy: 0.03, "second highlight")
+    XCTAssertEqual(red(2, 10), 0.4, accuracy: 0.03, "left of both")
+    XCTAssertEqual(red(8, 28), 0.4, accuracy: 0.03, "below both")
+    let stroke = bitmap.colorAt(x: 20, y: 35)?.usingColorSpace(.sRGB)
+    XCTAssertEqual(stroke?.blueComponent ?? 0, 1, accuracy: 0.03)
+    XCTAssertEqual(stroke?.redComponent ?? 1, 0, accuracy: 0.03)
+  }
+
   // MARK: Helpers
 
   private struct PixelColor {
