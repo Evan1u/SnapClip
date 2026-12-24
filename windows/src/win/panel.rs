@@ -93,6 +93,7 @@ pub(super) enum Hit {
     Update,
     Restore,
     LongAuto,
+    LongEdit,
     LongCancel,
     LongDone,
 }
@@ -101,9 +102,9 @@ pub(super) enum Hit {
 pub(super) struct View {
     pub hwnd: HWND,
     rt: Option<ID2D1HwndRenderTarget>,
-    hits: Vec<(R, Hit)>,
+    pub hits: Vec<(R, Hit)>,
     pub hover: Option<Hit>,
-    down: Option<Hit>,
+    pub down: Option<Hit>,
 }
 
 impl Drop for View {

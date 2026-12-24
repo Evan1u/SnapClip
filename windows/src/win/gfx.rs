@@ -308,9 +308,21 @@ impl Gfx {
 
     fn export_band(&self, src: &Image, crop: R, notes: &[Annotation]) -> Result<Image> {
         let out = src.crop(crop.x as u32, crop.y as u32, crop.w as u32, crop.h as u32);
+        self.render(out.w, out.h, |p| {
+            // Same size, so this is an exact copy.
+            let all = r(0.0, 0.0, crop.w, crop.h);
+            p.bitmap(&upload(p.rt, &out, true)?, all, Some(all));
+            p.transform(scale_offset(1.0, -crop.x, -crop.y));
+            p.annotations(notes, src, &mut Pixelated::default(), None);
+            Ok(())
+        })
+    }
+
+    /// Draws into a transparent image with premultiplied alpha.
+    pub fn render(&self, w: u32, h: u32, draw: impl FnOnce(&Painter) -> Result<()>) -> Result<Image> {
         unsafe {
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-            let bmp = wic.CreateBitmap(out.w, out.h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
+            let bmp = wic.CreateBitmap(w, h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
             let rt = self.d2d.CreateWicBitmapRenderTarget(
                 &bmp,
                 &D2D1_RENDER_TARGET_PROPERTIES {
@@ -324,18 +336,13 @@ impl Gfx {
                     ..Default::default()
                 },
             )?;
-            let mut pix = Pixelated::default();
             rt.BeginDraw();
-            let p = Painter::new(self, &rt)?;
-            // Same size, so this is an exact copy.
-            let all = r(0.0, 0.0, crop.w, crop.h);
-            p.bitmap(&upload(&rt, &out, true)?, all, Some(all));
-            p.transform(scale_offset(1.0, -crop.x, -crop.y));
-            p.annotations(notes, src, &mut pix, None);
+            rt.Clear(None);
+            draw(&Painter::new(self, &rt)?)?;
             rt.EndDraw(None, None)?;
-            let mut px = vec![0u8; out.bgra.len()];
-            bmp.CopyPixels(std::ptr::null(), out.stride() as u32, &mut px)?;
-            Ok(Image::from_vec(out.w, out.h, px))
+            let mut px = vec![0u8; w as usize * h as usize * 4];
+            bmp.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+            Ok(Image::from_vec(w, h, px))
         }
     }
 }

@@ -52,7 +52,7 @@ const THUMB: (u32, u32) = (336, 210);
 
 /// Results sent back from worker threads.
 enum Event {
-    Encoded { origin: Origin, stamp: Stamp, copy: bool, png: std::result::Result<Vec<u8>, String>, dib: Vec<u8>, thumb: Image },
+    Encoded { origin: Origin, stamp: Stamp, then: Then, png: std::result::Result<Vec<u8>, String>, dib: Vec<u8>, thumb: Image },
     PinCopied { pin: isize, png: std::result::Result<Vec<u8>, String>, dib: Vec<u8> },
     PinSaved { pin: isize, result: std::result::Result<String, String> },
     Saved { result: std::result::Result<String, String>, in_editor: bool },
@@ -71,6 +71,15 @@ fn post(e: Event) {
     let _ = unsafe { PostMessageW(Some(hwnd), WM_EVENT, WPARAM(0), LPARAM(0)) };
 }
 
+/// What happens to a finished picture besides joining the history.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    Copy,
+    /// Already pinned; the clipboard stays as it is.
+    Pinned,
+    Edit,
+}
+
 /// Work that runs a nested message loop.
 enum Modal {
     TrayMenu,
@@ -86,6 +95,7 @@ enum Cmd {
     Pin,
     Long,
     LongDone,
+    LongEdit,
     LongCancel,
     PinCopy(HWND),
     PinSave(HWND),
@@ -526,11 +536,12 @@ impl App {
             Cmd::Pin => self.pin_session(),
             Cmd::Long => self.start_long(),
             Cmd::LongCancel => self.end_long(),
-            Cmd::LongDone => {
+            Cmd::LongDone | Cmd::LongEdit => {
                 if let Some(long) = self.long.take() {
                     self.release_long_keys();
                     let (img, stamp) = long.finish();
-                    self.keep(img, Origin::New, stamp, true);
+                    let then = if matches!(c, Cmd::LongEdit) { Then::Edit } else { Then::Copy };
+                    self.keep(img, Origin::New, stamp, then);
                 }
             }
             Cmd::PinCopy(h) => {
@@ -681,16 +692,16 @@ impl App {
         if let Some(id) = untouched {
             return self.item_command(id, ItemCmd::Copy);
         }
-        self.keep(img, origin, stamp, true);
+        self.keep(img, origin, stamp, Then::Copy);
     }
 
-    /// Adds a finished picture to the history and usually to the clipboard.
-    fn keep(&mut self, img: Image, origin: Origin, stamp: Stamp, copy: bool) {
+    /// Adds a finished picture to the history, encoding it in the background.
+    fn keep(&mut self, img: Image, origin: Origin, stamp: Stamp, then: Then) {
         self.encoding += 1;
         std::thread::spawn(move || {
-            let dib = if copy { sys::to_dib(&img) } else { Vec::new() };
+            let dib = if then == Then::Copy { sys::to_dib(&img) } else { Vec::new() };
             let thumb = img.preview(THUMB.0, THUMB.1);
-            post(Event::Encoded { origin, stamp, copy, png: img.to_png(), dib, thumb });
+            post(Event::Encoded { origin, stamp, then, png: img.to_png(), dib, thumb });
         });
     }
 
@@ -704,7 +715,7 @@ impl App {
             at = pin::centered(&img, &mon);
         }
         if !untouched {
-            self.keep(img.clone(), origin, stamp, false);
+            self.keep(img.clone(), origin, stamp, Then::Pinned);
         }
         self.add_pin(img, at, stamp);
     }
@@ -725,9 +736,12 @@ impl App {
         for _ in 0..3 {
             let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
         }
-        self.long = Long::start(first, area, &mon, stamp);
+        self.long = Long::start(first, area, &mon, stamp, &self.cx);
         if self.long.is_none() {
             return self.notify("无法开始长截图，请重试。", true);
+        }
+        if self.long.as_ref().is_some_and(|l| l.keys_only) {
+            self.notify("正在长截图：滚动页面，回车完成，Esc 取消。", false);
         }
         // The keyboard stays with the scrolled window, so borrow two keys.
         unsafe {
@@ -751,20 +765,27 @@ impl App {
 
     fn on_event(&mut self, e: Event) {
         match e {
-            Event::Encoded { origin, stamp, copy, png, dib, thumb } => {
+            Event::Encoded { origin, stamp, then, png, dib, thumb } => {
                 self.encoding -= 1;
                 let png = match png {
                     Ok(p) => p,
                     Err(e) => return self.notify(&format!("无法生成截图：{e}"), true),
                 };
-                let copied = if copy { sys::copy_image(self.cx.main, &png, &dib) } else { Ok(()) };
+                let copied = if then == Then::Copy { sys::copy_image(self.cx.main, &png, &dib) } else { Ok(()) };
                 // Keep the shot even if copying failed, so it can be retried.
                 let replaced = matches!(origin, Origin::Item(id) if self.history.replace(id, png.clone(), thumb.clone()));
                 if !replaced {
-                    self.history.insert(png, thumb, stamp);
+                    let id = self.history.insert(png, thumb, stamp);
+                    if then == Then::Edit {
+                        // Something else may have started in the meantime.
+                        if !self.capturing() {
+                            self.item_command(id, ItemCmd::Edit);
+                        }
+                        return self.set_status("已保存到最近截图", false);
+                    }
                 }
                 match copied {
-                    Ok(()) if !copy => self.set_status("已贴在屏幕上", false),
+                    Ok(()) if then == Then::Pinned => self.set_status("已贴在屏幕上", false),
                     Ok(()) => {
                         if self.cx.settings.sound {
                             sys::play_shutter();

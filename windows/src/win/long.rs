@@ -1,11 +1,11 @@
 //! Long screenshots: the user scrolls the live window, or lets us do it, and
-//! frames are joined on the fly. A thin frame marks the area and a small bar
-//! next to it shows the result so far.
+//! frames are joined on the fly. A thin frame marks the area; next to it float
+//! a bare preview of the result so far and three buttons.
 
 use super::gfx::*;
-use super::panel::{theme, Hit, View};
+use super::panel::{Hit, View};
 use super::sys::{self, Monitor};
-use super::{create_window, icons, invalidate, set_cursor, Cmd, Ctx};
+use super::{create_window, icons, set_cursor, Cmd, Ctx};
 use crate::core::geom::*;
 use crate::core::history::Stamp;
 use crate::core::image::Image;
@@ -19,7 +19,15 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const TICK: usize = 1;
 /// Ticks without movement before the page counts as settled.
 const SETTLED: u32 = 4;
-const BAR: (f32, f32) = (204.0, 356.0);
+/// Window size including room for shadows. It is lower where space is short.
+const SIZE: (f32, f32) = (200.0, 496.0);
+const MIN_HEIGHT: f32 = 200.0;
+const PREVIEW_W: f32 = 176.0;
+/// Everything in the window that is not the preview.
+const AROUND: f32 = 76.0;
+/// Space for the hint under the buttons, needed only below the area.
+const HINT_H: f32 = 34.0;
+const BUTTON: f32 = 40.0;
 const MAX_ROWS: usize = 30000;
 const MAX_PIXELS: usize = 64 << 20;
 
@@ -35,12 +43,19 @@ struct Auto {
 pub struct Long {
     area: RECT,
     k: f32,
+    /// Height of the preview window in display-independent units.
+    height: f32,
+    /// Below the area: start at its edge and grow downwards.
+    hangs: bool,
     frame: HWND,
     view: View,
     stitch: Stitcher,
     pub stamp: Stamp,
-    msg: (&'static str, bool),
+    /// Shown above the preview while there is something to say.
+    msg: Option<(&'static str, bool)>,
     preview: Image,
+    /// The buttons could not be kept out of the picture and are hidden.
+    pub keys_only: bool,
     auto: Option<Auto>,
     full: bool,
 }
@@ -53,12 +68,13 @@ impl Drop for Long {
     }
 }
 
-const HINT: (&str, bool) = ("请滚动页面，完成后按回车", false);
+const HINT: Option<(&str, bool)> = Some(("滚动页面，回车完成", false));
+const AUTO: Option<(&str, bool)> = Some(("自动滚动中，移开鼠标停止", false));
 
 impl Long {
     /// `first` is the frozen picture of `area`, so the result starts with
     /// exactly what was selected.
-    pub fn start(first: Image, area: RECT, mon: &Monitor, stamp: Stamp) -> Option<Long> {
+    pub fn start(first: Image, area: RECT, mon: &Monitor, stamp: Stamp, cx: &Ctx) -> Option<Long> {
         let k = mon.scale;
         let max = MAX_ROWS.min(MAX_PIXELS / first.w as usize);
         let stitch = Stitcher::new(&first, (20.0 * k) as u32, max);
@@ -79,9 +95,12 @@ impl Long {
             SetWindowRgn(frame, Some(ring), false);
         }
 
-        let (b, inside) = layout::beside(sys::rect_of(area), sys::rect_of(mon.work), BAR.0 * k, BAR.1 * k, 12.0 * k);
+        // Shadows may lie over the gap, so the visible parts end up closer.
+        let (b, inside) = layout::beside(
+            sys::rect_of(area), sys::rect_of(mon.work), SIZE.0 * k, SIZE.1 * k, MIN_HEIGHT * k, 4.0 * k,
+        );
         let rc = RECT { left: b.x as i32, top: b.y as i32, right: b.right() as i32, bottom: b.bottom() as i32 };
-        let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
         let Ok(bar) = create_window(ex, WS_POPUP, rc, None) else {
             unsafe {
                 let _ = DestroyWindow(frame);
@@ -89,17 +108,19 @@ impl Long {
             return None;
         };
         let mut long = Long {
-            area, k, frame, view: View::new(bar), stitch, stamp, msg: HINT,
-            preview: Image::new(1, 1), auto: None, full: false,
+            area, k, height: b.h / k, hangs: b.y >= area.bottom as f32, frame, view: View::new(bar), stitch, stamp, msg: HINT,
+            preview: Image::new(1, 1), keys_only: false, auto: None, full: false,
         };
         long.update_preview();
+        long.redraw(cx);
         unsafe {
-            if inside {
-                // No room next to the area: keep the bar out of the picture.
-                let _ = SetWindowDisplayAffinity(bar, WDA_EXCLUDEFROMCAPTURE);
-            }
+            // No room next to the area: keep the preview out of the picture.
+            // Before Windows 10 2004 that is impossible, so do without it.
+            long.keys_only = inside && SetWindowDisplayAffinity(bar, WDA_EXCLUDEFROMCAPTURE).is_err();
             let _ = ShowWindow(frame, SW_SHOWNOACTIVATE);
-            let _ = ShowWindow(bar, SW_SHOWNOACTIVATE);
+            if !long.keys_only {
+                let _ = ShowWindow(bar, SW_SHOWNOACTIVATE);
+            }
             SetTimer(Some(bar), TICK, 40, None);
         }
         Some(long)
@@ -121,7 +142,7 @@ impl Long {
     }
 
     fn update_preview(&mut self) {
-        let (w, h) = (180.0 * self.k, 212.0 * self.k);
+        let (w, h) = (PREVIEW_W * self.k, (self.height - AROUND - if self.hangs { HINT_H } else { 0.0 }) * self.k);
         let (_, end) = self.stitch.viewport();
         let width = (self.area.right - self.area.left) as f32;
         let rows = ((h / w * width) as usize).max(1);
@@ -129,7 +150,7 @@ impl Long {
         self.preview = self.stitch.slice(start, (start + rows).min(self.stitch.rows())).thumbnail(w as u32, h as u32);
     }
 
-    fn tick(&mut self) {
+    fn tick(&mut self, cx: &Ctx) {
         if self.full {
             return;
         }
@@ -137,31 +158,34 @@ impl Long {
         let step = self.stitch.push(&img);
         let old = self.msg;
         match step {
-            Step::Moved(_) => self.msg = HINT,
-            Step::Lost => self.msg = ("滚动太快，请往回滚一点", true),
+            Step::Moved(_) => self.msg = None,
+            Step::Lost => self.msg = Some(("滚太快了，请往回滚一点", true)),
             Step::Full => {
                 self.full = true;
                 self.auto = None;
-                self.msg = ("已到最大长度，请点完成", false);
+                self.msg = Some(("已到最大长度", false));
             }
             Step::Still => {
-                if self.msg.1 {
-                    self.msg = HINT;
+                if self.msg.is_some_and(|m| m.1) {
+                    self.msg = None;
                 }
             }
         }
         if matches!(step, Step::Moved(_) | Step::Full) {
             self.update_preview();
-            invalidate(self.view.hwnd);
         }
         self.auto_scroll(step);
-        if self.msg != old {
-            invalidate(self.view.hwnd);
+        if self.msg != old || matches!(step, Step::Moved(_) | Step::Full) {
+            self.redraw(cx);
         }
     }
 
     fn toggle_auto(&mut self) {
-        if self.auto.take().is_some() || self.full {
+        if self.auto.take().is_some() {
+            self.msg = None;
+            return;
+        }
+        if self.full {
             return;
         }
         // The wheel goes to whatever is under the cursor.
@@ -169,7 +193,7 @@ impl Long {
             let _ = SetCursorPos((self.area.left + self.area.right) / 2, (self.area.top + self.area.bottom) / 2);
         }
         self.auto = Some(Auto { notches: 1, still: 0, moved: 0, fails: 0, lost: 0 });
-        self.msg = ("正在自动滚动，移开鼠标停止", false);
+        self.msg = AUTO;
     }
 
     fn auto_scroll(&mut self, step: Step) {
@@ -178,10 +202,10 @@ impl Long {
         let _ = unsafe { GetCursorPos(&mut c) };
         if !sys::rect_of(self.area).contains(p(c.x as f32, c.y as f32)) {
             self.auto = None;
-            self.msg = HINT;
+            self.msg = None;
             return;
         }
-        self.msg = ("正在自动滚动，移开鼠标停止", false);
+        self.msg = AUTO;
         match step {
             Step::Moved(d) => {
                 a.moved += d;
@@ -192,7 +216,7 @@ impl Long {
                 (a.still, a.lost) = (0, a.lost + 1);
                 if a.lost > 25 {
                     self.auto = None;
-                    self.msg = ("画面接不上，请手动往回滚一点", true);
+                    self.msg = Some(("接不上了，请往回滚一点", true));
                 }
                 return;
             }
@@ -204,7 +228,7 @@ impl Long {
             a.fails += 1;
             if a.fails > 3 {
                 self.auto = None;
-                self.msg = ("已滚动到底，请点完成", false);
+                self.msg = Some(("已滚动到底", false));
                 return;
             }
         } else {
@@ -234,26 +258,23 @@ impl Long {
             return Some(LRESULT(0));
         }
         match msg {
-            WM_PAINT => {
-                let mut view = std::mem::replace(&mut self.view, View::new(HWND::default()));
-                view.paint(cx, |d, hits, hover, _| self.draw(cx, d, hits, hover));
-                self.view = view;
-                unsafe {
-                    let _ = ValidateRect(Some(hwnd), None);
-                }
-            }
-            WM_ERASEBKGND => return Some(LRESULT(1)),
             // Scrolling and typing must keep going to the captured window.
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
-            WM_TIMER if w.0 == TICK => self.tick(),
+            WM_TIMER if w.0 == TICK => self.tick(cx),
             WM_SETCURSOR => set_cursor(Some(if self.view.hover.is_some() { IDC_HAND } else { IDC_ARROW })),
             WM_CLOSE => cx.cmds.push(Cmd::LongCancel),
             WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
-                match self.view.mouse(msg, l) {
+                let old = (self.view.hover, self.view.down);
+                let hit = self.view.mouse(msg, l);
+                match hit {
                     Some(Hit::LongAuto) => self.toggle_auto(),
+                    Some(Hit::LongEdit) => cx.cmds.push(Cmd::LongEdit),
                     Some(Hit::LongCancel) => cx.cmds.push(Cmd::LongCancel),
                     Some(Hit::LongDone) => cx.cmds.push(Cmd::LongDone),
                     _ => {}
+                }
+                if hit.is_some() || old != (self.view.hover, self.view.down) {
+                    self.redraw(cx);
                 }
             }
             _ => return None,
@@ -261,44 +282,75 @@ impl Long {
         Some(LRESULT(0))
     }
 
-    fn draw(&self, cx: &Ctx, d: &Painter, hits: &mut Vec<(R, Hit)>, hover: Option<Hit>) {
-        let t = theme(cx);
-        d.clear(t.bg);
-        d.round_frame(r(0.0, 0.0, BAR.0, BAR.1), 0.0, t.line, 1.0, 1.0);
-        let title = if self.auto.is_some() { "自动滚动中" } else { "长截图" };
-        d.text(title, r(12.0, 8.0, 90.0, 20.0), ty(12.5).bold(), t.text, 1.0);
-        let size = format!("{} × {}", self.preview_width(), self.stitch.rows());
-        d.text(&size, r(82.0, 8.0, 110.0, 20.0), ty(11.0).right(), t.dim, 1.0);
-
-        let slot = r(12.0, 34.0, 180.0, 212.0);
-        d.round(slot, 6.0, t.porcelain, 1.0);
-        let (w, h) = (self.preview.w as f32 / self.k, self.preview.h as f32 / self.k);
-        d.image(&self.preview, r(slot.center().x - w / 2.0, slot.bottom() - h, w, h), None, true);
-        d.round_frame(slot, 6.0, t.line, 1.0, 1.0);
-
-        let (msg, err) = self.msg;
-        d.text(msg, r(6.0, 250.0, BAR.0 - 12.0, 20.0), ty(11.5).center(), if err { t.strong } else { t.dim }, 1.0);
-        let mut button = |b: R, hit: Hit, icon: &'static str, label: &str, main: bool| {
-            let hot = hover == Some(hit);
-            let bg = if main { if hot { 0xC84D36 } else { ACCENT } } else { t.porcelain };
-            let ink = if main { WHITE } else { t.text };
-            d.round(b, 7.0, bg, 1.0);
-            if !main {
-                d.round_frame(b, 7.0, if hot { ACCENT } else { t.line }, 1.0, 1.0);
-            }
-            let tw = cx.gfx.text_width(label, ty(12.0));
-            let x = b.center().x - (tw + 18.0) / 2.0;
-            d.icon(icon, r(x, b.center().y - 6.5, 13.0, 13.0), ink, 1.0, 1.4);
-            d.text(label, r(x + 18.0, b.y, tw + 4.0, b.h), ty(12.0), ink, 1.0);
-            hits.push((b, hit));
-        };
-        let auto = if self.auto.is_some() { "停止滚动" } else { "自动滚动" };
-        button(r(12.0, 276.0, 180.0, 30.0), Hit::LongAuto, icons::LONG, auto, false);
-        button(r(12.0, 312.0, 86.0, 32.0), Hit::LongCancel, icons::CLOSE, "取消", false);
-        button(r(106.0, 312.0, 86.0, 32.0), Hit::LongDone, icons::CHECK, "完成", true);
+    fn redraw(&mut self, cx: &Ctx) {
+        let (w, h) = ((SIZE.0 * self.k).round() as u32, (self.height * self.k).round() as u32);
+        let mut hits = Vec::new();
+        let img = cx.gfx.render(w, h, |d| {
+            d.transform(scale_offset(self.k, 0.0, 0.0));
+            self.draw(cx, d, &mut hits);
+            Ok(())
+        });
+        if let Ok(img) = img {
+            sys::show_layer(self.view.hwnd, &img);
+            self.view.hits = hits;
+        }
     }
 
-    fn preview_width(&self) -> i32 {
-        self.area.right - self.area.left
+    /// Everything stands on its own, without a panel behind it. The preview
+    /// grows upwards so that the buttons stay put, except below the area,
+    /// where that would leave a wide gap.
+    fn draw(&self, cx: &Ctx, d: &Painter, hits: &mut Vec<(R, Hit)>) {
+        let hover = self.view.hover;
+        let (bg, fg) = if cx.dark { (0x2B2B2A, 0xFFFFFF) } else { (0xFFFFFF, 0x262625) };
+
+        // Whole pixels, or the picture would be resampled again.
+        let snap = |v: f32| (v * self.k).round() / self.k;
+        let (w, h) = (self.preview.w as f32 / self.k, self.preview.h as f32 / self.k);
+        let row = if self.hangs { 12.0 + h + 12.0 } else { self.height - 12.0 - BUTTON };
+        let b = r(snap((SIZE.0 - w) / 2.0), snap(row - 12.0 - h), w, h);
+        d.shadow(b, 1.0, 0.3);
+        d.image(&self.preview, b, None, true);
+        hits.push((b, Hit::LongAuto));
+
+        let hint = if hover != Some(Hit::LongAuto) {
+            self.msg
+        } else if self.auto.is_some() {
+            Some(("点击停止", false))
+        } else {
+            self.msg.filter(|m| m.1).or(Some(("点击预览自动滚动", false)))
+        };
+        if let Some((text, err)) = hint {
+            let w = cx.gfx.text_width(text, ty(12.0)) + 20.0;
+            let y = if self.hangs {
+                (row + BUTTON + 8.0).min(self.height - 30.0)
+            } else {
+                (b.y - 34.0).max(4.0)
+            };
+            let pill = r((SIZE.0 - w) / 2.0, y, w, 26.0);
+            d.round(pill, 7.0, 0x1E1E1D, 0.94);
+            d.text(text, pill, ty(12.0).center(), if err { 0xFF8A7A } else { WHITE }, 1.0);
+        }
+
+        let gap = 12.0;
+        let mut x = (SIZE.0 - 3.0 * BUTTON - 2.0 * gap) / 2.0;
+        for (hit, icon) in
+            [(Hit::LongEdit, icons::PENCIL), (Hit::LongCancel, icons::CLOSE), (Hit::LongDone, icons::CHECK)]
+        {
+            let b = r(x, row, BUTTON, BUTTON);
+            let (main, hot) = (hit == Hit::LongDone, hover == Some(hit));
+            d.shadow(b, 10.0, 0.2);
+            let fill = match (main, hot) {
+                (true, false) => ACCENT,
+                (true, true) => 0xC84D36,
+                _ => bg,
+            };
+            d.round(b, 10.0, fill, 1.0);
+            if hot && !main {
+                d.round(b, 10.0, fg, 0.1);
+            }
+            d.icon(icon, b.inset(10.5), if main { WHITE } else { fg }, 0.95, 1.8);
+            hits.push((b, hit));
+            x += BUTTON + gap;
+        }
     }
 }

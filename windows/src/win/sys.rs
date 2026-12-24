@@ -74,6 +74,35 @@ pub fn scale_at(hwnd: HWND) -> f32 {
     unsafe { GetDpiForWindow(hwnd).max(96) as f32 / 96.0 }
 }
 
+/// Shows an image with premultiplied alpha as the whole content of a layered
+/// window. Fully transparent pixels let the mouse through.
+pub fn show_layer(hwnd: HWND, img: &Image) {
+    unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bi = BITMAPINFO { bmiHeader: dib_header(img.w as i32, -(img.h as i32)), ..Default::default() };
+        let mut bits = std::ptr::null_mut();
+        if let Ok(bmp) = CreateDIBSection(Some(mem), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            std::ptr::copy_nonoverlapping(img.bgra.as_ptr(), bits as *mut u8, img.bgra.len());
+            let old = SelectObject(mem, bmp.into());
+            let size = SIZE { cx: img.w as i32, cy: img.h as i32 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = UpdateLayeredWindow(
+                hwnd, None, None, Some(&size), Some(mem), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA,
+            );
+            SelectObject(mem, old);
+            let _ = DeleteObject(bmp.into());
+        }
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+    }
+}
+
 /// Turns the mouse wheel; negative notches scroll down.
 pub fn wheel(notches: i32) {
     let mi = MOUSEINPUT { mouseData: (notches * WHEEL_DELTA as i32) as u32, dwFlags: MOUSEEVENTF_WHEEL, ..Default::default() };

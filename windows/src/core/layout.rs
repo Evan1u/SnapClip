@@ -29,19 +29,26 @@ pub fn badge(selection: R, screen: R, w: f32, h: f32) -> R {
     r(selection.x, y, w, h).shifted_into(screen.inset(2.0))
 }
 
-/// To the right of the area if there is room, else to the left, else inside
-/// its right edge. The flag tells whether it covers part of the area.
-pub fn beside(area: R, screen: R, w: f32, h: f32, gap: f32) -> (R, bool) {
-    let x = if area.right() + gap + w <= screen.right() {
-        area.right() + gap
+/// Finds a free spot next to the area: right, left, or the larger of above
+/// and below. There the height shrinks to what is there, down to `min_h`. Without
+/// any room it goes inside the lower right corner, and the flag is set.
+pub fn beside(area: R, screen: R, w: f32, h: f32, min_h: f32, gap: f32) -> (R, bool) {
+    let side = |x: f32| r(x, area.bottom() - h, w, h).shifted_into(screen);
+    let (above, below) = (area.y - gap - screen.y, screen.bottom() - area.bottom() - gap);
+    let stacked = |y: f32, h: f32| r(area.right() - w, y, w, h).shifted_into(screen);
+    let (b, inside) = if area.right() + gap + w <= screen.right() {
+        (side(area.right() + gap), false)
     } else if area.x - gap - w >= screen.x {
-        area.x - gap - w
+        (side(area.x - gap - w), false)
+    } else if above >= min_h && above >= below {
+        let h = h.min(above);
+        (stacked(area.y - gap - h, h), false)
+    } else if below >= min_h {
+        (stacked(area.bottom() + gap, h.min(below)), false)
     } else {
-        area.right() - gap - w
+        (side(area.right() - gap - w), true)
     };
-    let b = r(x, area.y, w, h).shifted_into(screen);
-    let b = r(b.x.round(), b.y.round(), b.w.round(), b.h.round());
-    (b, b.intersect(area).is_some())
+    (r(b.x.round(), b.y.round(), b.w.floor(), b.h.floor()), inside)
 }
 
 #[cfg(test)]
@@ -57,11 +64,17 @@ mod tests {
     }
 
     #[test]
-    fn beside_avoids_the_area() {
-        let at = |a: R| beside(a, S, 200.0, 300.0, 10.0);
-        assert_eq!(at(r(100.0, 50.0, 800.0, 600.0)), (r(910.0, 50.0, 200.0, 300.0), false));
-        assert_eq!(at(r(900.0, 900.0, 1000.0, 100.0)), (r(690.0, 780.0, 200.0, 300.0), false));
-        assert_eq!(at(S), (r(1710.0, 0.0, 200.0, 300.0), true));
+    fn beside_finds_the_free_side() {
+        let at = |a: R| beside(a, S, 200.0, 400.0, 150.0, 10.0);
+        // Right, then left, lined up with the lower edge.
+        assert_eq!(at(r(100.0, 50.0, 800.0, 600.0)), (r(910.0, 250.0, 200.0, 400.0), false));
+        assert_eq!(at(r(900.0, 50.0, 1000.0, 600.0)), (r(690.0, 250.0, 200.0, 400.0), false));
+        // Short areas near the top push it down onto the screen.
+        assert_eq!(at(r(100.0, 0.0, 800.0, 100.0)), (r(910.0, 0.0, 200.0, 400.0), false));
+        // Full width: above or below, whichever has more room.
+        assert_eq!(at(r(0.0, 300.0, 1920.0, 700.0)), (r(1720.0, 0.0, 200.0, 290.0), false));
+        assert_eq!(at(r(0.0, 100.0, 1920.0, 300.0)), (r(1720.0, 410.0, 200.0, 400.0), false));
+        assert_eq!(at(S), (r(1710.0, 680.0, 200.0, 400.0), true));
     }
 
     #[test]
