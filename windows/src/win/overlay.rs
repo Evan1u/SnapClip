@@ -618,28 +618,39 @@ fn composition(hwnd: HWND) -> String {
     }
 }
 
-const TOOLS: [(Tool, &str, &str); 10] = [
-    (Tool::Select, icons::CURSOR, "选择"),
-    (Tool::Rect, icons::RECT, "矩形（Shift 正方形）"),
-    (Tool::Ellipse, icons::ELLIPSE, "椭圆（Shift 正圆）"),
-    (Tool::Line, icons::LINE, "直线（Shift 对齐 45°）"),
-    (Tool::Arrow, icons::ARROW, "箭头（Shift 对齐 45°）"),
-    (Tool::Text, icons::TEXT, "文字"),
-    (Tool::Mosaic, "", "涂黑 / 马赛克"),
-    (Tool::Crop, icons::CROP, "裁剪"),
-    (Tool::Ocr, icons::OCR, "文字识别"),
-    (Tool::Qr, icons::QR, "二维码识别"),
+type Item = (Btn, &'static str, &'static str);
+/// Editing the picture, other things to do with it, finishing.
+const GROUPS: [&[Item]; 3] = [
+    &[
+        (Btn::Tool(Tool::Select), icons::CURSOR, "选择"),
+        (Btn::Tool(Tool::Rect), icons::RECT, "矩形（Shift 正方形）"),
+        (Btn::Tool(Tool::Ellipse), icons::ELLIPSE, "椭圆（Shift 正圆）"),
+        (Btn::Tool(Tool::Line), icons::LINE, "直线（Shift 对齐 45°）"),
+        (Btn::Tool(Tool::Arrow), icons::ARROW, "箭头（Shift 对齐 45°）"),
+        (Btn::Tool(Tool::Text), icons::TEXT, "文字"),
+        (Btn::Tool(Tool::Mosaic), icons::MOSAIC, "涂黑 / 马赛克"),
+        (Btn::Tool(Tool::Crop), icons::CROP, "裁剪"),
+    ],
+    &[
+        (Btn::Tool(Tool::Ocr), icons::OCR, "文字识别"),
+        (Btn::Tool(Tool::Qr), icons::QR, "二维码识别"),
+        (Btn::Long, icons::LONG, "长截图（L）"),
+        (Btn::Pin, icons::PIN, "贴在屏幕上（P）"),
+    ],
+    &[
+        (Btn::Undo, icons::UNDO, "撤销（Ctrl+Z，重做 Ctrl+Y）"),
+        (Btn::Save, icons::SAVE, "保存到桌面（Ctrl+S）"),
+        (Btn::Cancel, icons::CLOSE, "取消（Esc）"),
+        (Btn::Confirm, icons::CHECK, "完成并复制（双击或回车）"),
+    ],
 ];
-const ACTIONS: [(Btn, &str, &str); 6] = [
-    (Btn::Undo, icons::UNDO, "撤销（Ctrl+Z，重做 Ctrl+Y）"),
-    (Btn::Long, icons::LONG, "长截图（L）"),
-    (Btn::Pin, icons::PIN, "贴在屏幕上（P）"),
-    (Btn::Save, icons::SAVE, "保存到桌面（Ctrl+S）"),
-    (Btn::Cancel, icons::CLOSE, "取消（Esc）"),
-    (Btn::Confirm, icons::CHECK, "完成并复制（双击或回车）"),
-];
-const BAR_W: f32 = 675.0;
-const BAR_H: f32 = 56.0;
+const BUTTON: f32 = 36.0;
+const GAP: f32 = 4.0;
+/// Extra room between groups, with a line in the middle.
+const SPLIT: f32 = 13.0;
+const BAR_PAD: f32 = 8.0;
+const BAR_W: f32 = 2.0 * BAR_PAD + 16.0 * (BUTTON + GAP) - GAP + 2.0 * SPLIT;
+const BAR_H: f32 = BUTTON + 2.0 * BAR_PAD;
 
 const NO_LONG: &str = "长截图要在标注之前开始，历史图片不支持";
 
@@ -1392,51 +1403,38 @@ impl Edit {
         plate(bar);
         self.hits.push((bar, Btn::Bar));
         let mut tip: Option<(R, &str)> = None;
-        let mut x = bar.x + 10.0;
-        for (tool, icon, name) in TOOLS {
-            let b = r(x, bar.y + 6.0, 38.0, 44.0);
-            let btn = Btn::Tool(tool);
-            let on = self.ed.tool == tool;
-            let hot = self.hover == Some(btn);
-            if on || hot {
-                d.round(b, 8.0, if on { ACCENT } else { fg }, if on { 0.18 } else { 0.07 });
+        let mut x = bar.x + BAR_PAD;
+        for (i, group) in GROUPS.iter().enumerate() {
+            if i > 0 {
+                d.rect(r(x + (SPLIT - GAP - 1.0) / 2.0, bar.center().y - 10.0, 1.0, 20.0), edge, 0.14);
+                x += SPLIT;
             }
-            let ink = if on { (ACCENT, 1.0) } else { (fg, 0.68) };
-            let c = b.center();
-            if tool == Tool::Mosaic {
-                for i in 0..9 {
-                    let (gx, gy) = ((i % 3) as f32, (i / 3) as f32);
-                    d.round(r(c.x - 8.0 + gx * 5.7, c.y - 8.0 + gy * 5.7, 4.6, 4.6), 1.0, ink.0, ink.1);
+            for &(btn, icon, name) in *group {
+                let b = r(x, bar.y + BAR_PAD, BUTTON, BUTTON);
+                let on = btn == Btn::Tool(self.ed.tool);
+                let usable = self.enabled(btn);
+                let hot = self.hover == Some(btn) && usable;
+                let main = btn == Btn::Confirm;
+                if main {
+                    d.round(b, 8.0, if hot { 0xC84D36 } else { ACCENT }, 1.0);
+                } else if on {
+                    d.round(b, 8.0, ACCENT, 0.16);
+                } else if hot {
+                    d.round(b, 8.0, fg, 0.07);
                 }
-            } else {
-                d.icon(icon, r(c.x - 10.0, c.y - 10.0, 20.0, 20.0), ink.0, ink.1, 1.7);
+                let (ink, alpha) = match () {
+                    _ if main => (WHITE, 1.0),
+                    _ if on => (ACCENT, 1.0),
+                    _ if usable => (fg, 0.8),
+                    _ => (fg, 0.28),
+                };
+                d.icon(icon, b.inset(8.0), ink, alpha, 1.6);
+                if self.hover == Some(btn) {
+                    tip = Some((b, if btn == Btn::Long && !usable { NO_LONG } else { name }));
+                }
+                self.hits.push((b, btn));
+                x += BUTTON + GAP;
             }
-            if hot {
-                tip = Some((b, name));
-            }
-            self.hits.push((b, btn));
-            x += 42.0;
-        }
-        d.rect(r(x + 3.0, bar.y + 16.0, 1.0, 24.0), edge, 0.12);
-        x += 11.0;
-        for (btn, icon, name) in ACTIONS {
-            let b = r(x, bar.y + 11.0, 34.0, 34.0);
-            let on = self.enabled(btn);
-            let hot = self.hover == Some(btn) && on;
-            let main = btn == Btn::Confirm;
-            if main {
-                d.round(b, 8.0, if hot { 0xC84D36 } else { ACCENT }, 1.0);
-            } else if hot {
-                d.round(b, 8.0, fg, 0.08);
-            }
-            let c = b.center();
-            let (ink, alpha) = if main { (WHITE, 1.0) } else { (fg, if on { 0.85 } else { 0.28 }) };
-            d.icon(icon, r(c.x - 9.5, c.y - 9.5, 19.0, 19.0), ink, alpha, 1.8);
-            if self.hover == Some(btn) {
-                tip = Some((b, if btn == Btn::Long && !on { NO_LONG } else { name }));
-            }
-            self.hits.push((b, btn));
-            x += 38.0;
         }
 
         let mut anchor = bar;

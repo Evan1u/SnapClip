@@ -269,8 +269,10 @@ impl Shots {
     }
 }
 
+/// Button number `i` of the toolbar: 8 for editing, 4 others, 4 to finish.
 fn tool(bar: R, i: usize) -> P {
-    p(bar.x + 10.0 + 42.0 * i as f32 + 19.0, bar.y + 28.0)
+    let splits = (i >= 8) as u8 + (i >= 12) as u8;
+    p(bar.x + 26.0 + 40.0 * i as f32 + 13.0 * splits as f32, bar.y + 26.0)
 }
 
 /// A page with text and a QR code, so that recognition has something to find.
@@ -361,7 +363,7 @@ fn whole_workflow() {
     mouse(MOUSE_EVENT_FLAGS(0), p(sel.right(), sel.bottom()));
     shots.take("02-selecting");
     mouse(MOUSEEVENTF_LEFTUP, p(sel.right(), sel.bottom()));
-    let bar = layout::toolbar(sel, screen, 675.0, 56.0);
+    let bar = layout::toolbar(sel, screen, 678.0, 52.0);
     hover(tool(bar, 6));
     shots.take("03-editor");
 
@@ -457,7 +459,7 @@ fn whole_workflow() {
         sw as f32 * z,
         sh as f32 * z,
     );
-    let bar = layout::toolbar(img, screen, 675.0, 56.0);
+    let bar = layout::toolbar(img, screen, 678.0, 52.0);
     click(tool(bar, 7));
     drag(p(img.right(), img.bottom()), p(img.x + 400.0 * z, img.y + 300.0 * z));
     shots.take("14-history-crop");
@@ -609,7 +611,13 @@ fn whole_workflow() {
     shots.take("23-pin-zoomed");
     chord(&[VK_CONTROL, VK_C]);
     wait("pin copied at full size", || clipboard_image().is_some_and(|i| (i.w, i.h) == (300, 200)));
-    chord(&[VK_ESCAPE]);
+    // The cross closes on release, unless the mouse has left it by then.
+    let cross = p(big.x + 14.0, big.y + 14.0);
+    drag(cross, big.center());
+    assert_eq!(pin().unwrap().1, big, "dragging from the cross does nothing");
+    hover(cross);
+    shots.take("23-pin-close");
+    click(cross);
     wait("pin to close", || pin().is_none());
 
     // 13. A tall history item opens at a readable size and scrolls.
@@ -631,6 +639,16 @@ fn whole_workflow() {
     assert!(at_top != below, "the editor scrolls");
     chord(&[VK_ESCAPE]);
     wait("cancel", || overlay().is_none());
+    // Escape closes a pin too.
+    chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+    wait("overlay", || overlay().is_some());
+    pump(300);
+    drag(p(100.0, 100.0), p(400.0, 300.0));
+    chord(&[VK_P]);
+    wait("pin", || pin().is_some());
+    pump(300);
+    chord(&[VK_ESCAPE]);
+    wait("pin to close by key", || pin().is_none());
 
     // 14. Settings.
     assert!(Command::new(EXE).status().unwrap().success());
