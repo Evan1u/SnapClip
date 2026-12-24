@@ -182,6 +182,15 @@ final class LongCaptureTests: XCTestCase {
       scrollView.reflectScrolledClipView(scrollView.contentView)
       window.displayIfNeeded()
       try await Task.sleep(for: .milliseconds(80))
+      if [180, 210, 240, 270, 300, 330, 600].contains(offset) {
+        let screens = try await SCKDisplaySnapshotter().captureFrozenScreens()
+        let display = try XCTUnwrap(screens.first { $0.displayID == displayID })
+        let shot = try CaptureGeometry.croppedCGImage(
+          display.image,
+          displayRect: window.frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY))
+        try attach(
+          CaptureImage(cgImage: shot, pointScale: 1).pngData(), name: "live-\(Int(offset))")
+      }
     }
     try await Task.sleep(for: .milliseconds(500))
 
