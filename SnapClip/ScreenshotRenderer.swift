@@ -159,6 +159,23 @@ struct ScreenshotRenderer: ScreenshotRendering {
       }
     }
 
+    let highlights = annotations.compactMap { annotation -> HighlightAnnotation? in
+      if case .highlight(let value) = annotation { return value }
+      return nil
+    }
+    HighlightGeometry.drawMask(
+      over: outputRect,
+      openings: highlights.map {
+        .init(
+          rect: modelRect($0.rect),
+          shape: $0.style.shape,
+          maximumCornerRadius: $0.style.maximumCornerRadiusInPixels
+        )
+      },
+      opacity: highlights.last?.style.opacity ?? 0,
+      in: context
+    )
+
     for annotation in annotations {
       switch annotation {
       case .rectangle(let value):
@@ -199,7 +216,14 @@ struct ScreenshotRenderer: ScreenshotRendering {
           context: context,
           mappedFrame: modelRect(value.frame)
         )
-      case .mosaic:
+      case .brush(let value):
+        BrushGeometry.draw(
+          points: value.points.map(modelPoint),
+          width: value.style.renderedLineWidthInPixels,
+          color: cgColor(value.style.color),
+          in: context
+        )
+      case .mosaic, .highlight:
         break
       }
     }

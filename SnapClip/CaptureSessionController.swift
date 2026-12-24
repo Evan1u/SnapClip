@@ -44,6 +44,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     case preparingImage
     case editing
     case cropping
+    case scrolling
     case finished
   }
 
@@ -70,6 +71,8 @@ final class CaptureSessionController: InPlaceCapturePresenting {
   private var inputMonitor: Any?
   private var frozenScreens: [FrozenDisplaySnapshot] = []
   private var sessionUUID = UUID()
+  private var longCapture: LongCaptureController?
+  private var previousApplication: NSRunningApplication?
 
   weak var sessionDelegate: EditorSessionDelegate?
 
@@ -81,7 +84,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     switch phase {
     case .idle, .finished:
       return false
-    case .snapshotting, .selecting, .preparingImage, .editing, .cropping:
+    case .snapshotting, .selecting, .preparingImage, .editing, .cropping, .scrolling:
       return true
     }
   }
@@ -95,6 +98,8 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     }
     phase = .snapshotting
     sessionUUID = UUID()
+    let frontmost = NSWorkspace.shared.frontmostApplication
+    previousApplication = frontmost?.processIdentifier == getpid() ? nil : frontmost
 
     let screens: [FrozenDisplaySnapshot]
     do {
@@ -186,6 +191,10 @@ final class CaptureSessionController: InPlaceCapturePresenting {
   }
 
   func discardActiveSession() {
+    if let longCapture {
+      longCapture.cancel()
+      return
+    }
     if let continuation = selectionContinuation {
       self.selectionContinuation = nil
       continuation.resume(returning: .cancelled(.escape))
@@ -283,6 +292,12 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       if event.type == .keyDown, self.phase == .editing,
         self.panels.contains(where: { eventWindow.isSameOrDescendant(of: $0) }),
         self.editorPresentation?.core.handleUndoShortcut(event) == true
+      {
+        return nil
+      }
+      if event.type == .keyDown, self.phase == .editing,
+        self.panels.contains(where: { $0 === eventWindow }),
+        self.editorPresentation?.core.handleToolbarShortcut(event) == true
       {
         return nil
       }
@@ -462,6 +477,16 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     core.onCropStart = { [weak self] in
       self?.startCropResize() ?? false
     }
+    core.onLongCaptureStart = { [weak self] in
+      self?.startLongCapture()
+    }
+    core.pinFrameProvider = { [weak self] in
+      let rect = self?.editorPresentation?.editorRect ?? editorRect
+      return rect.offsetBy(
+        dx: display.frameInAppKitPoints.minX,
+        dy: display.frameInAppKitPoints.minY
+      )
+    }
 
     let host: InPlaceEditorOverlayView
     do {
@@ -472,6 +497,12 @@ final class CaptureSessionController: InPlaceCapturePresenting {
         },
         onUndo: { [weak core] in
           core?.canvas.undo()
+        },
+        onLongCapture: { [weak core] in
+          core?.startLongCapture()
+        },
+        onPin: { [weak core] in
+          core?.pin()
         },
         onSaveToDesktop: { [weak core] in
           core?.saveToDesktop()
@@ -697,6 +728,67 @@ final class CaptureSessionController: InPlaceCapturePresenting {
         true
       )
     }
+  }
+
+  // MARK: Long capture
+
+  /// Swaps the frozen editor for a live view of the same region.
+  private func startLongCapture() {
+    guard
+      phase == .editing,
+      let presentation = editorPresentation,
+      let display = frozenScreens.first(where: { $0.displayID == presentation.displayID })
+    else {
+      return
+    }
+    let region = LongCaptureRegion(
+      displayID: display.displayID,
+      displayFrame: display.frameInAppKitPoints,
+      rect: presentation.editorRect,
+      pointScale: display.image.pointScale
+    )
+    // Not a cancellation: the session goes on without the editor.
+    presentation.core.shutdown()
+    finishEditing()
+    phase = .scrolling
+
+    let capturedAt = Date()
+    let controller = LongCaptureController(
+      region: region,
+      deliver: { [weak self] data, destination in
+        guard let delegate = self?.sessionDelegate else {
+          return .rejected(message: "无法提交截图。")
+        }
+        switch destination {
+        case .editor:
+          return delegate.editorDidRequestWindow(pngData: data, capturedAt: capturedAt)
+        case .clipboard:
+          return delegate.editorDidRequestCommit(
+            EditorOutput(
+              target: .newCapture(capturedAt: capturedAt),
+              pngData: data,
+              contentChanged: true,
+              ocrCache: .clear
+            )
+          )
+        }
+      },
+      onClose: { [weak self] isFinished in
+        guard let self else { return }
+        longCapture = nil
+        phase = .idle
+        if !isFinished {
+          sessionDelegate?.editorDidCancelSession()
+        }
+      }
+    )
+    longCapture = controller
+    // Give the page its focus back so it scrolls and looks as usual.
+    if let previousApplication {
+      NSApp.yieldActivation(to: previousApplication)
+      previousApplication.activate()
+    }
+    controller.start()
   }
 
   // MARK: Teardown

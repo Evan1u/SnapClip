@@ -168,6 +168,18 @@ struct MenuBarContentView: View {
 
       Spacer()
 
+      if model.pinCount > 0 {
+        Button {
+          model.closeAllPins()
+        } label: {
+          Label("关闭全部贴图（\(model.pinCount)）", systemImage: "pin.slash")
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+        }
+
+        Spacer()
+      }
+
       Button {
         NSApp.terminate(nil)
       } label: {
@@ -300,7 +312,7 @@ private struct UpdateBanner: View {
       PermissionBanner(
         message: updater.isInstalling
           ? "正在更新到 v\(version)，完成后会自动重新打开。"
-          : "新版本 v\(version) 可用。更新会重启 SnapClip 并清空最近截图。",
+          : "新版本 v\(version) 可用。更新会重启 SnapClip，清空最近截图并关闭贴图。",
         primaryTitle: updater.isInstalling ? "正在更新…" : "更新并重启",
         primaryAction: updater.installNow
       )
@@ -377,6 +389,19 @@ private struct HistoryItemView: View {
           Text(timeText)
             .font(SnapClipDesign.caption)
             .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
+
+          Button {
+            model.pin(item)
+          } label: {
+            Image(systemName: "pin")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(SnapClipDesign.accent)
+              .frame(width: 22, height: 18)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help("贴图：把截图钉在屏幕最前面")
+          .accessibilityLabel("把 \(timeText) 的截图贴到屏幕上")
         }
 
         HStack(spacing: SnapClipDesign.spaceXS) {

@@ -1,11 +1,12 @@
-name: macOS
+# The app itself is built and tested in mac.yml.
+name: Updater script
 
 on:
   push:
     branches: [main]
-    paths-ignore: ["windows/**", "docs/**", "**.md"]
+    paths: ["scripts/**", ".github/workflows/macos.yml"]
   pull_request:
-    paths-ignore: ["windows/**", "docs/**", "**.md"]
+    paths: ["scripts/**", ".github/workflows/macos.yml"]
   workflow_dispatch:
 
 permissions:
@@ -18,15 +19,8 @@ concurrency:
 jobs:
   test:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Updater script tests
         run: ./scripts/test-update-snapclip.sh
-      - name: Build and unit tests
-        run: |
-          set -o pipefail
-          xcodebuild test -project SnapClip.xcodeproj -scheme SnapClip \
-            -destination 'platform=macOS,arch=arm64' \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
-            | grep -E 'error:|warning: .*\.swift|Test Case.*(failed|skipped)|Executed|\*\* '

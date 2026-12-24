@@ -65,3 +65,33 @@ enum EditorOverlayLayout {
     return CGRect(x: centerX, y: y, width: width, height: height)
   }
 }
+
+/// Long screenshots shrunk to fit a window become an unreadable strip, so the
+/// editor window shows them at a readable width and scrolls instead.
+enum EditorTallImageLayout {
+  /// Extra room so the floating toolbar never hides the end of the image.
+  static let bottomPadding: CGFloat = 84
+
+  static func isTall(pixelSize: CGSize, viewport: CGSize) -> Bool {
+    guard pixelSize.width > 0, pixelSize.height > 0, viewport.height > 0 else {
+      return false
+    }
+    let fittedWidth = pixelSize.width * viewport.height / pixelSize.height
+    return pixelSize.height >= pixelSize.width * 2.5
+      && fittedWidth < min(viewport.width * 0.45, pixelSize.width)
+  }
+
+  /// View points per image pixel.
+  static func displayScale(
+    pixelWidth: CGFloat,
+    viewportWidth: CGFloat,
+    backingScale: CGFloat
+  ) -> CGFloat {
+    guard pixelWidth > 0 else { return 1 }
+    return min(1 / max(backingScale, 1), viewportWidth / pixelWidth)
+  }
+
+  static func maximumOffset(displayHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
+    max(displayHeight + bottomPadding - viewportHeight, 0)
+  }
+}

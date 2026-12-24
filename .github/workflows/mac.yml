@@ -1,0 +1,56 @@
+name: Mac
+
+on:
+  push:
+    branches: [main]
+    paths: ["SnapClip/**", "SnapClipTests/**", "SnapClip.xcodeproj/**", ".github/workflows/mac.yml"]
+  pull_request:
+    paths: ["SnapClip/**", "SnapClipTests/**", "SnapClip.xcodeproj/**", ".github/workflows/mac.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          xcodebuild -version
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project SnapClip.xcodeproj -scheme SnapClip \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath build -configuration Release \
+            ENABLE_TESTABILITY=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            | tee build.log | grep -E "error|warning: |BUILD" || true
+          grep -q "TEST BUILD SUCCEEDED" build.log
+      # Lets the long screenshot test record this throwaway machine's screen.
+      - name: Allow screen recording
+        continue-on-error: true
+        run: |
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+            "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags) VALUES ('kTCCServiceScreenCapture', 'com.local.SnapClip', 0, 2, 4, 1, 0);"
+      - name: Test
+        env:
+          TEST_RUNNER_SNAPCLIP_SHOT_DIR: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project SnapClip.xcodeproj -scheme SnapClip \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath build -configuration Release \
+            | grep -vE "passed \(|started\.$"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-screenshots
+          path: ${{ runner.temp }}/shots

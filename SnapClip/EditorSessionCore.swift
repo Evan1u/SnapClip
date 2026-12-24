@@ -25,6 +25,11 @@ protocol EditorSessionDelegate: AnyObject {
   func editorDidBeginSession()
   func editorDidCancelSession()
   func editorDidRequestCommit(_ output: EditorOutput) -> EditorCommitResult
+  /// Keeps the image and floats it on screen without touching the clipboard.
+  /// `frame` is in AppKit screen points, nil when it has no place on screen.
+  func editorDidRequestPin(_ output: EditorOutput, frame: CGRect?) -> EditorCommitResult
+  /// Keeps the image and opens it in the editor window, clipboard untouched.
+  func editorDidRequestWindow(pngData: Data, capturedAt: Date) -> EditorCommitResult
 }
 
 @MainActor
@@ -79,6 +84,10 @@ final class EditorSessionCore {
   var forcesPanelOnTop = false
   /// When set and non-nil, the overlay host takes over crop interactions.
   var onCropStart: (() -> Bool)?
+  /// Set by hosts whose image still matches a live region of the screen.
+  var onLongCaptureStart: (() -> Void)?
+  /// Where the edited image sits on screen, for pinning it in place.
+  var pinFrameProvider: (() -> CGRect)?
 
   init(
     canvas: EditorCanvasView,
@@ -105,6 +114,10 @@ final class EditorSessionCore {
     }
     canvas.onCanvasDoubleClick = { [weak self] in
       self?.handleCanvasDoubleClick()
+    }
+    canvas.onHighlightCreated = { [weak self] in
+      // The slider belongs right after drawing, when the effect is visible.
+      self?.toolbarModel.styleMenuPresentedTool = .selection
     }
     canvas.onQRCodeSelected = { [weak self] result, anchorRect in
       self?.presentQRCodeActions(for: result, anchorRect: anchorRect)
@@ -236,6 +249,26 @@ final class EditorSessionCore {
     return canvas.performUndoShortcut(shortcut)
   }
 
+  /// Single-letter shortcuts for the toolbar: L long capture, P pin.
+  func handleToolbarShortcut(_ event: NSEvent) -> Bool {
+    guard
+      session != nil,
+      !canvas.isInlineTextEditing,
+      event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty
+    else {
+      return false
+    }
+    switch event.charactersIgnoringModifiers?.lowercased() {
+    case "l" where onLongCaptureStart != nil:
+      startLongCapture()
+    case "p":
+      pin()
+    default:
+      return false
+    }
+    return true
+  }
+
   // MARK: Toolbar state
 
   func handleRightClick() {
@@ -268,13 +301,20 @@ final class EditorSessionCore {
 
   func updateToolbar() {
     let state = canvas.snapshotInteractionState()
-    let selectedIsText: Bool
-    if let id = state.selectedObjectID,
-      case .text? = state.annotation(withID: id)
-    {
+    var selectedIsText = false
+    var selectedIsHighlight = false
+    var highlight = styleStore.highlightDefaults
+    switch state.selectedObjectID.flatMap(state.annotation(withID:)) {
+    case .text:
       selectedIsText = true
-    } else {
-      selectedIsText = false
+    case .highlight(let value):
+      selectedIsHighlight = true
+      highlight.shape = value.style.shape
+    default:
+      break
+    }
+    if let existing = state.highlights.last {
+      highlight.opacity = existing.style.opacity
     }
     toolbarModel.model = EditorToolbarModel(
       tool: state.activeTool,
@@ -282,6 +322,8 @@ final class EditorSessionCore {
       isFrozen: renderTask != nil,
       isSaving: false,
       hasCropDraft: state.isCropModeActive,
+      showsLongCapture: onLongCaptureStart != nil,
+      canLongCapture: state.annotations.isEmpty && !canvas.isInlineTextEditing,
       strokeWidth: styleStore.strokeDefaults.nominalLineWidth,
       strokeColor: styleStore.strokeDefaults.color,
       mosaicWidth: styleStore.mosaicDefaults.nominalBrushWidth,
@@ -292,7 +334,10 @@ final class EditorSessionCore {
       textColor: styleStore.textDefaults.color,
       isOCRWorking: isOCRWorking,
       isQRCodeWorking: isQRCodeWorking,
-      selectionIsText: selectedIsText
+      selectionIsText: selectedIsText,
+      highlightShape: highlight.shape,
+      highlightOpacity: highlight.opacity,
+      selectionIsHighlight: selectedIsHighlight
     )
   }
 
@@ -310,6 +355,14 @@ final class EditorSessionCore {
     case .mosaicMode(let mode):
       styleStore.setMosaicMode(mode)
       canvas.refreshMosaicCursor()
+    case .highlightShape(let shape):
+      styleStore.setHighlightShape(shape)
+      canvas.updateSelectedHighlightShape(shape)
+    case .highlightOpacity(let opacity):
+      styleStore.setHighlightOpacity(opacity)
+      canvas.previewHighlightOpacity(opacity)
+    case .endHighlightOpacityChange:
+      canvas.commitHighlightOpacity()
     case .textFont(let design):
       styleStore.setTextFontDesign(design)
       canvas.updateSelectedTextStyle(
@@ -371,7 +424,7 @@ final class EditorSessionCore {
     case .selection:
       toolbarModel.styleMenuPresentedTool =
         canvas.snapshotInteractionState().selectedObjectID != nil ? .selection : nil
-    case .rectangle, .ellipse, .line, .arrow, .text, .mosaic, .ocr:
+    case .rectangle, .ellipse, .line, .arrow, .brush, .text, .mosaic, .highlight, .ocr:
       toolbarModel.styleMenuPresentedTool = tool
     case .crop, .qrCode:
       toolbarModel.styleMenuPresentedTool = nil
@@ -649,8 +702,33 @@ final class EditorSessionCore {
     }
   }
 
+  func startLongCapture() {
+    guard session != nil, renderTask == nil else { return }
+    let state = canvas.snapshotInteractionState()
+    guard state.annotations.isEmpty, !canvas.isInlineTextEditing else {
+      showStatus("已有标注，不能再截长图。请先撤销标注。", isError: true)
+      return
+    }
+    onLongCaptureStart?()
+  }
+
   func confirm() {
-    guard let session else { return }
+    submit { delegate, output in
+      delegate.editorDidRequestCommit(output)
+    }
+  }
+
+  func pin() {
+    let frame = pinFrameProvider?()
+    submit { delegate, output in
+      delegate.editorDidRequestPin(output, frame: frame)
+    }
+  }
+
+  private func submit(
+    _ deliver: @escaping (EditorSessionDelegate, EditorOutput) -> EditorCommitResult
+  ) {
+    guard let session, renderTask == nil else { return }
     if canvas.snapshotInteractionState().activeTool == .qrCode {
       invalidateQRCodeRequest()
       canvas.setActiveTool(.selection)
@@ -691,10 +769,11 @@ final class EditorSessionCore {
           contentChanged: contentChanged,
           ocrCache: ocrCache
         )
-        guard let result = self.sessionDelegate?.editorDidRequestCommit(output) else {
+        guard let delegate = self.sessionDelegate else {
           self.showStatus("无法提交截图。", isError: true)
           return
         }
+        let result = deliver(delegate, output)
         if result == .accepted {
           self.discard()
           self.onRequestClose?()

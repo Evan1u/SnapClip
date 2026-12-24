@@ -249,7 +249,7 @@ private struct UpdateSettingsSection: View {
     SettingsSection(title: "更新", systemImage: "arrow.down.circle") {
       ToggleRow(
         title: "自动更新",
-        subtitle: "定期检查 GitHub 上的新版本，在没有截图记录且空闲时自动安装。",
+        subtitle: "定期检查 GitHub 上的新版本，在没有截图记录和贴图且空闲时自动安装。",
         isOn: Binding(
           get: { updater.automaticUpdatesEnabled },
           set: { updater.setAutomaticUpdates($0) }

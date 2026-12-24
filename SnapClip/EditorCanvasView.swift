@@ -88,10 +88,22 @@ final class EditorCanvasView: NSView {
   /// 1pt breathing room; the in-place overlay sets zero for exact mapping.
   var viewportEdgeInsets = NSEdgeInsets(top: 1, left: 1, bottom: 1, right: 1)
 
+  /// Shows very tall images at a readable width with vertical scrolling.
+  var scrollsTallImages = false
+  private var scrollOffset: CGFloat = 0
+  private var isScrolling: Bool {
+    scrollsTallImages && EditorTallImageLayout.isTall(
+      pixelSize: visibleModelRect.size,
+      viewport: insetBounds.size
+    )
+  }
+
   var onStateChanged: (() -> Void)?
   var onCanvasInteraction: (() -> Void)?
   var onRequestFirstResponder: ((NSTextView) -> Void)?
   var onCanvasDoubleClick: (() -> Void)?
+  /// A highlight was just drawn and is selected.
+  var onHighlightCreated: (() -> Void)?
   var onQRCodeSelected: ((QRCodeResult, CGRect) -> Void)?
   var onQRCodeBackgroundClick: (() -> Void)?
   var onQRCodeExitRequest: (() -> Void)?
@@ -201,6 +213,7 @@ final class EditorCanvasView: NSView {
       hints: nil
     )
     mosaicPreviewCache.removeAll()
+    scrollOffset = 0
     needsDisplay = true
   }
 
@@ -388,6 +401,23 @@ final class EditorCanvasView: NSView {
     }
   }
 
+  func updateSelectedHighlightShape(_ shape: HighlightShape) {
+    if interactionState.updateSelectedHighlightShape(shape) {
+      needsDisplay = true
+      onStateChanged?()
+    }
+  }
+
+  func previewHighlightOpacity(_ opacity: Double) {
+    interactionState.previewHighlightOpacity(opacity)
+    needsDisplay = true
+  }
+
+  func commitHighlightOpacity() {
+    interactionState.commitHighlightOpacity()
+    onStateChanged?()
+  }
+
   func updateSelectedTextStyle(
     fontDesign: EditorFontDesign,
     fontSize: CGFloat,
@@ -470,28 +500,70 @@ final class EditorCanvasView: NSView {
 
   private func recomputeViewport() {
     guard bounds.width > 0, bounds.height > 0 else { return }
-    let modelRect: CGRect
-    let modelPixelSize: CGSize
-    if interactionState.isCropModeActive {
-      modelRect = interactionState.originalPixelBounds
-      modelPixelSize = interactionState.originalPixelBounds.size
+    let modelRect = visibleModelRect
+    let insetBounds = insetBounds
+    let displayRect: CGRect
+    if isScrolling {
+      let scale = EditorTallImageLayout.displayScale(
+        pixelWidth: modelRect.width,
+        viewportWidth: insetBounds.width,
+        backingScale: window?.backingScaleFactor ?? 2
+      )
+      let size = CGSize(width: modelRect.width * scale, height: modelRect.height * scale)
+      scrollOffset = min(
+        max(scrollOffset, 0),
+        EditorTallImageLayout.maximumOffset(
+          displayHeight: size.height,
+          viewportHeight: insetBounds.height
+        )
+      )
+      displayRect = CGRect(
+        x: insetBounds.midX - size.width / 2,
+        y: insetBounds.minY - scrollOffset,
+        width: size.width,
+        height: size.height
+      )
     } else {
-      modelRect = interactionState.crop.appliedCropRect
-      modelPixelSize = modelRect.size
+      displayRect = EditorGeometry.aspectFitRect(for: modelRect.size, in: insetBounds)
     }
-    let insetBounds = CGRect(
+    lastViewport = EditorCanvasViewport(modelRect: modelRect, displayRect: displayRect)
+    qrCodeOverlayView.frame = bounds
+    qrCodeOverlayView.updateViewport(lastViewport)
+    if !ocrSelectionView.isHidden, ocrSelectionView.frame != displayRect {
+      ocrSelectionView.frame = displayRect
+    }
+  }
+
+  private var visibleModelRect: CGRect {
+    interactionState.isCropModeActive
+      ? interactionState.originalPixelBounds
+      : interactionState.crop.appliedCropRect
+  }
+
+  private var insetBounds: CGRect {
+    CGRect(
       x: bounds.minX + viewportEdgeInsets.left,
       y: bounds.minY + viewportEdgeInsets.top,
       width: max(bounds.width - viewportEdgeInsets.left - viewportEdgeInsets.right, 1),
       height: max(bounds.height - viewportEdgeInsets.top - viewportEdgeInsets.bottom, 1)
     )
-    let displayRect = EditorGeometry.aspectFitRect(
-      for: modelPixelSize,
-      in: insetBounds
-    )
-    lastViewport = EditorCanvasViewport(modelRect: modelRect, displayRect: displayRect)
-    qrCodeOverlayView.frame = bounds
-    qrCodeOverlayView.updateViewport(lastViewport)
+  }
+
+  override func scrollWheel(with event: NSEvent) {
+    guard isScrolling else {
+      super.scrollWheel(with: event)
+      return
+    }
+    // Moving the page under an unfinished stroke would bend it.
+    guard interactionState.creationDraft == nil, activeResize == nil, !isRotatingText
+    else { return }
+    commitPendingInlineText()
+    let delta = event.hasPreciseScrollingDeltas
+      ? event.scrollingDeltaY
+      : event.scrollingDeltaY * 24
+    scrollOffset -= delta
+    recomputeViewport()
+    needsDisplay = true
   }
 
   private var viewport: EditorCanvasViewport {
@@ -508,11 +580,24 @@ final class EditorCanvasView: NSView {
     } else {
       sourceRect = interactionState.crop.appliedCropRect
     }
-    guard let displayImage = croppedDisplayImage(cgImage, sourceRect: sourceRect) else {
+    // Only the part on screen is scaled, or scrolling a long image would lag.
+    var visibleRect = sourceRect
+    if isScrolling {
+      let onScreen = CGRect(
+        origin: viewport.modelPoint(fromView: bounds.origin),
+        size: CGSize(
+          width: bounds.width / viewport.viewPointsPerModelPixel,
+          height: bounds.height / viewport.viewPointsPerModelPixel
+        )
+      )
+      visibleRect = onScreen.integral.intersection(sourceRect)
+      guard !visibleRect.isEmpty else { return }
+    }
+    guard let displayImage = croppedDisplayImage(cgImage, sourceRect: visibleRect) else {
       return
     }
     displayImage.draw(
-      in: viewport.displayRect,
+      in: viewport.viewRect(fromModel: visibleRect),
       from: .zero,
       operation: .sourceOver,
       fraction: 1,
@@ -615,14 +700,67 @@ final class EditorCanvasView: NSView {
   // MARK: Annotation drawing
 
   private func drawAnnotations() {
-    for annotation in interactionState.annotations {
-      drawAnnotation(annotation, selected: annotation.id == interactionState.selectedObjectID)
+    // Same layers as the exported image: mosaic, highlight mask, the rest.
+    for case .mosaic(let value) in interactionState.annotations {
+      drawMosaicPreview(value)
     }
     if case .mosaic(let points, let style)? = interactionState.creationDraft {
       drawMosaicPreview(
         MosaicAnnotation(id: UUID(), points: points, style: style)
       )
     }
+    drawHighlightMask()
+    for annotation in interactionState.annotations {
+      drawAnnotation(annotation, selected: annotation.id == interactionState.selectedObjectID)
+    }
+    if case .brush(let points, let style)? = interactionState.creationDraft {
+      drawBrush(BrushAnnotation(id: UUID(), points: points, style: style))
+    }
+  }
+
+  private func drawHighlightMask() {
+    guard let context = NSGraphicsContext.current?.cgContext else { return }
+    var highlights = interactionState.highlights
+    if case .highlight(let start, let current, let style)? = interactionState.creationDraft,
+      start != current
+    {
+      highlights.append(
+        HighlightAnnotation(
+          id: UUID(),
+          rect: CGRect(
+            x: min(start.x, current.x),
+            y: min(start.y, current.y),
+            width: abs(current.x - start.x),
+            height: abs(current.y - start.y)
+          ),
+          style: style
+        )
+      )
+    }
+    HighlightGeometry.drawMask(
+      over: viewport.displayRect,
+      openings: highlights.map {
+        .init(
+          rect: viewport.viewRect(fromModel: $0.rect),
+          shape: $0.style.shape,
+          maximumCornerRadius: viewport.displayLineWidth(
+            fromModelWidth: $0.style.maximumCornerRadiusInPixels
+          )
+        )
+      },
+      opacity: highlights.last?.style.opacity ?? 0,
+      in: context
+    )
+  }
+
+  private func drawBrush(_ brush: BrushAnnotation) {
+    guard let context = NSGraphicsContext.current?.cgContext else { return }
+    BrushGeometry.draw(
+      points: brush.points.map { viewport.viewPoint(fromModel: $0) },
+      width: viewport.lineWidth(fromModel: brush.style.renderedLineWidthInPixels),
+      color: brush.style.color.nsColor.cgColor,
+      in: context
+    )
   }
 
   private func drawAnnotation(_ annotation: EditorAnnotation, selected: Bool) {
@@ -651,8 +789,17 @@ final class EditorCanvasView: NSView {
       if selected { drawLineSelection(value) }
     case .text(let value):
       drawText(value, selected: selected)
-    case .mosaic(let value):
-      drawMosaicPreview(value)
+    case .brush(let value):
+      drawBrush(value)
+      if selected { drawSelectionOutline(viewport.viewRect(fromModel: value.frame)) }
+    case .highlight(let value):
+      if selected {
+        let viewRect = viewport.viewRect(fromModel: value.rect)
+        drawSelectionOutline(viewRect)
+        drawCornerHandles(viewRect)
+      }
+    case .mosaic:
+      break
     }
   }
 
@@ -844,10 +991,7 @@ final class EditorCanvasView: NSView {
 
   private func drawShapeSelection(_ rect: CGRect, rotationDegrees: Double) {
     let viewRect = viewport.viewRect(fromModel: rect)
-    let path = NSBezierPath(rect: viewRect.insetBy(dx: -2, dy: -2))
-    NSColor.white.withAlphaComponent(0.8).setStroke()
-    path.lineWidth = 1
-    path.stroke()
+    drawSelectionOutline(viewRect)
     drawCornerHandles(viewRect)
     let center = CGPoint(x: rect.midX, y: rect.midY)
     let handleModel = EditorGeometry.rotatedPoint(
@@ -858,6 +1002,13 @@ final class EditorCanvasView: NSView {
     let handle = viewport.viewPoint(fromModel: handleModel)
     NSColor.white.setFill()
     NSRect(x: handle.x - 4, y: handle.y - 4, width: 8, height: 8).fill()
+  }
+
+  private func drawSelectionOutline(_ viewRect: NSRect) {
+    let path = NSBezierPath(rect: viewRect.insetBy(dx: -2, dy: -2))
+    NSColor.white.withAlphaComponent(0.8).setStroke()
+    path.lineWidth = 1
+    path.stroke()
   }
 
   private func drawLineSelection(_ line: LineAnnotation) {
@@ -996,7 +1147,8 @@ final class EditorCanvasView: NSView {
     }
     guard interactionState.creationDraft != nil else { return }
     interactionState.pointerDragged(
-      to: viewport.modelPoint(fromView: viewPoint)
+      to: viewport.modelPoint(fromView: viewPoint),
+      keepsSquare: event.modifierFlags.contains(.shift)
     )
     needsDisplay = true
   }
@@ -1028,20 +1180,30 @@ final class EditorCanvasView: NSView {
       handleCropMouseUp(viewPoint)
       return
     }
+    var createdHighlight = false
     if interactionState.creationDraft != nil {
+      let revision = interactionState.contentRevision
       interactionState.pointerUp(
         at: viewport.modelPoint(fromView: viewPoint)
       )
       switch interactionState.activeTool {
       case .rectangle, .ellipse, .line, .arrow:
         interactionState.setActiveTool(.selection)
-      case .mosaic, .selection, .text, .crop, .ocr, .qrCode:
+      case .highlight:
+        if interactionState.contentRevision != revision {
+          interactionState.setActiveTool(.selection)
+          createdHighlight = true
+        }
+      case .brush, .mosaic, .selection, .text, .crop, .ocr, .qrCode:
         break
       }
     }
     needsDisplay = true
     onStateChanged?()
     onCanvasInteraction?()
+    if createdHighlight {
+      onHighlightCreated?()
+    }
   }
 
   override func rightMouseDown(with event: NSEvent) {
@@ -1070,20 +1232,7 @@ final class EditorCanvasView: NSView {
     let tolerance: CGFloat = 12
     switch annotation {
     case .rectangle(let value), .ellipse(let value):
-      let viewRect = viewport.viewRect(fromModel: value.rect)
-      let candidates: [(EditorCropHandle, NSPoint)] = [
-        (.topLeft, NSPoint(x: viewRect.minX, y: viewRect.minY)),
-        (.top, NSPoint(x: viewRect.midX, y: viewRect.minY)),
-        (.topRight, NSPoint(x: viewRect.maxX, y: viewRect.minY)),
-        (.right, NSPoint(x: viewRect.maxX, y: viewRect.midY)),
-        (.bottomRight, NSPoint(x: viewRect.maxX, y: viewRect.maxY)),
-        (.bottom, NSPoint(x: viewRect.midX, y: viewRect.maxY)),
-        (.bottomLeft, NSPoint(x: viewRect.minX, y: viewRect.maxY)),
-        (.left, NSPoint(x: viewRect.minX, y: viewRect.midY)),
-      ]
-      if let handle = candidates.first(where: {
-        hypot($0.1.x - point.x, $0.1.y - point.y) <= tolerance
-      })?.0 {
+      if let handle = boxHandle(of: value.rect, at: point, tolerance: tolerance) {
         return (annotation, .shape(handle))
       }
       if let rotationHandle = rotationHandlePoint(
@@ -1177,10 +1326,35 @@ final class EditorCanvasView: NSView {
       if hypot(rightView.x - point.x, rightView.y - point.y) <= tolerance {
         return (annotation, .textRight)
       }
-    case .mosaic:
+    case .highlight(let value):
+      if let handle = boxHandle(of: value.rect, at: point, tolerance: tolerance) {
+        return (annotation, .shape(handle))
+      }
+    case .mosaic, .brush:
       break
     }
     return nil
+  }
+
+  private func boxHandle(
+    of rect: CGRect,
+    at point: NSPoint,
+    tolerance: CGFloat
+  ) -> EditorCropHandle? {
+    let viewRect = viewport.viewRect(fromModel: rect)
+    let candidates: [(EditorCropHandle, NSPoint)] = [
+      (.topLeft, NSPoint(x: viewRect.minX, y: viewRect.minY)),
+      (.top, NSPoint(x: viewRect.midX, y: viewRect.minY)),
+      (.topRight, NSPoint(x: viewRect.maxX, y: viewRect.minY)),
+      (.right, NSPoint(x: viewRect.maxX, y: viewRect.midY)),
+      (.bottomRight, NSPoint(x: viewRect.maxX, y: viewRect.maxY)),
+      (.bottom, NSPoint(x: viewRect.midX, y: viewRect.maxY)),
+      (.bottomLeft, NSPoint(x: viewRect.minX, y: viewRect.maxY)),
+      (.left, NSPoint(x: viewRect.minX, y: viewRect.midY)),
+    ]
+    return candidates.first {
+      hypot($0.1.x - point.x, $0.1.y - point.y) <= tolerance
+    }?.0
   }
 
   private func rotationHandlePoint(
@@ -1262,6 +1436,18 @@ final class EditorCanvasView: NSView {
         } else {
           updated = .ellipse(newValue)
         }
+      }
+    case (.highlight(let value), .shape(let handle)):
+      let rect = resizedRect(
+        original: value.rect,
+        handle: handle,
+        to: point,
+        bounds: bounds
+      )
+      if rect != value.rect {
+        var newValue = value
+        newValue.rect = rect
+        updated = .highlight(newValue)
       }
     case (.line(let value), .lineStart):
       let newStart = EditorGeometry.clamp(point, to: bounds)

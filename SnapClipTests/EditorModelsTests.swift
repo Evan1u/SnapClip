@@ -215,6 +215,98 @@ final class EditorModelsTests: XCTestCase {
     XCTAssertEqual(state.undoStack.count, 1)
   }
 
+  // MARK: Brush and highlight
+
+  private func drag(
+    _ state: inout EditorInteractionState,
+    from start: CGPoint,
+    to end: CGPoint,
+    keepsSquare: Bool = false
+  ) {
+    state.pointerDown(at: start, metrics: metrics(), styleSnapshot: snapshot())
+    state.pointerDragged(to: end, keepsSquare: keepsSquare)
+    state.pointerUp(at: end)
+  }
+
+  func testBrushStrokeCanBeMovedAndRecolored() {
+    var state = makeState(tool: .brush)
+    state.pointerDown(at: CGPoint(x: 10, y: 10), metrics: metrics(), styleSnapshot: snapshot())
+    state.pointerDragged(to: CGPoint(x: 40, y: 20))
+    state.pointerDragged(to: CGPoint(x: 70, y: 10))
+    state.pointerUp(at: CGPoint(x: 70, y: 10))
+
+    XCTAssertEqual(state.activeTool, .brush)
+    XCTAssertNil(state.selectedObjectID)
+    XCTAssertEqual(state.undoStack.count, 1)
+
+    state.setActiveTool(.selection)
+    drag(&state, from: CGPoint(x: 40, y: 20), to: CGPoint(x: 45, y: 40))
+    XCTAssertTrue(state.updateSelectedShapeStroke(nominalLineWidth: 8, color: .blue))
+    guard case .brush(let stroke)? = state.annotations.first else {
+      return XCTFail("Expected brush")
+    }
+    XCTAssertEqual(
+      stroke.points, [CGPoint(x: 15, y: 30), CGPoint(x: 45, y: 40), CGPoint(x: 75, y: 30)])
+    XCTAssertEqual(stroke.style.color, .blue)
+    XCTAssertEqual(stroke.style.nominalLineWidth, 8)
+  }
+
+  func testHighlightIsSelectedAfterDrawingAndSharesOneOpacity() {
+    var state = makeState(tool: .highlight)
+    drag(&state, from: CGPoint(x: 10, y: 10), to: CGPoint(x: 50, y: 40))
+    var brighter = snapshot()
+    brighter.highlight.opacity = 0.3
+    state.pointerDown(at: CGPoint(x: 60, y: 60), metrics: metrics(), styleSnapshot: brighter)
+    state.pointerDragged(to: CGPoint(x: 90, y: 90))
+    state.pointerUp(at: CGPoint(x: 90, y: 90))
+
+    XCTAssertEqual(state.highlights.count, 2)
+    XCTAssertEqual(state.selectedObjectID, state.highlights.last?.id)
+    XCTAssertEqual(state.highlights.map(\.style.opacity), [0.3, 0.3])
+    state.undo()
+    XCTAssertEqual(state.highlights.map(\.style.opacity), [0.75])
+  }
+
+  func testHighlightSliderDragIsOneUndoStep() {
+    var state = makeState(tool: .highlight)
+    drag(&state, from: CGPoint(x: 10, y: 10), to: CGPoint(x: 50, y: 40))
+    for value in [0.6, 0.5, 0.4] {
+      state.previewHighlightOpacity(value)
+    }
+    state.commitHighlightOpacity()
+    XCTAssertEqual(state.highlights.first?.style.opacity, 0.4)
+    XCTAssertEqual(state.undoStack.count, 2)
+
+    XCTAssertTrue(state.updateSelectedHighlightShape(.ellipse))
+    XCTAssertEqual(state.highlights.first?.style.shape, .ellipse)
+    state.undo()
+    state.undo()
+    XCTAssertEqual(state.highlights.first?.style.opacity, 0.75)
+    XCTAssertEqual(state.highlights.first?.style.shape, .roundedRectangle)
+  }
+
+  func testShiftKeepsHighlightSquareInsideTheImage() {
+    var state = makeState(tool: .highlight)
+    drag(&state, from: CGPoint(x: 20, y: 30), to: CGPoint(x: 60, y: 45), keepsSquare: true)
+    XCTAssertEqual(state.highlights.first?.rect, CGRect(x: 20, y: 30, width: 40, height: 40))
+
+    state.setActiveTool(.highlight)
+    drag(&state, from: CGPoint(x: 20, y: 30), to: CGPoint(x: 90, y: 0), keepsSquare: true)
+    XCTAssertEqual(state.highlights.last?.rect, CGRect(x: 20, y: 0, width: 30, height: 30))
+  }
+
+  func testAnnotationsInsideAHighlightAreHitFirst() {
+    var state = makeState(tool: .rectangle)
+    drag(&state, from: CGPoint(x: 30, y: 30), to: CGPoint(x: 50, y: 50))
+    let rectangle = state.annotations[0].id
+    state.setActiveTool(.highlight)
+    drag(&state, from: CGPoint(x: 10, y: 10), to: CGPoint(x: 90, y: 90))
+    let highlight = state.annotations[1].id
+
+    XCTAssertEqual(state.hitTest(at: CGPoint(x: 40, y: 40), metrics: metrics())?.id, rectangle)
+    XCTAssertEqual(state.hitTest(at: CGPoint(x: 75, y: 75), metrics: metrics())?.id, highlight)
+  }
+
   // MARK: Selection and undo
 
   func testDeleteSelectionAndUndoRestoreAnnotation() {

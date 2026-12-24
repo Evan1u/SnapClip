@@ -12,6 +12,8 @@ struct EditorToolbarModel {
   var isFrozen: Bool
   var isSaving: Bool
   var hasCropDraft: Bool
+  var showsLongCapture = false
+  var canLongCapture = false
   var strokeWidth: CGFloat = 4
   var strokeColor: RGBAColor = .coral
   var mosaicWidth: CGFloat = 24
@@ -23,6 +25,9 @@ struct EditorToolbarModel {
   var isOCRWorking = false
   var isQRCodeWorking = false
   var selectionIsText = false
+  var highlightShape: HighlightShape = .roundedRectangle
+  var highlightOpacity = 0.75
+  var selectionIsHighlight = false
 }
 
 enum EditorStyleMenuAction: Equatable {
@@ -30,6 +35,9 @@ enum EditorStyleMenuAction: Equatable {
   case strokeColor(RGBAColor)
   case mosaicWidth(CGFloat)
   case mosaicMode(MosaicMode)
+  case highlightShape(HighlightShape)
+  case highlightOpacity(Double)
+  case endHighlightOpacityChange
   case textFont(EditorFontDesign)
   case textFontSize(CGFloat)
   case textRotation(Double)
@@ -56,6 +64,8 @@ struct EditorToolbarView: View {
 
   let onSelectTool: (EditorTool) -> Void
   let onUndo: () -> Void
+  let onLongCapture: () -> Void
+  let onPin: () -> Void
   let onSaveToDesktop: () -> Void
   let onCancel: () -> Void
   let onConfirm: () -> Void
@@ -68,36 +78,58 @@ struct EditorToolbarView: View {
   ) -> Void
 
   var body: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: 2) {
+      // Drawing on the image.
       toolButton(.selection, title: "选择", symbol: "cursorarrow")
       toolButton(.rectangle, title: "矩形", symbol: "rectangle")
       toolButton(.ellipse, title: "椭圆", symbol: "circle")
       toolButton(.line, title: "直线", symbol: "line.diagonal")
-      toolButton(.arrow, title: "箭头", symbol: "arrow.right")
-      toolButton(.text, title: "文字", symbol: "textformat")
-      toolButton(.mosaic, title: "马赛克", symbol: "square.grid.3x3.fill")
+      toolButton(.arrow, title: "箭头", symbol: "arrow.up.right")
+      toolButton(.brush, title: "画笔", symbol: "scribble")
+      toolButton(.text, title: "文字", symbol: "t.square")
+      toolButton(.mosaic, title: "马赛克", symbol: "square.grid.3x3")
+      toolButton(.highlight, title: "高亮选框", symbol: "rectangle.inset.filled")
       toolButton(.crop, title: "裁剪", symbol: "crop")
-      toolButton(.ocr, title: "OCR", symbol: "text.viewfinder")
-      toolButton(.qrCode, title: "二维码识别", symbol: "qrcode.viewfinder")
 
       divider
 
-      actionButton("撤销", symbol: "arrow.uturn.backward", disabled: !viewModel.model.canUndo || viewModel.model.isFrozen) {
-        onUndo()
+      // Doing something else with it.
+      toolButton(.ocr, title: "OCR", symbol: "text.viewfinder")
+      toolButton(.qrCode, title: "二维码识别", symbol: "qrcode.viewfinder")
+      if viewModel.model.showsLongCapture {
+        actionButton(
+          viewModel.model.canLongCapture ? "长截图（L）" : "已有标注，不能截长图",
+          symbol: "arrow.up.and.down.square",
+          disabled: isBusy || !viewModel.model.canLongCapture,
+          action: onLongCapture
+        )
       }
+      actionButton("贴图（P）", symbol: "pin", disabled: isBusy, action: onPin)
+
+      divider
+
+      // Finishing.
+      actionButton(
+        "撤销",
+        symbol: "arrow.uturn.backward",
+        disabled: !viewModel.model.canUndo || viewModel.model.isFrozen,
+        action: onUndo
+      )
       actionButton(
         "保存到桌面",
         symbol: "square.and.arrow.down",
-        disabled: viewModel.model.isFrozen || viewModel.model.isSaving
-      ) {
-        onSaveToDesktop()
-      }
-      actionButton("取消", symbol: "xmark", disabled: viewModel.model.isFrozen) {
-        onCancel()
-      }
-      actionButton("确认", symbol: "checkmark", disabled: viewModel.model.isFrozen) {
-        onConfirm()
-      }
+        disabled: isBusy,
+        action: onSaveToDesktop
+      )
+      actionButton(
+        "取消", symbol: "xmark", disabled: viewModel.model.isFrozen, action: onCancel)
+      actionButton(
+        "确认",
+        symbol: "checkmark",
+        isPrimary: true,
+        disabled: viewModel.model.isFrozen,
+        action: onConfirm
+      )
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 8)
@@ -165,16 +197,8 @@ struct EditorToolbarView: View {
           ProgressView()
             .controlSize(.small)
             .frame(width: 32, height: 28)
-        } else if tool == .text {
-          Text("T")
-            .font(.system(size: 17, weight: .bold))
-            .frame(width: 32, height: 28)
-            .contentShape(Rectangle())
         } else {
-          Image(systemName: symbol)
-            .font(.system(size: 15, weight: .semibold))
-            .frame(width: 32, height: 28)
-            .contentShape(Rectangle())
+          icon(symbol)
         }
         if tool == .crop, viewModel.model.hasCropDraft {
           Circle()
@@ -182,12 +206,12 @@ struct EditorToolbarView: View {
             .frame(width: 5, height: 5)
         }
       }
-      .frame(width: 38, height: 44)
+      .frame(width: 38, height: 40)
       .background {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
           .fill(isSelected ? accent.opacity(0.22) : Color.clear)
       }
-      .foregroundStyle(isSelected ? accent : secondaryText)
+      .foregroundStyle(isSelected ? accent : primaryText)
     }
     .buttonStyle(.plain)
     .disabled(
@@ -203,19 +227,39 @@ struct EditorToolbarView: View {
   private func actionButton(
     _ title: String,
     symbol: String,
+    isPrimary: Bool = false,
     disabled: Bool,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      Image(systemName: symbol)
-        .font(.system(size: 14, weight: .semibold))
-        .frame(width: 34, height: 34)
-        .foregroundStyle(disabled ? Color.secondary.opacity(0.5) : primaryText)
+      icon(symbol)
+        .frame(width: 38, height: 40)
+        .background {
+          if isPrimary {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+              .fill(accent.opacity(disabled ? 0.4 : 1))
+          }
+        }
+        .foregroundStyle(
+          isPrimary ? Color.white : disabled ? Color.secondary.opacity(0.5) : primaryText
+        )
     }
     .buttonStyle(.plain)
     .disabled(disabled)
     .help(title)
     .accessibilityLabel(title)
+  }
+
+  /// Every toolbar symbol shares one size and stroke weight.
+  private func icon(_ symbol: String) -> some View {
+    Image(systemName: symbol)
+      .font(.system(size: 15, weight: .medium))
+      .frame(width: 32, height: 28)
+      .contentShape(Rectangle())
+  }
+
+  private var isBusy: Bool {
+    viewModel.model.isFrozen || viewModel.model.isSaving
   }
 
   private var divider: some View {
@@ -239,16 +283,12 @@ struct EditorToolbarView: View {
     colorScheme == .dark ? Color.white : Color.black.opacity(0.85)
   }
 
-  private var secondaryText: Color {
-    primaryText.opacity(0.65)
-  }
-
   private var accent: Color {
     Color(red: 0xE9 / 255.0, green: 0x65 / 255.0, blue: 0x48 / 255.0)
   }
 }
 
-private struct EditorToolStylePanel: View {
+struct EditorToolStylePanel: View {
   let model: EditorToolbarModel
   let tool: EditorTool
   let onAction: (EditorStyleMenuAction) -> Void
@@ -260,12 +300,14 @@ private struct EditorToolStylePanel: View {
   var body: some View {
     Group {
       switch tool {
-      case .rectangle, .ellipse, .line, .arrow:
+      case .rectangle, .ellipse, .line, .arrow, .brush:
         shapeMenu
       case .text:
         textMenu
       case .mosaic:
         mosaicMenu
+      case .highlight:
+        highlightMenu
       case .ocr:
         ocrMenu
       case .qrCode:
@@ -273,6 +315,8 @@ private struct EditorToolStylePanel: View {
       case .selection:
         if model.selectionIsText {
           textMenu
+        } else if model.selectionIsHighlight {
+          highlightMenu
         } else {
           shapeMenu
         }
@@ -388,6 +432,68 @@ private struct EditorToolStylePanel: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+  }
+
+  private var highlightMenu: some View {
+    VStack(spacing: 10) {
+      HStack(spacing: 2) {
+        highlightShapeButton(.rectangle, title: "矩形", shape: Rectangle())
+        highlightShapeButton(
+          .roundedRectangle, title: "圆角矩形", shape: RoundedRectangle(cornerRadius: 4))
+        highlightShapeButton(.ellipse, title: "圆形", shape: Ellipse())
+      }
+      .padding(2)
+      .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+
+      HStack(spacing: 8) {
+        Text("遮罩浓度")
+        Slider(
+          value: Binding(
+            get: { model.highlightOpacity },
+            set: { onAction(.highlightOpacity($0)) }
+          ),
+          in: HighlightStyle.opacityRange
+        ) { isEditing in
+          if !isEditing {
+            onAction(.endHighlightOpacityChange)
+          }
+        }
+        .accessibilityLabel("遮罩浓度")
+        Text("\(Int((model.highlightOpacity * 100).rounded()))%")
+          .monospacedDigit()
+          .frame(width: 36, alignment: .trailing)
+      }
+      .font(.system(size: 12))
+    }
+  }
+
+  private func highlightShapeButton(
+    _ value: HighlightShape,
+    title: String,
+    shape: some InsettableShape
+  ) -> some View {
+    let isSelected = value == model.highlightShape
+    return Button {
+      onAction(.highlightShape(value))
+    } label: {
+      HStack(spacing: 6) {
+        shape
+          .strokeBorder(Color.primary, lineWidth: 1.5)
+          .frame(width: 18, height: 13)
+        Text(title)
+          .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+      }
+      .frame(maxWidth: .infinity)
+      .frame(height: 26)
+      .background {
+        if isSelected {
+          RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.18))
+        }
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
   }
 
   private var ocrMenu: some View {

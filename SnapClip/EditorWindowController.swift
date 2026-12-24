@@ -81,6 +81,9 @@ private final class EditorWorkspaceView: NSView {
 
 @MainActor
 final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditing {
+  /// Wide enough for every toolbar button.
+  private static let minimumWidth: CGFloat = 760
+
   private let renderer: any ScreenshotRendering
   private let desktopExporter: any DesktopExportServing
   weak var sessionDelegate: EditorSessionDelegate?
@@ -109,6 +112,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
       if eventWindow.isSameOrDescendant(of: window),
         self.core?.handleUndoShortcut(event) == true
       {
+        return nil
+      }
+      if eventWindow === window, self.core?.handleToolbarShortcut(event) == true {
         return nil
       }
       guard eventWindow === window, event.keyCode == 53 else { return event }
@@ -217,6 +223,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
       sourcePixelSize: CGSize(width: 1, height: 1),
       styleStore: EditorToolStyleStore()
     )
+    canvas.scrollsTallImages = true
     let core = EditorSessionCore(
       canvas: canvas,
       renderer: renderer,
@@ -243,6 +250,12 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
       },
       onUndo: { [weak core] in
         core?.canvas.undo()
+      },
+      onLongCapture: { [weak core] in
+        core?.startLongCapture()
+      },
+      onPin: { [weak core] in
+        core?.pin()
       },
       onSaveToDesktop: { [weak core] in
         core?.saveToDesktop()
@@ -294,6 +307,16 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
       ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let maxWidth = min(visible.width * 0.8, 1200)
     let maxHeight = visible.height * 0.8
+    if EditorTallImageLayout.isTall(
+      pixelSize: pixelSize,
+      viewport: CGSize(width: maxWidth, height: maxHeight)
+    ) {
+      return 1 / EditorTallImageLayout.displayScale(
+        pixelWidth: pixelSize.width,
+        viewportWidth: maxWidth,
+        backingScale: window.backingScaleFactor
+      )
+    }
     let scale = min(maxWidth / pixelSize.width, maxHeight / pixelSize.height, 1)
     let displayWidth = max(pixelSize.width * scale, 1)
     return pixelSize.width / displayWidth
@@ -311,10 +334,23 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
       maximum.height / max(pixelSize.height, 1),
       1
     )
-    let target = NSSize(
-      width: max(640, min(maximum.width, pixelSize.width * scale)),
-      height: max(420, min(maximum.height, pixelSize.height * scale))
-    )
+    let target: NSSize
+    if EditorTallImageLayout.isTall(pixelSize: pixelSize, viewport: maximum) {
+      let displayScale = EditorTallImageLayout.displayScale(
+        pixelWidth: pixelSize.width,
+        viewportWidth: maximum.width,
+        backingScale: window.backingScaleFactor
+      )
+      target = NSSize(
+        width: max(Self.minimumWidth, min(maximum.width, pixelSize.width * displayScale + 2)),
+        height: max(420, maximum.height)
+      )
+    } else {
+      target = NSSize(
+        width: max(Self.minimumWidth, min(maximum.width, pixelSize.width * scale)),
+        height: max(420, min(maximum.height, pixelSize.height * scale))
+      )
+    }
     window.setContentSize(target)
     window.center()
   }
