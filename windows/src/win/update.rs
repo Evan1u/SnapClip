@@ -1,5 +1,7 @@
 //! Self-update: download from GitHub, verify, swap the executable, restart.
 
+use crate::core::lang::{Message, tr};
+use crate::{message, trf};
 use super::sys::wide;
 use super::{post, App, Cmd, Event};
 use crate::core::update::{self, Release};
@@ -38,13 +40,13 @@ impl Drop for Handle {
 }
 
 fn offline(e: Error) -> String {
-    format!("无法连接 GitHub（{:#010x}）", e.code().0)
+    trf!("无法连接 GitHub（{:#010x}）", "Couldn't connect to GitHub ({:#010x})", e.code().0)
 }
 
 /// Blocking HTTPS GET. WinHTTP follows redirects but never down to HTTP.
 fn get(url: &str) -> Res<Vec<u8>> {
-    let rest = url.strip_prefix("https://").ok_or("更新地址不安全")?;
-    let (host, path) = rest.split_at(rest.find('/').ok_or("更新地址无效")?);
+    let rest = url.strip_prefix("https://").ok_or(tr("更新地址不安全", "The update address is not secure"))?;
+    let (host, path) = rest.split_at(rest.find('/').ok_or(tr("更新地址无效", "The update address is invalid"))?);
     let (host, path) = (wide(host), wide(path));
     unsafe {
         let session = Handle::new(WinHttpOpen(
@@ -65,7 +67,7 @@ fn get(url: &str) -> Res<Vec<u8>> {
         )
         .map_err(offline)?;
         if status != 200 {
-            return Err(format!("GitHub 返回错误 {status}"));
+            return Err(trf!("GitHub 返回错误 {status}", "GitHub returned error {status}"));
         }
 
         let mut out = Vec::new();
@@ -78,7 +80,7 @@ fn get(url: &str) -> Res<Vec<u8>> {
             }
             out.extend_from_slice(&buf[..n as usize]);
             if out.len() > MAX_BYTES {
-                return Err("更新包过大".into());
+                return Err(tr("更新包过大", "The update is too large").into());
             }
         }
     }
@@ -108,16 +110,16 @@ pub fn download(release: &Release) -> Res<PathBuf> {
 /// Same folder, so that the final rename cannot cross volumes.
 pub fn stage(exe: &Path, data: &[u8], release: &Release) -> Res<PathBuf> {
     if sha256(data)? != release.sha256 {
-        return Err("更新包校验失败，已丢弃".into());
+        return Err(tr("更新包校验失败，已丢弃", "The update failed its checksum and was discarded").into());
     }
     let staged = exe.with_extension("update.exe");
-    std::fs::write(&staged, data).map_err(|e| format!("无法写入 SnapClip 所在文件夹：{e}"))?;
+    std::fs::write(&staged, data).map_err(|e| trf!("无法写入 SnapClip 所在文件夹：{e}", "Couldn't write to the SnapClip folder: {e}"))?;
     // Proves that the file starts here, and that installing it cannot loop
     // because someone forgot to raise the version before releasing.
     let ok = Command::new(&staged).args(["--verify-version", &release.version]).status().is_ok_and(|s| s.success());
     if !ok {
         let _ = std::fs::remove_file(&staged);
-        return Err("更新包无法运行或版本不符，已丢弃".into());
+        return Err(tr("更新包无法运行或版本不符，已丢弃", "The update doesn't run or has the wrong version, and was discarded").into());
     }
     Ok(staged)
 }
@@ -130,7 +132,7 @@ fn backup_of(exe: &Path) -> PathBuf {
 pub fn swap(exe: &Path, staged: &Path) -> Res<()> {
     let backup = backup_of(exe);
     let _ = std::fs::remove_file(&backup);
-    let failed = |e: std::io::Error| format!("无法替换 SnapClip：{e}");
+    let failed = |e: std::io::Error| trf!("无法替换 SnapClip：{e}", "Couldn't replace SnapClip: {e}");
     std::fs::rename(exe, &backup).map_err(failed)?;
     std::fs::rename(staged, exe).map_err(|e| {
         let _ = std::fs::rename(&backup, exe);
@@ -146,7 +148,7 @@ pub fn install(staged: &Path) -> Res<()> {
     if let Err(e) = Command::new(&exe).args(["--background", "--after-update", &pid]).spawn() {
         let _ = std::fs::rename(&exe, staged);
         let _ = std::fs::rename(backup_of(&exe), &exe);
-        return Err(format!("新版本无法启动，已恢复原版本：{e}"));
+        return Err(trf!("新版本无法启动，已恢复原版本：{e}", "The new version didn't start, so the previous one was restored: {e}"));
     }
     Ok(())
 }
@@ -186,7 +188,7 @@ pub enum Progress {
 
 #[derive(Default)]
 pub struct Updater {
-    pub status: String,
+    pub status: Message,
     pub found: Option<Release>,
     pub busy: bool,
     staged: Option<PathBuf>,
@@ -198,11 +200,11 @@ pub struct Updater {
 impl App {
     pub(super) fn start_updates(&mut self) {
         if !supported() {
-            self.cx.update.status = "开发版本不会自动更新。".into();
+            self.cx.update.status = message!("开发版本不会自动更新。", "Development builds don't update themselves.");
         } else if self.cx.settings.auto_update {
             self.check_update();
         } else {
-            self.cx.update.status = "自动更新已关闭。".into();
+            self.cx.update.status = message!("自动更新已关闭。", "Automatic updates are off.");
         }
     }
 
@@ -236,7 +238,7 @@ impl App {
             return;
         }
         self.cx.update.busy = true;
-        self.cx.update.status = "正在检查更新…".into();
+        self.cx.update.status = message!("正在检查更新…", "Checking for updates…");
         std::thread::spawn(|| post(Event::Update(Progress::Checked(check()))));
         self.refresh();
     }
@@ -256,7 +258,7 @@ impl App {
         let u = &mut self.cx.update;
         let (false, Some(release)) = (u.busy, u.found.clone()) else { return };
         u.busy = true;
-        u.status = format!("正在下载 v{}…", release.version);
+        u.status = message!("正在下载 v{}…", "Downloading v{}…", release.version);
         std::thread::spawn(move || {
             let result = download(&release);
             post(Event::Update(Progress::Downloaded(release, result)));
@@ -274,8 +276,8 @@ impl App {
                 }
                 u.found = found;
                 match &u.found {
-                    None => u.status = "已是最新版本。".into(),
-                    Some(r) => u.status = format!("新版本 v{} 可用。", r.version),
+                    None => u.status = message!("已是最新版本。", "SnapClip is up to date."),
+                    Some(r) => u.status = message!("新版本 v{} 可用。", "Version {} is available.", r.version),
                 }
                 self.update_later(CHECK_EVERY);
                 if self.cx.update.staged.is_some() {
@@ -295,7 +297,7 @@ impl App {
     }
 
     fn update_failed(&mut self, e: String) {
-        self.cx.update.status = e;
+        self.cx.update.status = e.into();
         self.cx.update.staged = None;
         self.cx.update.wanted = false;
         // The next attempt starts over with a fresh check.
@@ -311,7 +313,7 @@ impl App {
             self.cx.settings.auto_update && self.nothing_to_lose()
         };
         if !allowed {
-            self.cx.update.status = "更新已就绪，空闲且没有截图记录时安装。".into();
+            self.cx.update.status = message!("更新已就绪，空闲且没有截图记录时安装。", "Ready. Installs when idle with no recent shots.");
             return self.update_later(RETRY_BUSY);
         }
         match install(&staged) {

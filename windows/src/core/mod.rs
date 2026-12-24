@@ -4,6 +4,7 @@ pub mod geom;
 pub mod history;
 pub mod hotkey;
 pub mod image;
+pub mod lang;
 pub mod layout;
 pub mod ocr;
 pub mod qr;

@@ -7,6 +7,8 @@ use crate::core::editor::*;
 use crate::core::geom::*;
 use crate::core::history::Stamp;
 use crate::core::image::Image;
+use crate::core::lang::{english, tr, Text};
+use crate::trf;
 use crate::core::ocr::{self, Word};
 use crate::core::text_edit::{Motion, TextEdit};
 use crate::core::{layout, qr};
@@ -202,7 +204,7 @@ impl Session {
         let ed = Editor::new(bounds, bounds, k / zoom, cx.style);
         let mut e = Edit::new(i, ed, img, Origin::Item(id), zoom, offset);
         if scrolls {
-            e.status = Some(("滚轮可以上下移动长图".into(), false));
+            e.status = Some((tr("滚轮可以上下移动长图", "Use the mouse wheel to move up and down").into(), false));
         }
         s.phase = Phase::Edit(Box::new(e));
         s.present(cx);
@@ -273,7 +275,7 @@ impl Session {
         match cx.gfx.export(&e.src, e.ed.crop, &e.ed.annotations) {
             Ok(img) => Some((img, e.origin, self.stamp)),
             Err(err) => {
-                self.set_status(&format!("渲染失败：{}", err.message()), true);
+                self.set_status(&trf!("渲染失败：{}", "Couldn't render the image: {}", err.message()), true);
                 None
             }
         }
@@ -326,7 +328,7 @@ impl Session {
                     w.rect = w.rect.offset(e.ed.crop.x, e.ed.crop.y);
                 }
                 e.words = words;
-                self.set_status("拖动选择文字，Ctrl+C 复制", false);
+                self.set_status(tr("拖动选择文字，Ctrl+C 复制", "Drag to select text, Ctrl+C to copy"), false);
             }
             Err(m) => self.set_status(&m, true),
         }
@@ -346,9 +348,9 @@ impl Session {
         e.codes = codes;
         if n == 0 {
             e.ed.set_tool(Tool::Select);
-            self.set_status("未识别到二维码", false);
+            self.set_status(tr("未识别到二维码", "No QR code found"), false);
         } else {
-            self.set_status(&format!("识别到 {n} 个二维码，点击查看"), false);
+            self.set_status(&trf!("识别到 {n} 个二维码，点击查看", "QR codes found: {n}. Click one to view it."), false);
         }
     }
 
@@ -621,32 +623,32 @@ fn composition(hwnd: HWND) -> String {
     }
 }
 
-type Item = (Btn, &'static str, &'static str);
+type Item = (Btn, &'static str, Text);
 /// Editing the picture, other things to do with it, finishing.
 const GROUPS: [&[Item]; 3] = [
     &[
-        (Btn::Tool(Tool::Select), icons::CURSOR, "选择"),
-        (Btn::Tool(Tool::Rect), icons::RECT, "矩形（Shift 正方形）"),
-        (Btn::Tool(Tool::Ellipse), icons::ELLIPSE, "椭圆（Shift 正圆）"),
-        (Btn::Tool(Tool::Line), icons::LINE, "直线（Shift 对齐 45°）"),
-        (Btn::Tool(Tool::Arrow), icons::ARROW, "箭头（Shift 对齐 45°）"),
-        (Btn::Tool(Tool::Pen), icons::PEN, "画笔"),
-        (Btn::Tool(Tool::Text), icons::TEXT, "文字"),
-        (Btn::Tool(Tool::Mosaic), icons::MOSAIC, "涂黑 / 马赛克"),
-        (Btn::Tool(Tool::Spot), icons::SPOT, "高亮选框（Shift 正方形、正圆）"),
-        (Btn::Tool(Tool::Crop), icons::CROP, "裁剪"),
+        (Btn::Tool(Tool::Select), icons::CURSOR, Text("选择", "Select")),
+        (Btn::Tool(Tool::Rect), icons::RECT, Text("矩形（Shift 正方形）", "Rectangle (Shift: square)")),
+        (Btn::Tool(Tool::Ellipse), icons::ELLIPSE, Text("椭圆（Shift 正圆）", "Ellipse (Shift: circle)")),
+        (Btn::Tool(Tool::Line), icons::LINE, Text("直线（Shift 对齐 45°）", "Line (Shift: 45° steps)")),
+        (Btn::Tool(Tool::Arrow), icons::ARROW, Text("箭头（Shift 对齐 45°）", "Arrow (Shift: 45° steps)")),
+        (Btn::Tool(Tool::Pen), icons::PEN, Text("画笔", "Brush")),
+        (Btn::Tool(Tool::Text), icons::TEXT, Text("文字", "Text")),
+        (Btn::Tool(Tool::Mosaic), icons::MOSAIC, Text("涂黑 / 马赛克", "Blackout / Mosaic")),
+        (Btn::Tool(Tool::Spot), icons::SPOT, Text("高亮选框（Shift 正方形、正圆）", "Spotlight (Shift: square, circle)")),
+        (Btn::Tool(Tool::Crop), icons::CROP, Text("裁剪", "Crop")),
     ],
     &[
-        (Btn::Tool(Tool::Ocr), icons::OCR, "文字识别"),
-        (Btn::Tool(Tool::Qr), icons::QR, "二维码识别"),
-        (Btn::Long, icons::LONG, "长截图（L）"),
-        (Btn::Pin, icons::PIN, "贴在屏幕上（P）"),
+        (Btn::Tool(Tool::Ocr), icons::OCR, Text("文字识别", "Text Recognition")),
+        (Btn::Tool(Tool::Qr), icons::QR, Text("二维码识别", "Scan QR Code")),
+        (Btn::Long, icons::LONG, Text("长截图（L）", "Long Screenshot (L)")),
+        (Btn::Pin, icons::PIN, Text("贴在屏幕上（P）", "Pin (P)")),
     ],
     &[
-        (Btn::Undo, icons::UNDO, "撤销（Ctrl+Z，重做 Ctrl+Y）"),
-        (Btn::Save, icons::SAVE, "保存到桌面（Ctrl+S）"),
-        (Btn::Cancel, icons::CLOSE, "取消（Esc）"),
-        (Btn::Confirm, icons::CHECK, "完成并复制（双击或回车）"),
+        (Btn::Undo, icons::UNDO, Text("撤销（Ctrl+Z，重做 Ctrl+Y）", "Undo (Ctrl+Z, redo with Ctrl+Y)")),
+        (Btn::Save, icons::SAVE, Text("保存到桌面（Ctrl+S）", "Save to Desktop (Ctrl+S)")),
+        (Btn::Cancel, icons::CLOSE, Text("取消（Esc）", "Cancel (Esc)")),
+        (Btn::Confirm, icons::CHECK, Text("完成并复制（双击或回车）", "Done and copy (double-click or Enter)")),
     ],
 ];
 const BUTTON: f32 = 36.0;
@@ -659,7 +661,22 @@ const KNOB: f32 = 8.0;
 const BAR_W: f32 = 2.0 * BAR_PAD + 18.0 * (BUTTON + GAP) - GAP + 2.0 * SPLIT;
 const BAR_H: f32 = BUTTON + 2.0 * BAR_PAD;
 
-const NO_LONG: &str = "长截图要在标注之前开始，历史图片不支持";
+const NO_LONG: Text = Text("长截图要在标注之前开始，历史图片不支持", "A long screenshot has to start before you annotate, and not from Recent");
+
+/// Room for one font name, including the gap.
+fn font_step() -> f32 {
+    if english() { 46.0 } else { 40.0 }
+}
+
+/// Room for the name of the dimming slider.
+fn dim_label() -> f32 {
+    if english() { 58.0 } else { 32.0 }
+}
+
+/// Room for the two mosaic modes.
+fn mode_width() -> f32 {
+    if english() { 144.0 } else { 120.0 }
+}
 
 impl Edit {
     fn new(screen: usize, ed: Editor, src: Image, origin: Origin, zoom: f32, offset: P) -> Edit {
@@ -1274,7 +1291,7 @@ impl Edit {
                 if self.can_go_long() {
                     cx.cmds.push(Cmd::Long);
                 } else {
-                    self.status = Some((NO_LONG.into(), false));
+                    self.status = Some((NO_LONG.get().into(), false));
                 }
             }
             VK_A if ctrl && !self.words.is_empty() => self.word_sel = Some((0, self.words.len() - 1)),
@@ -1468,7 +1485,7 @@ impl Edit {
                 };
                 d.icon(icon, b.inset(8.0), ink, alpha, 1.6);
                 if self.hover == Some(btn) {
-                    tip = Some((b, if btn == Btn::Long && !usable { NO_LONG } else { name }));
+                    tip = Some((b, if btn == Btn::Long && !usable { NO_LONG.get() } else { name.get() }));
                 }
                 self.hits.push((b, btn));
                 x += BUTTON + GAP;
@@ -1507,11 +1524,11 @@ impl Edit {
     fn style_size(&self, cx: &Ctx) -> Option<(f32, f32)> {
         let shape = |a: &Annotation| !matches!(a.kind, Kind::Mosaic { .. });
         match self.ed.tool {
-            _ if self.text_mode() => Some((476.0, 44.0)),
-            _ if self.spot_mode() => Some((332.0, 44.0)),
+            _ if self.text_mode() => Some((316.0 + 4.0 * font_step(), 44.0)),
+            _ if self.spot_mode() => Some((300.0 + dim_label(), 44.0)),
             Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Arrow | Tool::Pen => Some((324.0, 44.0)),
             Tool::Select if self.ed.selection().is_some_and(shape) => Some((324.0, 44.0)),
-            Tool::Mosaic => Some((312.0, 56.0)),
+            Tool::Mosaic => Some((192.0 + mode_width(), 56.0)),
             Tool::Ocr if !self.words.is_empty() => Some((236.0, 44.0)),
             Tool::Qr => {
                 let c = self.codes.get(self.code?)?;
@@ -1566,10 +1583,11 @@ impl Edit {
                 _ => (cx.style.font, cx.style.text_color),
             };
             for (i, f) in Font::ALL.into_iter().enumerate() {
-                let name = ["黑体", "宋体", "圆体", "等宽"][i];
-                chip(&mut hits, r(x0 + i as f32 * 40.0, y, 37.0, 28.0), Btn::Font(f), name, f == font);
+                let name = [tr("黑体", "Sans"), tr("宋体", "Serif"), tr("圆体", "Round"), tr("等宽", "Mono")][i];
+                let step = font_step();
+                chip(&mut hits, r(x0 + i as f32 * step, y, step - 3.0, 28.0), Btn::Font(f), name, f == font);
             }
-            let x = x0 + 168.0;
+            let x = x0 + 8.0 + 4.0 * font_step();
             chip(&mut hits, r(x, y, 24.0, 28.0), Btn::Smaller, "−", false);
             let size = format!("{}", self.text_size(cx).round());
             d.text(&size, r(x + 24.0, y, 32.0, 28.0), ty(13.0).center(), fg, 0.9);
@@ -1593,9 +1611,9 @@ impl Edit {
                 hits.push((c, Btn::Shape(s)));
             }
             d.rect(r(x0 + 113.0, y + 4.0, 1.0, 20.0), fg, 0.14);
-            d.text("遮罩", r(x0 + 124.0, y, 30.0, 28.0), ty(12.5), fg, 0.8);
+            d.text(tr("遮罩", "Dimming"), r(x0 + 124.0, y, dim_label(), 28.0), ty(12.5), fg, 0.8);
             let dim = self.ed.dim();
-            let track = r(x0 + 156.0 + KNOB, b.center().y - 2.0, 98.0, 4.0);
+            let track = r(x0 + 124.0 + dim_label() + KNOB, b.center().y - 2.0, 98.0, 4.0);
             let at = track.x + track.w * (dim - DIM.0) / (DIM.1 - DIM.0);
             d.round(track, 2.0, fg, 0.16);
             d.round(r(track.x, track.y, at - track.x, 4.0), 2.0, ACCENT, 1.0);
@@ -1604,16 +1622,17 @@ impl Edit {
             d.disc(knob, if hot { KNOB } else { KNOB - 1.0 }, WHITE, 1.0);
             d.ring(knob, if hot { KNOB } else { KNOB - 1.0 }, ACCENT, 1.0, 2.0);
             hits.push((r(track.x - KNOB, y, track.w + 2.0 * KNOB, 28.0), Btn::Dim));
-            d.text(&format!("{}%", (dim * 100.0).round()), r(x0 + 274.0, y, 40.0, 28.0), ty(12.5), fg, 0.88);
+            d.text(&format!("{}%", (dim * 100.0).round()), r(x0 + 242.0 + dim_label(), y, 40.0, 28.0), ty(12.5), fg, 0.88);
         } else {
             match self.ed.tool {
                 Tool::Mosaic => {
                     let y = b.y + 14.0;
                     let mode = cx.style.mosaic;
-                    chip(&mut hits, r(x0, y, 56.0, 28.0), Btn::Mode(MosaicMode::Blackout), "涂黑", mode == MosaicMode::Blackout);
-                    chip(&mut hits, r(x0 + 60.0, y, 60.0, 28.0), Btn::Mode(MosaicMode::Pixelate), "像素化", mode == MosaicMode::Pixelate);
+                    let half = mode_width() / 2.0;
+                    chip(&mut hits, r(x0, y, half - 4.0, 28.0), Btn::Mode(MosaicMode::Blackout), tr("涂黑", "Blackout"), mode == MosaicMode::Blackout);
+                    chip(&mut hits, r(x0 + half, y, half, 28.0), Btn::Mode(MosaicMode::Pixelate), tr("像素化", "Pixelate"), mode == MosaicMode::Pixelate);
                     for (i, w) in [12.0f32, 24.0, 40.0].into_iter().enumerate() {
-                        let c = r(x0 + 134.0 + i as f32 * 52.0, b.y + 5.0, 46.0, 46.0);
+                        let c = r(x0 + 14.0 + mode_width() + i as f32 * 52.0, b.y + 5.0, 46.0, 46.0);
                         if cx.style.brush == w {
                             d.round(c, 7.0, ACCENT, 0.2);
                         } else if self.hover == Some(Btn::Brush(w as u32)) {
@@ -1634,20 +1653,20 @@ impl Edit {
                     }
                 }
                 Tool::Ocr => {
-                    chip(&mut hits, r(x0, y, 104.0, 28.0), Btn::CopySelected, "复制所选", false);
-                    chip(&mut hits, r(x0 + 108.0, y, 104.0, 28.0), Btn::CopyAll, "复制全部", false);
+                    chip(&mut hits, r(x0, y, 104.0, 28.0), Btn::CopySelected, tr("复制所选", "Copy Selected"), false);
+                    chip(&mut hits, r(x0 + 108.0, y, 104.0, 28.0), Btn::CopyAll, tr("复制全部", "Copy All Text"), false);
                 }
                 Tool::Qr => {
                     if let Some(c) = self.code.and_then(|n| self.codes.get(n)) {
                         let host = qr::link_host(&c.text);
-                        let title = host.as_ref().map_or("二维码内容".to_string(), |h| format!("链接 · {h}"));
+                        let title = host.as_ref().map_or(tr("二维码内容", "QR Code Content").to_string(), |h| trf!("链接 · {h}", "Link · {h}"));
                         d.text(&title, r(b.x + 16.0, b.y + 8.0, 388.0, 20.0), ty(12.0).bold(), ACCENT, 1.0);
                         let body = r(b.x + 16.0, b.y + 30.0, 388.0, b.h - 72.0);
                         d.clip(body, || d.text(&c.text, body, ty(13.0).wrap(), fg, 0.9));
                         let y = b.bottom() - 36.0;
-                        chip(&mut hits, r(b.x + 16.0, y, 88.0, 28.0), Btn::QrCopy, "复制", false);
+                        chip(&mut hits, r(b.x + 16.0, y, 88.0, 28.0), Btn::QrCopy, tr("复制", "Copy"), false);
                         if host.is_some() {
-                            chip(&mut hits, r(b.x + 110.0, y, 100.0, 28.0), Btn::QrOpen, "打开链接", false);
+                            chip(&mut hits, r(b.x + 110.0, y, 100.0, 28.0), Btn::QrOpen, tr("打开链接", "Open Link"), false);
                         }
                     }
                 }

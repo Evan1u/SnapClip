@@ -17,6 +17,8 @@ pub mod update;
 use crate::core::editor::{Color, Style};
 use crate::core::history::*;
 use crate::core::image::Image;
+use crate::core::lang::{tr, Lang};
+use crate::trf;
 use crate::core::ocr::Word;
 use crate::core::qr;
 use gfx::Gfx;
@@ -116,6 +118,7 @@ enum Cmd {
     SetSound(bool),
     SetAutostart(bool),
     SetAutoUpdate(bool),
+    SetLang(Lang),
     CheckUpdate,
     InstallUpdate,
     RestoreDefaults,
@@ -200,12 +203,13 @@ fn key_down(vk: VIRTUAL_KEY) -> bool {
 }
 
 pub fn run() {
+    sys::apply_language(Settings::load().0.lang);
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = update::startup(&args) {
         std::process::exit(code);
     }
     if let Err(e) = start() {
-        let msg = sys::wide(&format!("SnapClip 无法启动：{}", e.message()));
+        let msg = sys::wide(&trf!("SnapClip 无法启动：{}", "SnapClip couldn't start: {}", e.message()));
         unsafe { MessageBoxW(None, PCWSTR(msg.as_ptr()), w!("SnapClip"), MB_ICONERROR) };
     }
 }
@@ -253,7 +257,7 @@ fn start() -> Result<()> {
                 style: Style::default(),
                 settings,
                 dark: sys::dark_mode(),
-                status: ("就绪".into(), false),
+                status: (tr("就绪", "Ready").into(), false),
                 hotkey_error: None,
                 autostart: sys::autostart(),
                 update: Default::default(),
@@ -375,17 +379,17 @@ fn tray_menu() {
             let s = sys::wide(s);
             let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(s.as_ptr()));
         };
-        item(1, &format!("截取选区或窗口\t{region}"));
-        item(2, &format!("截取主显示器\t{screen}"));
+        item(1, &trf!("截取选区或窗口\t{region}", "Capture Region or Window\t{region}"));
+        item(2, &trf!("截取主显示器\t{screen}", "Capture Main Display\t{screen}"));
         if pins > 0 {
-            item(5, &format!("关闭全部贴图（{pins}）"));
+            item(5, &trf!("关闭全部贴图（{pins}）", "Close All Pins ({pins})"));
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         if let Some(v) = update {
-            item(6, &format!("更新到 v{v} 并重启"));
+            item(6, &trf!("更新到 v{v} 并重启", "Update to v{v} and Restart"));
         }
-        item(3, "设置…");
-        item(4, "退出 SnapClip");
+        item(3, tr("设置…", "Settings…"));
+        item(4, tr("退出 SnapClip", "Quit SnapClip"));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         // Without this the menu would not close when clicking elsewhere.
@@ -409,15 +413,15 @@ fn tray_menu() {
 fn pin_menu(hwnd: HWND) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        let item = |id: usize, s: PCWSTR| {
-            let _ = AppendMenuW(menu, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, s);
+        let item = |id: usize, s: &str| {
+            let _ = AppendMenuW(menu, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, &HSTRING::from(s));
         };
-        item(1, w!("复制\tCtrl+C"));
-        item(2, w!("保存到桌面\tCtrl+S"));
-        item(3, w!("恢复原始大小"));
-        item(0, w!(""));
-        item(4, w!("关闭\tEsc"));
-        item(5, w!("关闭全部贴图"));
+        item(1, tr("复制\tCtrl+C", "Copy\tCtrl+C"));
+        item(2, tr("保存到桌面\tCtrl+S", "Save to Desktop\tCtrl+S"));
+        item(3, tr("恢复原始大小", "Original Size"));
+        item(0, "");
+        item(4, tr("关闭\tEsc", "Close\tEsc"));
+        item(5, tr("关闭全部贴图", "Close All Pins"));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
@@ -509,7 +513,7 @@ impl App {
                 if self.capturing() {
                     self.end_session();
                     self.end_long();
-                    self.notify("显示器设置已变化，请重试。", true);
+                    self.notify(tr("显示器设置已变化，请重试。", "The display setup changed. Try again."), true);
                 }
             }
             WM_TIMER => self.update_timer(),
@@ -564,7 +568,7 @@ impl App {
             Cmd::PinCloseAll => self.pins.clear(),
             Cmd::SaveEdit => {
                 if let Some((img, _, stamp)) = self.session.as_mut().and_then(|s| s.finish(&mut self.cx)) {
-                    self.edit_status("正在保存…", false);
+                    self.edit_status(tr("正在保存…", "Saving…"), false);
                     std::thread::spawn(move || {
                         let result = img.to_png().and_then(|png| save_to_desktop(&png, stamp));
                         post(Event::Saved { result, in_editor: true });
@@ -575,7 +579,7 @@ impl App {
                 if let Some((img, _, _)) = self.session.as_mut().and_then(|s| s.finish(&mut self.cx)) {
                     self.cx.gen += 1;
                     let gen = self.cx.gen;
-                    self.edit_status("正在识别文字…", false);
+                    self.edit_status(tr("正在识别文字…", "Recognizing text…"), false);
                     std::thread::spawn(move || post(Event::EditOcr { gen, result: ocr::recognize(&img) }));
                 }
             }
@@ -583,28 +587,28 @@ impl App {
                 if let Some((img, _, _)) = self.session.as_mut().and_then(|s| s.finish(&mut self.cx)) {
                     self.cx.gen += 1;
                     let gen = self.cx.gen;
-                    self.edit_status("正在识别二维码…", false);
+                    self.edit_status(tr("正在识别二维码…", "Scanning for QR codes…"), false);
                     std::thread::spawn(move || post(Event::EditQr { gen, codes: qr::detect(&img) }));
                 }
             }
             Cmd::CopyText(text) => {
                 let n = text.chars().count();
                 match sys::copy_text(self.cx.main, &text) {
-                    Ok(()) => self.edit_status(&format!("已复制 {n} 个字符"), false),
-                    Err(_) => self.edit_status("无法把文字写入剪贴板。", true),
+                    Ok(()) => self.edit_status(&trf!("已复制 {n} 个字符", "Characters copied: {n}"), false),
+                    Err(_) => self.edit_status(tr("无法把文字写入剪贴板。", "Couldn't copy the text to the clipboard."), true),
                 }
             }
             Cmd::OpenLink(url) => {
                 if qr::link_host(&url).is_some() && sys::open_url(url.trim()) {
                     self.end_session();
                 } else {
-                    self.edit_status("无法打开链接。", true);
+                    self.edit_status(tr("无法打开链接。", "Couldn't open the link."), true);
                 }
             }
             Cmd::Item(id, c) => self.item_command(id, c),
             Cmd::ClearHistory => {
                 self.history.clear();
-                self.set_status("历史已清空", false);
+                self.set_status(tr("历史已清空", "History cleared"), false);
             }
             Cmd::ShowPrefs => {
                 self.panel.hide();
@@ -640,21 +644,38 @@ impl App {
             }
             Cmd::SetAutostart(on) => {
                 if !sys::set_autostart(on) {
-                    self.set_status("无法修改登录启动设置。", true);
+                    self.set_status(tr("无法修改登录启动设置。", "Couldn't change the launch at login setting."), true);
                 }
                 self.cx.autostart = sys::autostart();
                 self.refresh();
             }
             Cmd::SetAutoUpdate(on) => self.set_auto_update(on),
+            Cmd::SetLang(lang) => {
+                self.cx.settings.lang = lang;
+                self.cx.settings.save();
+                sys::apply_language(lang);
+                self.tray(NIM_MODIFY);
+                if let Some(p) = &self.prefs {
+                    p.set_title();
+                }
+                self.cx.status = (tr("就绪", "Ready").into(), false);
+                // Reports a taken shortcut again, now in the new language.
+                self.register_hotkeys();
+                self.refresh();
+            }
             Cmd::CheckUpdate => self.check_update(),
             Cmd::InstallUpdate => self.install_update(),
             Cmd::RestoreDefaults => {
                 self.unregister_hotkeys();
-                self.cx.settings = Settings { auto_update: self.cx.settings.auto_update, ..Settings::default() };
+                self.cx.settings = Settings {
+                    auto_update: self.cx.settings.auto_update,
+                    lang: self.cx.settings.lang,
+                    ..Settings::default()
+                };
                 self.cx.settings.save();
                 self.register_hotkeys();
                 if self.cx.hotkey_error.is_none() {
-                    self.set_status("已恢复默认设置", false);
+                    self.set_status(tr("已恢复默认设置", "Default settings restored"), false);
                 }
             }
         }
@@ -674,7 +695,7 @@ impl App {
         self.panel.hide_before_capture();
         match Session::start(&mut self.cx, full) {
             Some(s) => self.session = Some(s),
-            None => self.notify("截图失败，请重试。", true),
+            None => self.notify(tr("截图失败，请重试。", "The screenshot failed. Try again."), true),
         }
     }
 
@@ -723,7 +744,7 @@ impl App {
     fn add_pin(&mut self, img: Image, at: crate::core::geom::R, stamp: Stamp) {
         match Pin::open(img, at, stamp) {
             Some(p) => self.pins.push(p),
-            None => self.notify("无法创建贴图窗口。", true),
+            None => self.notify(tr("无法创建贴图窗口。", "Couldn't create the pin window."), true),
         }
     }
 
@@ -738,10 +759,10 @@ impl App {
         }
         self.long = Long::start(first, area, &mon, stamp, &self.cx);
         if self.long.is_none() {
-            return self.notify("无法开始长截图，请重试。", true);
+            return self.notify(tr("无法开始长截图，请重试。", "Couldn't start the long screenshot. Try again."), true);
         }
         if self.long.as_ref().is_some_and(|l| l.keys_only) {
-            self.notify("正在长截图：滚动页面，回车完成，Esc 取消。", false);
+            self.notify(tr("正在长截图：滚动页面，回车完成，Esc 取消。", "Long screenshot: scroll the page, press Enter to finish or Esc to cancel."), false);
         }
         // The keyboard stays with the scrolled window, so borrow two keys.
         unsafe {
@@ -769,7 +790,7 @@ impl App {
                 self.encoding -= 1;
                 let png = match png {
                     Ok(p) => p,
-                    Err(e) => return self.notify(&format!("无法生成截图：{e}"), true),
+                    Err(e) => return self.notify(&trf!("无法生成截图：{e}", "Couldn't create the screenshot: {e}"), true),
                 };
                 let copied = if then == Then::Copy { sys::copy_image(self.cx.main, &png, &dib) } else { Ok(()) };
                 // Keep the shot even if copying failed, so it can be retried.
@@ -781,34 +802,34 @@ impl App {
                         if !self.capturing() {
                             self.item_command(id, ItemCmd::Edit);
                         }
-                        return self.set_status("已保存到最近截图", false);
+                        return self.set_status(tr("已保存到最近截图", "Saved to Recent"), false);
                     }
                 }
                 match copied {
-                    Ok(()) if then == Then::Pinned => self.set_status("已贴在屏幕上", false),
+                    Ok(()) if then == Then::Pinned => self.set_status(tr("已贴在屏幕上", "Pinned to the screen"), false),
                     Ok(()) => {
                         if self.cx.settings.sound {
                             sys::play_shutter();
                         }
-                        self.set_status("已复制截图", false);
+                        self.set_status(tr("已复制截图", "Screenshot copied"), false);
                     }
-                    Err(_) => self.notify("截图没能写入剪贴板，可在面板里点缩略图重试。", true),
+                    Err(_) => self.notify(tr("截图没能写入剪贴板，可在面板里点缩略图重试。", "Couldn't copy the screenshot. Click its thumbnail in the panel to try again."), true),
                 }
             }
             Event::PinCopied { pin, png, dib } => {
                 let done = png.is_ok_and(|png| sys::copy_image(self.cx.main, &png, &dib).is_ok());
-                self.tell_pin(pin, if done { "已复制" } else { "复制失败，请重试" });
+                self.tell_pin(pin, if done { tr("已复制", "Copied") } else { tr("复制失败，请重试", "Couldn't copy. Try again.") });
             }
             Event::PinSaved { pin, result } => match result {
-                Ok(_) => self.tell_pin(pin, "已保存到桌面"),
-                Err(e) => self.notify(&format!("保存失败：{e}"), true),
+                Ok(_) => self.tell_pin(pin, tr("已保存到桌面", "Saved to the desktop")),
+                Err(e) => self.notify(&trf!("保存失败：{e}", "Couldn't save: {e}"), true),
             },
             Event::Update(p) => self.on_update(p),
             Event::Saved { result, in_editor } => {
                 self.saving = false;
                 let (msg, err) = match result {
-                    Ok(name) => (format!("已保存到桌面：{name}"), false),
-                    Err(e) => (format!("保存失败：{e}"), true),
+                    Ok(name) => (trf!("已保存到桌面：{name}", "Saved to the desktop: {name}"), false),
+                    Err(e) => (trf!("保存失败：{e}", "Couldn't save: {e}"), true),
                 };
                 if in_editor && self.session.is_some() {
                     self.edit_status(&msg, err);
@@ -856,7 +877,7 @@ impl App {
             ItemCmd::Copy => {
                 let done = Image::from_png(&item.png)
                     .is_ok_and(|img| sys::copy_image(self.cx.main, &item.png, &sys::to_dib(&img)).is_ok());
-                self.set_status(if done { "已复制截图" } else { "无法写入剪贴板，请重试。" }, !done);
+                self.set_status(if done { tr("已复制截图", "Screenshot copied") } else { tr("无法写入剪贴板，请重试。", "Couldn't write to the clipboard. Try again.") }, !done);
             }
             ItemCmd::Pin => {
                 self.panel.hide();
@@ -867,7 +888,7 @@ impl App {
                         let at = pin::centered(&img, &m);
                         self.add_pin(img, at, item.captured_at);
                     }
-                    _ => self.notify("无法读取这张截图。", true),
+                    _ => self.notify(tr("无法读取这张截图。", "Couldn't read this screenshot."), true),
                 }
             }
             ItemCmd::Edit => {
@@ -876,7 +897,7 @@ impl App {
                     .ok()
                     .and_then(|img| Session::edit(&mut self.cx, img, id, item.captured_at));
                 if self.session.is_none() {
-                    self.notify("无法读取这张截图。", true);
+                    self.notify(tr("无法读取这张截图。", "Couldn't read this screenshot."), true);
                 }
             }
             ItemCmd::Ocr => {
@@ -888,7 +909,7 @@ impl App {
                 }
                 self.recognizing = true;
                 self.history.set_ocr(id, item.revision, OcrState::Working);
-                self.set_status("正在识别文字…", false);
+                self.set_status(tr("正在识别文字…", "Recognizing text…"), false);
                 std::thread::spawn(move || {
                     let result = Image::from_png(&item.png).and_then(|img| ocr::recognize(&img));
                     post(Event::ItemOcr { id, revision: item.revision, result });
@@ -908,8 +929,8 @@ impl App {
 
     fn copy_ocr(&mut self, text: &str) {
         match sys::copy_text(self.cx.main, text) {
-            Ok(()) => self.set_status(&format!("已复制 {} 个字符", text.chars().count()), false),
-            Err(_) => self.set_status("无法把文字写入剪贴板。", true),
+            Ok(()) => self.set_status(&trf!("已复制 {} 个字符", "Characters copied: {}", text.chars().count()), false),
+            Err(_) => self.set_status(tr("无法把文字写入剪贴板。", "Couldn't copy the text to the clipboard."), true),
         }
     }
 
@@ -982,7 +1003,7 @@ impl App {
             uCallbackMessage: WM_TRAY,
             ..Default::default()
         };
-        copy_wide(&mut d.szTip, &format!("SnapClip（{} 截图）", self.cx.settings.region.display()));
+        copy_wide(&mut d.szTip, &trf!("SnapClip（{} 截图）", "SnapClip ({} to capture)", self.cx.settings.region.display()));
         unsafe {
             let size = GetSystemMetrics(SM_CXSMICON);
             if let Ok(inst) = GetModuleHandleW(None) {
@@ -1023,11 +1044,15 @@ impl App {
             .collect();
         let was = self.cx.hotkey_error.take();
         if !failed.is_empty() {
-            let msg = format!("快捷键 {} 已被其他程序（比如飞书、微信）占用，请在设置里换一组，或在那个程序里改掉。", failed.join("、"));
+            let msg = trf!(
+                "快捷键 {} 已被其他程序（比如飞书、微信）占用，请在设置里换一组，或在那个程序里改掉。",
+                "Another app already uses {}. Pick a different shortcut in Settings, or change it in that app.",
+                failed.join(tr("、", " and "))
+            );
             self.cx.status = (msg.clone(), true);
             self.cx.hotkey_error = Some(msg);
         } else if was.is_some() {
-            self.cx.status = ("就绪".into(), false);
+            self.cx.status = (tr("就绪", "Ready").into(), false);
         }
     }
 
@@ -1038,7 +1063,7 @@ impl App {
         if self.cx.settings.region == self.cx.settings.screen {
             self.cx.settings = old;
             self.register_hotkeys();
-            self.cx.hotkey_error = Some("两组快捷键不能相同。".into());
+            self.cx.hotkey_error = Some(tr("两组快捷键不能相同。", "The two shortcuts can't be the same.").into());
             return self.refresh();
         }
         self.register_hotkeys();
@@ -1050,14 +1075,14 @@ impl App {
         } else {
             self.cx.settings.save();
             self.tray(NIM_MODIFY);
-            self.cx.status = (format!("快捷键已改为 {}", key.display()), false);
+            self.cx.status = (trf!("快捷键已改为 {}", "Shortcut changed to {}", key.display()), false);
         }
         self.refresh();
     }
 }
 
 fn save_to_desktop(png: &[u8], stamp: Stamp) -> std::result::Result<String, String> {
-    let dir = sys::desktop_dir().ok_or("找不到桌面文件夹")?;
+    let dir = sys::desktop_dir().ok_or(tr("找不到桌面文件夹", "the desktop folder is missing"))?;
     sys::save_png(&dir, png, stamp)
 }
 

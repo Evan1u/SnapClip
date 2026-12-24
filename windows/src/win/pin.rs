@@ -8,6 +8,8 @@ use super::{create_window, key_down, set_cursor, Cmd, Ctx, Modal};
 use crate::core::geom::*;
 use crate::core::history::Stamp;
 use crate::core::image::Image;
+use crate::core::lang::tr;
+use crate::trf;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -90,7 +92,7 @@ impl Pin {
         unsafe {
             let on = BOOL::from(true);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as *const _, 4);
-            let _ = SetWindowTextW(hwnd, w!("SnapClip 贴图"));
+            let _ = SetWindowTextW(hwnd, &HSTRING::from(tr("SnapClip 贴图", "SnapClip Pin")));
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
@@ -230,7 +232,7 @@ impl Pin {
                 if w.0 as u32 & MK_CONTROL_BIT != 0 {
                     self.alpha = (self.alpha + notches * 0.1).clamp(0.2, 1.0);
                     self.apply_alpha();
-                    self.say(&format!("不透明度 {}%", (self.alpha * 100.0).round()));
+                    self.say(&trf!("不透明度 {}%", "Opacity {}%", (self.alpha * 100.0).round()));
                 } else {
                     // Passing 100% stops there, where the picture is sharp.
                     let (old, mut new) = (self.zoom(), self.zoom() * 1.1f32.powf(notches));

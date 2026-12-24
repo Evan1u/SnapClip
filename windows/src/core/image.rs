@@ -1,5 +1,7 @@
 //! Tightly packed BGRA8 bitmap plus PNG coding and the pixel filters we need.
 
+use crate::core::lang::tr;
+use crate::trf;
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq)]
@@ -71,7 +73,7 @@ impl Image {
         let mut dec = png::Decoder::new(std::io::Cursor::new(data));
         dec.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
         let mut reader = dec.read_info().map_err(|e| e.to_string())?;
-        let mut buf = vec![0; reader.output_buffer_size().ok_or("图片过大")?];
+        let mut buf = vec![0; reader.output_buffer_size().ok_or(tr("图片过大", "the image is too large"))?];
         let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
         buf.truncate(info.buffer_size());
         let bgra = match info.color_type {
@@ -85,7 +87,7 @@ impl Image {
                 .chunks_exact(2)
                 .flat_map(|px| [px[0], px[0], px[0], px[1]])
                 .collect(),
-            other => return Err(format!("不支持的 PNG 格式：{other:?}")),
+            other => return Err(trf!("不支持的 PNG 格式：{other:?}", "unsupported PNG format: {other:?}")),
         };
         Ok(Image::from_vec(info.width, info.height, bgra))
     }

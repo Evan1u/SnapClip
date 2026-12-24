@@ -9,6 +9,8 @@ use crate::core::geom::*;
 use crate::core::history::*;
 use crate::core::hotkey::{self, Hotkey};
 use crate::core::image::Image;
+use crate::core::lang::{english, tr, Lang, Text};
+use crate::trf;
 use std::time::Instant;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -88,6 +90,7 @@ pub(super) enum Hit {
     Sound,
     Autostart,
     AutoUpdate,
+    Lang(Lang),
     Update,
     Restore,
     LongAuto,
@@ -356,8 +359,8 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
 
     let mut y = M + 40.0 + M;
     for (hit, icon, title, sub, key) in [
-        (Hit::Region, icons::REGION, "截取选区或窗口", "按空格可切换窗口", cx.settings.region),
-        (Hit::Screen, icons::DISPLAY, "截取主显示器", "在原位置编辑整个主屏幕", cx.settings.screen),
+        (Hit::Region, icons::REGION, tr("截取选区或窗口", "Capture Region or Window"), tr("按空格可切换窗口", "Press Space to pick a window"), cx.settings.region),
+        (Hit::Screen, icons::DISPLAY, tr("截取主显示器", "Capture Main Display"), tr("在原位置编辑整个主屏幕", "Edit the entire main display"), cx.settings.screen),
     ] {
         let b = r(M, y, w, 48.0);
         let hot = hover == Some(hit);
@@ -383,15 +386,16 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
     y += M - 8.0;
 
     d.icon(icons::STACK, r(M + 2.0, y + 3.0, 14.0, 14.0), t.dim, 1.0, 1.3);
-    d.text("最近截图", r(M + 22.0, y, 100.0, 20.0), ty(11.5).bold(), t.dim, 1.0);
-    let clear = r(PANEL_W - M - 46.0, y - 3.0, 48.0, 26.0);
+    d.text(tr("最近截图", "Recent"), r(M + 22.0, y, 100.0, 20.0), ty(11.5).bold(), t.dim, 1.0);
+    let clear_w = cx.gfx.text_width(tr("清空", "Clear"), ty(11.5).bold()) + 2.0;
+    let clear = r(PANEL_W - M - 17.0 - clear_w, y - 3.0, 19.0 + clear_w, 26.0);
     let count = format!("{:02} / {:02}", h.items.len(), CAPACITY);
     let edge = if h.items.is_empty() { PANEL_W - M } else { clear.x - 8.0 };
     d.text(&count, r(edge - 80.0, y, 80.0, 20.0), ty(11.0).font(Font::Mono).right(), t.dim, 1.0);
     if !h.items.is_empty() {
         let ink = if hover == Some(Hit::Clear) { ACCENT } else { t.dim };
         d.icon(icons::TRASH, r(clear.x + 2.0, y + 3.5, 13.0, 13.0), ink, 1.0, 1.2);
-        d.text("清空", r(clear.x + 19.0, y, 28.0, 20.0), ty(11.5).bold(), ink, 1.0);
+        d.text(tr("清空", "Clear"), r(clear.x + 19.0, y, clear_w, 20.0), ty(11.5).bold(), ink, 1.0);
         hits.push((clear, Hit::Clear));
     }
     y += 28.0;
@@ -401,8 +405,8 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
         d.round(b, 12.0, t.surface, 1.0);
         d.round_frame(b, 12.0, t.line, 1.0, 1.0);
         d.icon(icons::REGION, r(b.center().x - 14.0, b.y + 16.0, 28.0, 28.0), ACCENT, 1.0, 1.8);
-        d.text("等待第一张截图", r(b.x, b.y + 50.0, b.w, 22.0), ty(13.0).bold().center(), t.text, 1.0);
-        d.text("截图会自动复制，并在本次运行期间保留最近三张。", r(b.x, b.y + 74.0, b.w, 20.0), ty(11.5).center(), t.dim, 1.0);
+        d.text(tr("等待第一张截图", "No screenshots yet"), r(b.x, b.y + 50.0, b.w, 22.0), ty(13.0).bold().center(), t.text, 1.0);
+        d.text(tr("截图会自动复制，并在本次运行期间保留最近三张。", "Copied automatically. The last three stay until you quit."), r(b.x, b.y + 74.0, b.w, 20.0), ty(11.5).center(), t.dim, 1.0);
         y += 124.0;
     }
     for (n, item) in h.items.iter().enumerate() {
@@ -427,7 +431,7 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
         hits.push((th, copy));
 
         let x = th.right() + 12.0;
-        let title = format!("截图 {:02}", n + 1);
+        let title = trf!("截图 {:02}", "Shot {:02}", n + 1);
         d.text(&title, r(x, b.y + 12.0, 60.0, 18.0), ty(11.5).bold(), ACCENT, 1.0);
         d.text(&item.captured_at.time(), r(x + 58.0, b.y + 12.0, 80.0, 18.0), ty(11.5), t.dim, 1.0);
         // Pinning sits in the title row; the buttons below fill the width.
@@ -435,18 +439,20 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
         let hit = Hit::Item(item.id, ItemCmd::Pin);
         let ink = if hover == Some(hit) { ACCENT } else { t.dim };
         d.icon(icons::PIN, r(pin.x + 6.0, pin.y + 6.0, 12.0, 12.0), ink, 1.0, 1.2);
-        d.text("贴图", r(pin.x + 22.0, pin.y, 32.0, 24.0), ty(11.5).bold(), ink, 1.0);
+        d.text(tr("贴图", "Pin"), r(pin.x + 22.0, pin.y, 32.0, 24.0), ty(11.5).bold(), ink, 1.0);
         hits.push((pin, hit));
         let ocr = match item.ocr {
-            OcrState::Working => "识别中…",
-            OcrState::Done(_) => "再次复制",
-            _ => "复制文字",
+            OcrState::Working => tr("识别中…", "Reading…"),
+            OcrState::Done(_) => tr("再次复制", "Copy Again"),
+            _ => tr("复制文字", "Copy Text"),
         };
+        // English needs more room for copying text and less for the others.
+        let side = if english() { 54.0 } else { 58.0 };
         let mut bx = x;
         for (cmd, icon, label, bw) in [
-            (ItemCmd::Edit, icons::PENCIL, "编辑", 58.0),
-            (ItemCmd::Ocr, icons::OCR, ocr, 82.0),
-            (ItemCmd::Save, icons::SAVE, "保存", 58.0),
+            (ItemCmd::Edit, icons::PENCIL, tr("编辑", "Edit"), side),
+            (ItemCmd::Ocr, icons::OCR, ocr, 198.0 - 2.0 * side),
+            (ItemCmd::Save, icons::SAVE, tr("保存", "Save"), side),
         ] {
             let btn = r(bx, b.y + 40.0, bw, 28.0);
             let hit = Hit::Item(item.id, cmd);
@@ -467,18 +473,19 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
 
     y += 8.0;
     d.rect(r(M, y, w, 1.0), t.line, 1.0);
-    let (a, b) = (r(M, y + 4.0, 70.0, 30.0), r(PANEL_W - M - 54.0, y + 4.0, 54.0, 30.0));
-    for (b, hit, icon, label) in [(a, Hit::Prefs, icons::GEAR, "设置…"), (b, Hit::Quit, icons::POWER, "退出")] {
+    let prefs_w = cx.gfx.text_width(tr("设置…", "Settings…"), ty(11.5).bold());
+    let (a, b) = (r(M, y + 4.0, 27.0 + prefs_w, 30.0), r(PANEL_W - M - 54.0, y + 4.0, 54.0, 30.0));
+    for (b, hit, icon, label) in [(a, Hit::Prefs, icons::GEAR, tr("设置…", "Settings…")), (b, Hit::Quit, icons::POWER, tr("退出", "Quit"))] {
         let ink = if hover == Some(hit) { ACCENT } else { t.dim };
         d.icon(icon, r(b.x + 2.0, b.y + 8.0, 14.0, 14.0), ink, 1.0, 1.3);
         d.text(label, r(b.x + 23.0, b.y, b.w - 23.0, 30.0), ty(11.5).bold(), ink, 1.0);
         hits.push((b, hit));
     }
     if let Some(release) = &cx.update.found {
-        let b = r(M + 84.0, y + 6.0, w - 152.0, 26.0);
+        let b = r(a.right() + 8.0, y + 6.0, b.x - a.right() - 16.0, 26.0);
         let hot = hover == Some(Hit::Update);
         d.round(b, 7.0, ACCENT, if hot { 0.3 } else { 0.16 });
-        let label = if cx.update.busy { "正在更新…".into() } else { format!("更新到 v{} 并重启", release.version) };
+        let label = if cx.update.busy { tr("正在更新…", "Updating…").into() } else { trf!("更新到 v{} 并重启", "Update to v{} and Restart", release.version) };
         d.text(&label, b, ty(11.5).bold().center(), t.text, 1.0);
         hits.push((b, Hit::Update));
     }
@@ -486,10 +493,10 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
 
 // MARK: settings
 
-const PREFS: (f32, f32) = (720.0, 490.0);
+const PREFS: (f32, f32) = (720.0, 552.0);
 const SIDE: f32 = 208.0;
-const PANES: [(&str, &str); 3] =
-    [(icons::KEYBOARD, "快捷键"), (icons::SLIDERS, "通用"), (icons::SHIELD, "隐私")];
+const PANES: [(&str, Text); 3] =
+    [(icons::KEYBOARD, Text("快捷键", "Shortcuts")), (icons::SLIDERS, Text("通用", "General")), (icons::SHIELD, Text("隐私", "Privacy"))];
 
 pub struct Prefs {
     view: View,
@@ -512,13 +519,17 @@ impl Prefs {
         let x = (m.work.left + m.work.right - w) / 2;
         let y = (m.work.top + m.work.bottom - h) / 2;
         let hwnd = create_window(WINDOW_EX_STYLE(0), style, RECT { left: x, top: y, right: x + w, bottom: y + h }, None).ok()?;
-        unsafe {
-            let _ = SetWindowTextW(hwnd, w!("SnapClip 设置"));
-        }
         let p = Prefs { view: View::new(hwnd), pane: 0, record: None };
+        p.set_title();
         p.title_bar(cx);
         p.focus();
         Some(p)
+    }
+
+    pub fn set_title(&self) {
+        unsafe {
+            let _ = SetWindowTextW(self.view.hwnd, &HSTRING::from(tr("SnapClip 设置", "SnapClip Settings")));
+        }
     }
 
     fn title_bar(&self, cx: &Ctx) {
@@ -626,6 +637,7 @@ impl Prefs {
                         }
                         Some(Hit::Sound) => cx.cmds.push(Cmd::SetSound(!cx.settings.sound)),
                         Some(Hit::Autostart) => cx.cmds.push(Cmd::SetAutostart(!cx.autostart)),
+                        Some(Hit::Lang(l)) if l != cx.settings.lang => cx.cmds.push(Cmd::SetLang(l)),
                         Some(Hit::AutoUpdate) => cx.cmds.push(Cmd::SetAutoUpdate(!cx.settings.auto_update)),
                         Some(Hit::Update) if cx.update.found.is_some() => cx.cmds.push(Cmd::InstallUpdate),
                         Some(Hit::Update) => cx.cmds.push(Cmd::CheckUpdate),
@@ -645,7 +657,7 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
     d.clear(t.bg);
     draw_brand(d, r(16.0, 18.0, 44.0, 44.0));
     d.text("SnapClip", r(72.0, 17.0, 130.0, 24.0), ty(17.0).bold(), t.text, 1.0);
-    d.text(concat!("版本 ", env!("CARGO_PKG_VERSION")), r(72.0, 42.0, 130.0, 18.0), ty(11.5), t.dim, 1.0);
+    d.text(&trf!("版本 {}", "Version {}", env!("CARGO_PKG_VERSION")), r(72.0, 42.0, 130.0, 18.0), ty(11.5), t.dim, 1.0);
     for (i, (icon, name)) in PANES.into_iter().enumerate() {
         let b = r(12.0, 82.0 + i as f32 * 38.0, SIDE - 24.0, 34.0);
         let on = i == pane;
@@ -656,7 +668,7 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
         }
         let ink = if on { 0xE9E6DF } else { t.text };
         d.icon(icon, r(b.x + 11.0, b.y + 9.0, 16.0, 16.0), ink, 1.0, 1.4);
-        d.text(name, r(b.x + 38.0, b.y, 120.0, 34.0), ty(13.0).bold(), ink, 1.0);
+        d.text(name.get(), r(b.x + 38.0, b.y, 120.0, 34.0), ty(13.0).bold(), ink, 1.0);
         hits.push((b, Hit::Pane(i)));
     }
     let card = r(12.0, PREFS.1 - 92.0, SIDE - 24.0, 76.0);
@@ -664,7 +676,7 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
     d.round_frame(card, 12.0, t.line, 1.0, 1.0);
     let (msg, err) = &cx.status;
     d.disc(p(card.x + 16.0, card.y + 19.0), 3.5, if *err { t.strong } else { ACCENT }, 1.0);
-    d.text(if *err { "需要处理" } else { "运行正常" }, r(card.x + 26.0, card.y + 9.0, 130.0, 20.0), ty(12.0).bold(), if *err { t.strong } else { t.text }, 1.0);
+    d.text(if *err { tr("需要处理", "Needs Attention") } else { tr("运行正常", "Running") }, r(card.x + 26.0, card.y + 9.0, 130.0, 20.0), ty(12.0).bold(), if *err { t.strong } else { t.text }, 1.0);
     let body = r(card.x + 12.0, card.y + 32.0, card.w - 24.0, 36.0);
     d.clip(body, || d.text(msg, body, ty(11.5).wrap(), t.dim, 1.0));
     d.rect(r(SIDE, 0.0, 1.0, PREFS.1), t.line, 1.0);
@@ -678,13 +690,14 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
         d.round_frame(b, 12.0, t.line, 1.0, 1.0);
         b
     };
-    let row = |b: R, i: usize, title: &str, sub: &str| {
+    // `right` is the width taken by the control at the end of the row.
+    let row = |b: R, i: usize, title: &str, sub: &str, right: f32| {
         let y = b.y + i as f32 * 62.0;
         if i > 0 {
             d.rect(r(b.x + 1.0, y, b.w - 2.0, 1.0), t.line, 0.55);
         }
         d.text(title, r(b.x + 16.0, y + 11.0, 280.0, 20.0), ty(13.0).bold(), t.text, 1.0);
-        d.text(sub, r(b.x + 16.0, y + 32.0, 300.0, 18.0), ty(11.5), t.dim, 1.0);
+        d.text(sub, r(b.x + 16.0, y + 32.0, b.w - right - 32.0, 18.0), ty(11.5), t.dim, 1.0);
         y
     };
     let switch = |b: R, y: f32, on: bool| {
@@ -694,26 +707,26 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
     };
     match pane {
         0 => {
-            let b = section(24.0, "截图快捷键", 124.0);
+            let b = section(24.0, tr("截图快捷键", "Screenshot Shortcuts"), 124.0);
             for (i, (full, title, sub, key)) in [
-                (false, "选区或窗口", "拖动框选，按空格切换到窗口截图。", cx.settings.region),
-                (true, "主显示器", "冻结主显示器，在原位置编辑整屏。", cx.settings.screen),
+                (false, tr("选区或窗口", "Region or Window"), tr("拖动框选，按空格切换到窗口截图。", "Drag to select, or press Space for a window."), cx.settings.region),
+                (true, tr("主显示器", "Main Display"), tr("冻结主显示器，在原位置编辑整屏。", "Freeze the main display and edit it in place."), cx.settings.screen),
             ]
             .into_iter()
             .enumerate()
             {
-                let y = row(b, i, title, sub);
+                let y = row(b, i, title, sub, 142.0);
                 let on = record == Some(full);
                 let cap = r(b.right() - 146.0, y + 15.0, 130.0, 32.0);
                 let hot = hover == Some(Hit::Record(full));
                 d.round(cap, 7.0, if on { ACCENT } else { t.bg }, if on { 0.16 } else { 1.0 });
                 d.round_frame(cap, 7.0, if on || hot { ACCENT } else { t.line }, 1.0, if on { 1.5 } else { 1.0 });
-                let label = if on { "按下新组合…".to_string() } else { key.display() };
+                let label = if on { tr("按下新组合…", "Press shortcut…").to_string() } else { key.display() };
                 let ty = if on { ty(12.0) } else { ty(12.0).font(Font::Mono) };
                 d.text(&label, cap, ty.center(), if on { ACCENT } else { t.text }, 1.0);
                 hits.push((cap, Hit::Record(full)));
             }
-            let note = "单击快捷键框后按下新组合，按 Esc 取消。需要包含 Ctrl、Alt、Shift 或 Win；PrtSc 可以单独使用。";
+            let note = tr("单击快捷键框后按下新组合，按 Esc 取消。需要包含 Ctrl、Alt、Shift 或 Win；PrtSc 可以单独使用。", "Click a shortcut, then press the new keys. Press Esc to cancel. Include Ctrl, Alt, Shift or Win; PrtSc also works on its own.");
             let (text, ink) = match &cx.hotkey_error {
                 Some(e) => (e.as_str(), t.strong),
                 None => (note, t.dim),
@@ -721,54 +734,71 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
             d.text(text, r(x + 4.0, b.bottom() + 12.0, w - 8.0, 44.0), ty(12.0).wrap(), ink, 1.0);
         }
         1 => {
-            let b = section(24.0, "行为", 124.0);
+            let b = section(24.0, tr("行为", "Behavior"), 186.0);
             for (i, (hit, on, title, sub)) in [
-                (Hit::Sound, cx.settings.sound, "播放截图音效", "截图复制成功后播放快门声。"),
-                (Hit::Autostart, cx.autostart, "登录时启动", "登录 Windows 后自动在托盘运行。"),
+                (Hit::Sound, cx.settings.sound, tr("播放截图音效", "Play Sound"), tr("截图复制成功后播放快门声。", "Play a shutter sound after copying.")),
+                (Hit::Autostart, cx.autostart, tr("登录时启动", "Launch at Login"), tr("登录 Windows 后自动在托盘运行。", "Start in the tray when you sign in to Windows.")),
             ]
             .into_iter()
             .enumerate()
             {
-                let y = row(b, i, title, sub);
+                let y = row(b, i, title, sub, 56.0);
                 switch(b, y, on);
                 hits.push((r(b.x, y, b.w, 62.0), hit));
             }
-            let b = section(198.0, "默认设置", 62.0);
-            let y = row(b, 0, "恢复快捷键与音效", "不影响登录启动和截图历史。");
-            let btn = r(b.right() - 112.0, y + 15.0, 96.0, 32.0);
+            let y = row(b, 2, tr("语言", "Language"), tr("切换后立即生效。", "Changes take effect right away."), 210.0);
+            let mut right = b.right() - 16.0;
+            for l in Lang::ALL.into_iter().rev() {
+                let on = l == cx.settings.lang;
+                let bw = cx.gfx.text_width(l.name(), ty(12.0).bold()) + 18.0;
+                let btn = r(right - bw, y + 15.0, bw, 32.0);
+                let hot = hover == Some(Hit::Lang(l));
+                d.round(btn, 7.0, if on { ACCENT } else { t.bg }, if on { 0.16 } else { 1.0 });
+                d.round_frame(btn, 7.0, if on || hot { ACCENT } else { t.line }, 1.0, if on { 1.5 } else { 1.0 });
+                let style = if on { ty(12.0).bold() } else { ty(12.0) };
+                d.text(l.name(), btn, style.center(), t.text, 1.0);
+                hits.push((btn, Hit::Lang(l)));
+                right -= bw + 6.0;
+            }
+            let b = section(260.0, tr("默认设置", "Defaults"), 62.0);
+            let y = row(b, 0, tr("恢复快捷键与音效", "Restore Shortcuts and Sound"), tr("不影响登录启动和截图历史。", "Your other settings and history stay."), 108.0);
+            let label = tr("恢复默认", "Restore");
+            let bw = cx.gfx.text_width(label, ty(12.0)) + 42.0;
+            let btn = r(b.right() - 16.0 - bw, y + 15.0, bw, 32.0);
             let hot = hover == Some(Hit::Restore);
             d.round(btn, 7.0, if hot { t.porcelain } else { t.bg }, 1.0);
             d.round_frame(btn, 7.0, if hot { ACCENT } else { t.line }, 1.0, 1.0);
             d.icon(icons::RESET, r(btn.x + 11.0, btn.y + 9.5, 13.0, 13.0), t.text, 1.0, 1.3);
-            d.text("恢复默认", r(btn.x + 30.0, btn.y, 64.0, 32.0), ty(12.0), t.text, 1.0);
+            d.text(label, r(btn.x + 30.0, btn.y, 64.0, 32.0), ty(12.0), t.text, 1.0);
             hits.push((btn, Hit::Restore));
 
-            let b = section(308.0, "更新", 124.0);
-            let y = row(b, 0, "自动更新", "跟随 GitHub 上发布的新版本，空闲时安装。");
+            let b = section(370.0, tr("更新", "Updates"), 124.0);
+            let y = row(b, 0, tr("自动更新", "Automatic Updates"), tr("跟随 GitHub 上发布的新版本，空闲时安装。", "Install new versions from GitHub when idle."), 56.0);
             switch(b, y, cx.settings.auto_update);
             hits.push((r(b.x, y, b.w, 62.0), Hit::AutoUpdate));
-            let y = row(b, 1, concat!("当前版本 v", env!("CARGO_PKG_VERSION")), &cx.update.status);
-            let btn = r(b.right() - 112.0, y + 15.0, 96.0, 32.0);
+            let label = if cx.update.found.is_some() { tr("更新并重启", "Update and Restart") } else { tr("检查更新", "Check for Updates") };
+            let bw = (cx.gfx.text_width(label, ty(12.0)) + 24.0).max(96.0);
+            let y = row(b, 1, &trf!("当前版本 v{}", "Current Version v{}", env!("CARGO_PKG_VERSION")), cx.update.status.get(), bw + 12.0);
+            let btn = r(b.right() - 16.0 - bw, y + 15.0, bw, 32.0);
             let hot = hover == Some(Hit::Update) && !cx.update.busy;
             d.round(btn, 7.0, if hot { t.porcelain } else { t.bg }, 1.0);
             d.round_frame(btn, 7.0, if hot { ACCENT } else { t.line }, 1.0, 1.0);
-            let label = if cx.update.found.is_some() { "更新并重启" } else { "检查更新" };
             d.text(label, btn, ty(12.0).center(), t.text, if cx.update.busy { 0.5 } else { 1.0 });
             hits.push((btn, Hit::Update));
         }
         _ => {
-            let b = section(24.0, "本机处理", 186.0);
+            let b = section(24.0, tr("本机处理", "On This PC"), 186.0);
             for (i, (title, sub)) in [
-                ("只为更新联网", "只访问 GitHub，可关闭；没有账号、上传或统计。"),
-                ("历史只在内存里", "最多三张，退出即清空，不写入临时文件。"),
-                ("链接由你决定", "二维码内容先预览，只有你点击后才打开网页。"),
+                (tr("只为更新联网", "Online Only for Updates"), tr("只访问 GitHub，可关闭；没有账号、上传或统计。", "Only GitHub, and you can turn it off. No account, uploads or tracking.")),
+                (tr("历史只在内存里", "History Stays in Memory"), tr("最多三张，退出即清空，不写入临时文件。", "Three at most, cleared when you quit. No temporary files.")),
+                (tr("链接由你决定", "You Decide About Links"), tr("二维码内容先预览，只有你点击后才打开网页。", "QR codes show a preview first. Pages open only when you click.")),
             ]
             .into_iter()
             .enumerate()
             {
-                row(b, i, title, sub);
+                row(b, i, title, sub, 0.0);
             }
-            let note = "截图只在你点保存时写入桌面。设置保存在当前用户的注册表 HKCU\\Software\\SnapClip。";
+            let note = tr("截图只在你点保存时写入桌面。设置保存在当前用户的注册表 HKCU\\Software\\SnapClip。", "Screenshots are written to the desktop only when you save them. Settings are stored in the registry under HKCU\\Software\\SnapClip.");
             d.text(note, r(x + 4.0, b.bottom() + 12.0, w - 8.0, 44.0), ty(12.0).wrap(), t.dim, 1.0);
         }
     }
