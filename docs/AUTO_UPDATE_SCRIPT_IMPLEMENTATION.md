@@ -32,7 +32,7 @@
 
 1. 使用 GitHub Releases API 获取发布列表，而不是 `/releases/latest`；后者会忽略 SnapClip 当前使用的 Pre-release。按 API `Link` 头翻页，最多读取 10 页；HTTP 非成功、限流或数据不完整均安全失败。
 2. 忽略 Draft，正式版和 Pre-release 使用同一选择规则。只接受 `vMAJOR.MINOR.PATCH` tag，取三段数字语义上最高的版本，而不是依赖 API 返回顺序。
-3. 选中 tag `vX.Y.Z` 后，只接受唯一的 `SnapClip-vX.Y.Z-arm64.zip` 资产；没有或出现重名资产均失败。不自动安装 DMG，也不接受其他命名或架构。
+3. 选中 tag `vX.Y.Z` 后，只接受唯一的 `SnapClip-vX.Y.Z-arm64.zip` 资产；没有该资产的 Release（例如只发布 Windows 版）会被跳过，重名则失败。不自动安装 DMG，也不接受其他命名或架构。
 4. 从已安装应用的 `CFBundleShortVersionString` 读取本地版本。tag 去掉前导 `v` 后必须与应用版本完全相同。三段版本数字不允许无意义前导零，每段最多 9 位；比较时先比较字符串长度、再按字典序比较，避免 shell 整数溢出。
 5. 目标版本不高于本地版本时不替换。允许后续增加显式的 `--force`，但本次不提供隐式降级。
 

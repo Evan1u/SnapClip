@@ -47,6 +47,7 @@ final class AppUpdater: ObservableObject {
   private let userDefaults: UserDefaults
   private let isSupported: Bool
   private let checkInterval: Duration
+  private let failureRetryInterval: Duration
   private let idleRetryInterval: Duration
   private var canRestartSilently: @MainActor () -> Bool = { false }
   /// Stops a failing download from repeating every idle minute.
@@ -62,6 +63,7 @@ final class AppUpdater: ObservableObject {
     ) as? String ?? "0.0.0",
     isSupported: Bool = AppUpdater.isInstalledCopy(Bundle.main.bundleURL),
     checkInterval: Duration = .seconds(6 * 60 * 60),
+    failureRetryInterval: Duration = .seconds(15 * 60),
     idleRetryInterval: Duration = .seconds(60)
   ) {
     self.runner = runner
@@ -69,6 +71,7 @@ final class AppUpdater: ObservableObject {
     self.currentVersion = currentVersion
     self.isSupported = isSupported
     self.checkInterval = checkInterval
+    self.failureRetryInterval = failureRetryInterval
     self.idleRetryInterval = idleRetryInterval
     automaticUpdatesEnabled =
       userDefaults.object(forKey: PreferenceKey.automaticUpdates) as? Bool ?? true
@@ -118,10 +121,12 @@ final class AppUpdater: ObservableObject {
 
   private func startLoopIfNeeded() {
     guard isSupported, automaticUpdatesEnabled, loopTask == nil else { return }
-    loopTask = Task { [weak self, checkInterval, idleRetryInterval] in
+    loopTask = Task { [weak self, checkInterval, failureRetryInterval, idleRetryInterval] in
       while !Task.isCancelled {
-        await self?.check()
-        let nextCheck = ContinuousClock.now.advanced(by: checkInterval)
+        // Right after login the network is often not up yet.
+        let succeeded = await self?.check() ?? false
+        let nextCheck = ContinuousClock.now.advanced(
+          by: succeeded ? checkInterval : failureRetryInterval)
         while !Task.isCancelled, ContinuousClock.now < nextCheck {
           await self?.installIfIdle()
           // Without a waiting update there is nothing to poll for.
@@ -145,8 +150,9 @@ final class AppUpdater: ObservableObject {
     await install(automatic: true)
   }
 
-  private func check() async {
-    guard !isBusy else { return }
+  @discardableResult
+  private func check() async -> Bool {
+    guard !isBusy else { return true }
     activity = .checking
     failedSinceLastCheck = false
     statusText = "正在检查更新…"
@@ -164,8 +170,10 @@ final class AppUpdater: ObservableObject {
           ? "v\(version) 上次安装失败，已恢复原版本。可手动重试。"
           : "新版本 v\(version) 可用。"
       }
+      return true
     } catch {
       statusText = "检查更新失败：\(error.localizedDescription)"
+      return false
     }
   }
 
@@ -316,8 +324,11 @@ private final class UpdateScriptSession {
     try? FileManager.default.removeItem(at: directory)
     guard status != 0 else { return }
     let marker = "错误："
-    let message = errors.split(separator: "\n").last { $0.contains(marker) }
-      .flatMap { $0.range(of: marker).map { range in String($0[range.upperBound...]) } }
-    throw UpdateError(message: message ?? "更新脚本异常退出（\(status)）。")
+    for line in errors.split(separator: "\n").reversed() {
+      if let range = line.range(of: marker) {
+        throw UpdateError(message: String(line[range.upperBound...]))
+      }
+    }
+    throw UpdateError(message: "更新脚本异常退出（\(status)）。")
   }
 }

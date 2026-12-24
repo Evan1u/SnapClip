@@ -562,6 +562,8 @@ tab=$(printf '\t')
 while IFS="$tab" read -r tag asset_count asset_url asset_digest; do
   [ -n "$tag" ] || continue
   is_release_version "$tag" || fail "Release tag 格式无效：$tag"
+  # Windows-only releases carry no Mac archive.
+  [ "$asset_count" != 0 ] || continue
   if [ -z "$BEST_TAG" ] || version_gt "$tag" "$BEST_TAG"; then
     BEST_TAG=$tag
     BEST_ASSET_COUNT=$asset_count
@@ -573,7 +575,7 @@ while IFS="$tab" read -r tag asset_count asset_url asset_digest; do
   fi
 done <"$CANDIDATES_FILE"
 
-[ -n "$BEST_TAG" ] || fail "没有找到符合 vMAJOR.MINOR.PATCH 的 Release"
+[ -n "$BEST_TAG" ] || fail "没有找到包含 Mac 安装包的 vMAJOR.MINOR.PATCH Release"
 [ "$BEST_DUPLICATE" = 0 ] || fail "最高版本 $BEST_TAG 出现重复 Release"
 [ "$BEST_ASSET_COUNT" = 1 ] || fail "$BEST_TAG 必须且只能包含一个 SnapClip-${BEST_TAG}-arm64.zip"
 

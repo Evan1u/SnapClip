@@ -6,6 +6,7 @@ import XCTest
 @MainActor
 private final class StubUpdateRunner: UpdateRunning {
   var checkResult = UpdateCheckResult.available(version: "9.0.0")
+  var checkError: UpdateError?
   var installError: UpdateError?
   /// Runs while the "download" is in progress.
   var duringDownload: () -> Void = {}
@@ -15,6 +16,7 @@ private final class StubUpdateRunner: UpdateRunning {
 
   func check() async throws -> UpdateCheckResult {
     checkCount += 1
+    if let checkError { throw checkError }
     return checkResult
   }
 
@@ -54,6 +56,7 @@ final class AppUpdaterTests: XCTestCase {
       currentVersion: "1.0.0",
       isSupported: isSupported,
       checkInterval: .seconds(60),
+      failureRetryInterval: .milliseconds(10),
       idleRetryInterval: .milliseconds(10)
     )
     self.updater = updater
@@ -164,6 +167,15 @@ final class AppUpdaterTests: XCTestCase {
     await waitUntil { runner.downloadCount == 1 }
     await settle()
     XCTAssertEqual(runner.downloadCount, 1)
+  }
+
+  func testFailedCheckIsRetriedSoon() async {
+    let runner = StubUpdateRunner()
+    runner.checkError = UpdateError(message: "网络不可用")
+    makeUpdater(runner).start { true }
+    await waitUntil { runner.checkCount > 1 }
+    runner.checkError = nil
+    await waitUntil { runner.installCount == 1 }
   }
 
   // MARK: - Script protocol

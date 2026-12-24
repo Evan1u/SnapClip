@@ -228,6 +228,14 @@ test_app_check() {
   [ "$output" = "current 1.4.1" ] && assert_version "$case_dir" 1.4.1
 }
 
+test_skips_release_without_mac_archive() {
+  case_dir=$(prepare_case windows-only-release)
+  make_release "$case_dir" 1.5.0 || return 1
+  /usr/bin/sed -i '' 's/^\[/[{"tag_name":"v1.6.0","draft":false,"assets":[{"name":"SnapClip-v1.6.0-windows-x64.exe"}]},/' "$case_dir/releases.json"
+  output=$(run_updater "$case_dir" --app-check 2>/dev/null) || return 1
+  [ "$output" = "available 1.5.0" ]
+}
+
 test_app_install_confirmed() {
   case_dir=$(prepare_case app-install)
   make_release "$case_dir" 1.5.0 || return 1
@@ -267,6 +275,7 @@ record "launch failure rollback" test_launch_failure_rollback
 record "active lock" test_active_lock
 record "signal rollback" test_signal_rollback
 record "app check protocol" test_app_check
+record "release without Mac archive" test_skips_release_without_mac_archive
 record "app install after confirmation" test_app_install_confirmed
 record "app install declined" test_app_install_declined
 record "app install without write access" test_app_install_read_only_parent
