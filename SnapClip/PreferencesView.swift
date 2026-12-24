@@ -236,6 +236,15 @@ struct PreferencesView: View {
 private struct UpdateSettingsSection: View {
   @ObservedObject var updater: AppUpdater
 
+  @ViewBuilder
+  private var updateButton: some View {
+    if updater.availableVersion == nil {
+      Button("检查更新", action: updater.checkNow)
+    } else {
+      Button("更新并重启", action: updater.installNow)
+    }
+  }
+
   var body: some View {
     SettingsSection(title: "更新", systemImage: "arrow.down.circle") {
       ToggleRow(
@@ -253,12 +262,9 @@ private struct UpdateSettingsSection: View {
         title: "当前版本 v\(updater.currentVersion)",
         subtitle: updater.statusText
       ) {
-        Button(
-          updater.availableVersion == nil ? "检查更新" : "更新并重启",
-          action: updater.availableVersion == nil ? updater.checkNow : updater.installNow
-        )
-        .buttonStyle(SettingsSecondaryButtonStyle())
-        .disabled(updater.isBusy)
+        updateButton
+          .buttonStyle(SettingsSecondaryButtonStyle())
+          .disabled(updater.isBusy)
       }
     }
   }

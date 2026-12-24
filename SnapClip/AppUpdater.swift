@@ -276,7 +276,7 @@ private final class UpdateScriptSession {
       process.currentDirectoryURL = URL(fileURLWithPath: "/")
       var environment = ProcessInfo.processInfo.environment
       environment["SNAPCLIP_APP_PATH"] = appURL.path
-      environment["SNAPCLIP_UPDATE_LOG"] = Self.logURL.path
+      environment["SNAPCLIP_UPDATE_LOG"] = UpdateScriptSession.logURL.path
       process.environment = environment
       process.standardInput = input
       process.standardOutput = output
@@ -286,7 +286,7 @@ private final class UpdateScriptSession {
         exitContinuation.finish()
       }
       try fileManager.createDirectory(
-        at: Self.logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        at: UpdateScriptSession.logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
       // Writing to a script that already exited must fail, not kill the app.
       _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
       try process.run()

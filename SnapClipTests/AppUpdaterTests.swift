@@ -30,11 +30,19 @@ private final class StubUpdateRunner: UpdateRunning {
   }
 }
 
+/// Whether a restart would lose anything right now.
+@MainActor
+private final class IdleFlag {
+  var isIdle: Bool
+  init(_ isIdle: Bool) { self.isIdle = isIdle }
+}
+
 @MainActor
 final class AppUpdaterTests: XCTestCase {
   private var defaults: UserDefaults!
   private var suiteName = ""
   private var updater: AppUpdater?
+  private var scripts: [URL] = []
 
   override func setUp() async throws {
     suiteName = "AppUpdaterTests.\(UUID().uuidString)"
@@ -44,6 +52,7 @@ final class AppUpdaterTests: XCTestCase {
   override func tearDown() async throws {
     updater?.stop()
     updater = nil
+    for script in scripts { try? FileManager.default.removeItem(at: script) }
     defaults.removePersistentDomain(forName: suiteName)
   }
 
@@ -87,20 +96,20 @@ final class AppUpdaterTests: XCTestCase {
   func testWaitsUntilThereIsNothingToLose() async {
     let runner = StubUpdateRunner()
     let updater = makeUpdater(runner)
-    var idle = false
-    updater.start { idle }
+    let flag = IdleFlag(false)
+    updater.start { flag.isIdle }
     await waitUntil { updater.availableVersion == "9.0.0" }
     await settle()
     XCTAssertEqual(runner.downloadCount, 0)
-    idle = true
+    flag.isIdle = true
     await waitUntil { runner.installCount == 1 }
   }
 
   func testDoesNotRestartWhenScreenshotIsTakenDuringDownload() async {
     let runner = StubUpdateRunner()
-    var idle = true
-    runner.duringDownload = { idle = false }
-    makeUpdater(runner).start { idle }
+    let flag = IdleFlag(true)
+    runner.duringDownload = { flag.isIdle = false }
+    makeUpdater(runner).start { flag.isIdle }
     await waitUntil { runner.downloadCount == 1 }
     await settle()
     XCTAssertEqual(runner.installCount, 0)
@@ -188,7 +197,7 @@ final class AppUpdaterTests: XCTestCase {
     let url = FileManager.default.temporaryDirectory
       .appendingPathComponent("\(UUID().uuidString).sh")
     try body.write(to: url, atomically: true, encoding: .utf8)
-    addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+    scripts.append(url)
     return ScriptUpdateRunner(scriptURL: url)
   }
 
