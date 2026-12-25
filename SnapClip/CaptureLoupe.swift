@@ -9,6 +9,10 @@ struct CaptureLoupe {
   static let cell: CGFloat = 8
   static let gap: CGFloat = 20
   static let textHeight: CGFloat = 44
+  /// Small enough for the longest color value.
+  static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+  /// Where the color value starts, right of its swatch.
+  static let labelInset: CGFloat = 25
   static let size = CGSize(
     width: CGFloat(columns) * cell + 2,
     height: CGFloat(rows) * cell + textHeight + 2
@@ -20,7 +24,7 @@ struct CaptureLoupe {
     let blue: UInt8
 
     var label: String {
-      String(format: "#%02X%02X%02X   %d, %d, %d", red, green, blue, red, green, blue)
+      String(format: "#%02X%02X%02X  %d, %d, %d", red, green, blue, red, green, blue)
     }
   }
 
@@ -110,7 +114,7 @@ struct CaptureLoupe {
     NSBezierPath(rect: frame.insetBy(dx: 0.5, dy: 0.5)).stroke()
 
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular),
+      .font: Self.font,
       .foregroundColor: NSColor.white.withAlphaComponent(0.92),
     ]
     ("X \(x)   Y \(y)" as NSString).draw(
@@ -124,6 +128,6 @@ struct CaptureLoupe {
     NSColor.white.withAlphaComponent(0.6).setStroke()
     NSBezierPath(rect: swatch.insetBy(dx: 0.5, dy: 0.5)).stroke()
     (pixel.label as NSString).draw(
-      at: CGPoint(x: swatch.maxX + 6, y: frame.minY + 5), withAttributes: attributes)
+      at: CGPoint(x: frame.minX + Self.labelInset, y: frame.minY + 6), withAttributes: attributes)
   }
 }
