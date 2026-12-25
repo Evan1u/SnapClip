@@ -6,6 +6,7 @@ import AppKit
 @MainActor
 final class CaptureOverlayView: NSView {
   let displaySnapshot: FrozenDisplaySnapshot
+  private let windows: WindowHitTester
 
   var onDecision: ((CaptureSelectionDecision) -> Void)?
   var onRequestCancel: ((UserCancelReason) -> Void)?
@@ -22,8 +23,13 @@ final class CaptureOverlayView: NSView {
   private var trackingAreaReference: NSTrackingArea?
   private var isInteractionPaused = false
 
-  init(frame frameRect: NSRect, displaySnapshot: FrozenDisplaySnapshot) {
+  init(
+    frame frameRect: NSRect,
+    displaySnapshot: FrozenDisplaySnapshot,
+    windows: WindowHitTester
+  ) {
     self.displaySnapshot = displaySnapshot
+    self.windows = windows
     super.init(frame: frameRect)
     wantsLayer = true
   }
@@ -116,11 +122,11 @@ final class CaptureOverlayView: NSView {
     }
     let old = mousePoint
     mousePoint = point
-    if var drag {
-      drag.currentPoint = point
-      self.drag = drag
-      onMouse?(!drag.isClick)
-      needsDisplay = true
+    if let previous = drag {
+      let current = CaptureDragState(startPoint: previous.startPoint, currentPoint: point)
+      drag = current
+      onMouse?(!current.isClick)
+      setNeedsDisplay(changedArea(from: previous, to: current))
       return
     }
     refreshWindowHover(at: point)
@@ -233,13 +239,8 @@ final class CaptureOverlayView: NSView {
         path.lineWidth = 2
         path.stroke()
       }
-      // In pixels, like the saved image and the magnifier.
-      let scale = displaySnapshot.image.pointScale
-      drawSizeLabel(
-        width: revealRect.width * scale,
-        height: revealRect.height * scale,
-        near: revealRect
-      )
+      let label = sizeLabel(for: revealRect)
+      label.text.draw(in: label.frame)
     }
 
     guard let mousePoint else { return }
@@ -260,29 +261,28 @@ final class CaptureOverlayView: NSView {
   private static let accent = NSColor(
     srgbRed: 0xE9 / 255, green: 0x65 / 255, blue: 0x48 / 255, alpha: 1)
 
-  private func drawSizeLabel(
-    width: CGFloat,
-    height: CGFloat,
-    near rect: CGRect
-  ) {
-    let text = "\(Int(width.rounded())) × \(Int(height.rounded()))"
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
-      .foregroundColor: NSColor.white,
-      .backgroundColor: NSColor.black.withAlphaComponent(0.55),
-    ]
-    let size = (text as NSString).size(withAttributes: attributes)
-    var labelRect = CGRect(
+  /// In pixels, like the saved image and the magnifier.
+  private func sizeLabel(for rect: CGRect) -> (text: NSAttributedString, frame: CGRect) {
+    let scale = displaySnapshot.image.pointScale
+    let text = NSAttributedString(
+      string: "\(Int((rect.width * scale).rounded())) × \(Int((rect.height * scale).rounded()))",
+      attributes: [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+        .foregroundColor: NSColor.white,
+        .backgroundColor: NSColor.black.withAlphaComponent(0.55),
+      ])
+    let size = text.size()
+    var frame = CGRect(
       x: rect.minX,
       y: min(rect.maxY + 6, bounds.maxY - size.height - 4),
       width: size.width + 12,
       height: size.height + 4
     )
-    labelRect.origin.x = max(
+    frame.origin.x = max(
       bounds.minX + 2,
-      min(labelRect.minX, bounds.maxX - labelRect.width - 2)
+      min(frame.minX, bounds.maxX - frame.width - 2)
     )
-    (text as NSString).draw(in: labelRect, withAttributes: attributes)
+    return (text, frame)
   }
 
   // MARK: Helpers
@@ -310,6 +310,21 @@ final class CaptureOverlayView: NSView {
     CaptureLoupe.frame(mouse: clamped(point), bounds: bounds).insetBy(dx: -2, dy: -2)
   }
 
+  /// What has to be drawn again when the mouse moves during a drag.
+  func changedArea(from old: CaptureDragState, to new: CaptureDragState) -> CGRect {
+    // The outline of the window gives way to the selection, or comes back.
+    guard old.isClick == new.isClick else { return bounds }
+    var area = loupeArea(at: old.currentPoint).union(loupeArea(at: new.currentPoint))
+    if !new.isClick {
+      for rect in [old, new].compactMap(draggedRect) {
+        // The outline is centered on the edge.
+        area = area.union(rect.insetBy(dx: -3, dy: -3))
+          .union(sizeLabel(for: rect).frame.insetBy(dx: -3, dy: -3))
+      }
+    }
+    return area.integral.intersection(bounds)
+  }
+
   private func selectionRect(for drag: CaptureDragState) -> CGRect? {
     CaptureSelectionMath.pixelSelectionRect(
       start: drag.startPoint,
@@ -328,10 +343,7 @@ final class CaptureOverlayView: NSView {
   }
 
   private func refreshWindowHover(at point: CGPoint) {
-    hoverWindow = WindowHitTester.hitTest(
-      appKitPoint: appKitPoint(for: point),
-      skipSelfWindows: true
-    )
+    hoverWindow = windows.hitTest(appKitPoint: appKitPoint(for: point))
     let rect =
       hoverWindow.map {
         CaptureGeometry.localRect(

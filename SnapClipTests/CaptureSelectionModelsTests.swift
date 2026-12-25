@@ -101,10 +101,10 @@ final class CaptureSelectionModelsTests: XCTestCase {
       frame: frame,
       displaySnapshot: FrozenDisplaySnapshot(
         displayID: 0,
-        // Far from any real window, so the whole display is marked.
-        frameInAppKitPoints: frame.offsetBy(dx: -50_000, dy: -50_000),
+        frameInAppKitPoints: frame,
         image: try CaptureImage(cgImage: image, pointScale: 2)
-      )
+      ),
+      windows: WindowHitTester(windows: [], mainDisplayHeight: 300)
     )
     var decision: CaptureSelectionDecision?
     view.onDecision = { decision = $0 }
@@ -136,6 +136,89 @@ final class CaptureSelectionModelsTests: XCTestCase {
       type == .leftMouseDown ? view.mouseDown(with: event) : view.mouseUp(with: event)
     }
     XCTAssertEqual(decision, .region(displayID: 0, rectInDisplayPoints: frame))
+  }
+
+  /// During a drag only part of the overlay is drawn again. Everything that
+  /// looks different afterwards has to lie in that part.
+  @MainActor
+  func testDragRedrawsEverythingThatChanged() throws {
+    let image = try makeImage(width: 800, height: 600) { x, y in
+      (x / 4 + y / 4) % 2 == 0 ? (40, 90, 200) : (240, 240, 230)
+    }
+    let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+    let view = CaptureOverlayView(
+      frame: frame,
+      displaySnapshot: FrozenDisplaySnapshot(
+        displayID: 0,
+        frameInAppKitPoints: frame,
+        image: try CaptureImage(cgImage: image, pointScale: 2)
+      ),
+      windows: WindowHitTester(windows: [], mainDisplayHeight: 300)
+    )
+    func draw() throws -> NSBitmapImageRep {
+      let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      return bitmap
+    }
+    let start = CGPoint(x: 150, y: 120)
+    view.mouseDown(
+      with: try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown, location: start, modifierFlags: [], timestamp: 0,
+          windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+
+    var previous = CaptureDragState(startPoint: start)
+    var before = try draw()
+    let points = [
+      CGPoint(x: 152, y: 121), CGPoint(x: 170, y: 140), CGPoint(x: 260, y: 200),
+      CGPoint(x: 263, y: 296), CGPoint(x: 390, y: 298), CGPoint(x: 300, y: 180),
+      CGPoint(x: 60, y: 40), CGPoint(x: 3, y: 2), CGPoint(x: 151, y: 121),
+    ]
+    for point in points {
+      let current = CaptureDragState(startPoint: start, currentPoint: point)
+      let area = view.changedArea(from: previous, to: current)
+      view.trackMouse(at: point)
+      let after = try draw()
+      let factor = CGFloat(after.pixelsWide) / frame.width
+      var missed = 0
+      for y in stride(from: 0, to: after.pixelsHigh, by: 1) {
+        for x in stride(from: 0, to: after.pixelsWide, by: 1) {
+          let position = CGPoint(
+            x: (CGFloat(x) + 0.5) / factor, y: 300 - (CGFloat(y) + 0.5) / factor)
+          guard !area.contains(position) else { continue }
+          var old = [0, 0, 0, 0, 0]
+          var new = old
+          before.getPixel(&old, atX: x, y: y)
+          after.getPixel(&new, atX: x, y: y)
+          if old != new { missed += 1 }
+        }
+      }
+      XCTAssertEqual(missed, 0, "moving to \(point)")
+      previous = current
+      before = after
+    }
+  }
+
+  func testClickTakesTheFrontWindowOrTheParentAroundIt() {
+    func window(_ id: CGWindowID, _ pid: pid_t, _ bounds: CGRect) -> WindowHitTester.Window {
+      .init(windowID: id, quartzBounds: bounds, ownerPID: pid)
+    }
+    let tester = WindowHitTester(
+      windows: [
+        window(1, 10, CGRect(x: 100, y: 100, width: 50, height: 50)),
+        window(2, 20, CGRect(x: 90, y: 90, width: 300, height: 300)),
+        window(3, 10, CGRect(x: 80, y: 80, width: 200, height: 200)),
+      ],
+      mainDisplayHeight: 1000
+    )
+    // The child window counts as its parent, even with another app between.
+    let child = tester.hitTest(appKitPoint: CGPoint(x: 110, y: 890))
+    XCTAssertEqual(child?.windowID, 3)
+    XCTAssertEqual(child?.ownerPID, 10)
+    XCTAssertEqual(child?.frameInAppKitPoints, CGRect(x: 80, y: 720, width: 200, height: 200))
+    XCTAssertEqual(tester.hitTest(appKitPoint: CGPoint(x: 200, y: 800))?.windowID, 2)
+    XCTAssertEqual(tester.hitTest(appKitPoint: CGPoint(x: 85, y: 915))?.windowID, 3)
+    XCTAssertNil(tester.hitTest(appKitPoint: CGPoint(x: 500, y: 500)))
   }
 
   private func makeImage(

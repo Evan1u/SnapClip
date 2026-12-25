@@ -165,6 +165,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       switch decision {
       case .cancelled:
         teardownPanels()
+        frozenScreens = []
         phase = .idle
         return .cancelled
 
@@ -199,7 +200,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
         let result: CaptureFlowResult
         do {
           let image = try await snapshotter.captureWindow(descriptor: descriptor)
-          result = try await enterEditing(
+          result = try enterEditing(
             displayImage: image,
             display: fallbackDisplay,
             descriptor: descriptor,
@@ -270,6 +271,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
   private func presentSelectionPanels(screens: [FrozenDisplaySnapshot], showsModes: Bool) {
     teardownPanels()
     panelViews.removeAll(keepingCapacity: true)
+    let windows = WindowHitTester.current()
 
     for screen in screens {
       let frame = screen.frameInAppKitPoints
@@ -284,7 +286,8 @@ final class CaptureSessionController: InPlaceCapturePresenting {
 
       let view = CaptureOverlayView(
         frame: NSRect(origin: .zero, size: frame.size),
-        displaySnapshot: screen
+        displaySnapshot: screen,
+        windows: windows
       )
       view.onDecision = { [weak self] decision in
         self?.finishSelection(decision)
@@ -442,7 +445,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
         pointScale: display.image.pointScale
       )
     }.value
-    return try await mountEditor(
+    return try mountEditor(
       display: display,
       image: image,
       editorRect: alignedRect,
@@ -460,7 +463,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     display: FrozenDisplaySnapshot?,
     descriptor: CaptureWindowDescriptor,
     soundEnabled: Bool
-  ) async throws -> CaptureFlowResult {
+  ) throws -> CaptureFlowResult {
     phase = .preparingImage
     guard let display else {
       teardownPanels()
@@ -483,7 +486,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     else {
       throw CaptureGeometryError.invalidGeometry
     }
-    return try await mountEditor(
+    return try mountEditor(
       display: display,
       image: displayImage,
       editorRect: editorRect,
@@ -500,19 +503,8 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     cropSourceImage: CaptureImage,
     cropSourceFrame: CGRect,
     soundEnabled: Bool
-  ) async throws -> CaptureFlowResult {
+  ) throws -> CaptureFlowResult {
     let capturedAt = Date()
-    let data: Data
-    do {
-      data = try await Task.detached(priority: .userInitiated) {
-        try image.pngData()
-      }.value
-    } catch {
-      teardownPanels()
-      phase = .idle
-      throw error
-    }
-
     guard let panel = panel(of: display.displayID) else {
       teardownPanels()
       phase = .idle
@@ -618,15 +610,9 @@ final class CaptureSessionController: InPlaceCapturePresenting {
 
     do {
       try core.begin(
-        pngData: data,
-        pixelSize: CGSize(
-          width: image.cgImage.width,
-          height: image.cgImage.height
-        ),
+        image: image,
         capturedAt: capturedAt,
-        target: .newCapture(capturedAt: capturedAt),
-        sourceRevision: 0,
-        pointsToImageScale: image.pointScale
+        target: .newCapture(capturedAt: capturedAt)
       )
     } catch {
       finishEditing()
@@ -775,13 +761,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
         cgImage: cropped,
         pointScale: editorPresentation.scale
       )
-      let data = try image.pngData()
-      try editorPresentation.core.replaceSource(
-        pngData: data,
-        pixelSize: CGSize(width: cropped.width, height: cropped.height),
-        pointsToImageScale: editorPresentation.scale,
-        annotations: transformed
-      )
+      try editorPresentation.core.replaceSource(image: image, annotations: transformed)
       editorPresentation.hostView.updateSelectionRect(alignedRect)
       self.editorPresentation?.editorRect = alignedRect
     } catch {
@@ -924,6 +904,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     for view in panelViews { view.pauseInteraction() }
     guard let panel = panel(of: display.displayID) else {
       teardownPanels()
+      frozenScreens = []
       phase = .idle
       return .cancelled
     }

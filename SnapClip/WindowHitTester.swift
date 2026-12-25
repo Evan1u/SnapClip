@@ -2,148 +2,121 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// Live Quartz hit testing for the window-capture mode. This intentionally
-/// reads window geometry only; actual window pixels come from ScreenCaptureKit.
 struct WindowHitTestResult: Sendable, Equatable {
   let windowID: CGWindowID
   /// AppKit global screen points (bottom-left origin).
   let frameInAppKitPoints: CGRect
   let ownerPID: pid_t
-  let ownerName: String?
-  let layer: Int
 }
 
-@MainActor
-enum WindowHitTester {
-  private static let systemProcessBlacklist: Set<String> = [
-    "Window Server",
-    "Dock",
-    "SystemUIServer",
-  ]
-
-  private struct Candidate {
+/// The windows a click can take, listed once when the screens are frozen: the
+/// frozen picture does not change afterwards, and asking the window server on
+/// every mouse move is slow. This reads window geometry only; actual window
+/// pixels come from ScreenCaptureKit.
+struct WindowHitTester: Sendable {
+  struct Window: Sendable {
     let windowID: CGWindowID
     let quartzBounds: CGRect
     let ownerPID: pid_t
-    let ownerName: String?
-    let layer: Int
 
     var area: CGFloat {
       quartzBounds.width * quartzBounds.height
     }
   }
 
-  static func hitTestAtMouse(skipSelfWindows: Bool = true) -> WindowHitTestResult? {
-    let appKitPoint = NSEvent.mouseLocation
-    return hitTest(appKitPoint: appKitPoint, skipSelfWindows: skipSelfWindows)
-  }
+  private static let systemProcessBlacklist: Set<String> = [
+    "Window Server",
+    "Dock",
+    "SystemUIServer",
+  ]
 
-  static func hitTest(
-    appKitPoint: CGPoint,
-    skipSelfWindows: Bool = true
-  ) -> WindowHitTestResult? {
-    let mainID = CGMainDisplayID()
-    guard mainID != 0 else { return nil }
-    let mainBounds = CGDisplayBounds(mainID)
-    guard mainBounds.width > 0, mainBounds.height > 0 else { return nil }
+  /// Front to back.
+  let windows: [Window]
+  let mainDisplayHeight: CGFloat
 
-    let quartzPoint = CGPoint(
-      x: appKitPoint.x,
-      y: mainBounds.height - appKitPoint.y
-    )
+  /// What is on screen now, without this app's own windows.
+  static func current() -> WindowHitTester {
+    let mainBounds = CGDisplayBounds(CGMainDisplayID())
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard
+      mainBounds.width > 0, mainBounds.height > 0,
       let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID)
         as? [[String: Any]]
     else {
-      return nil
+      return WindowHitTester(windows: [], mainDisplayHeight: mainBounds.height)
     }
 
-    let skipPIDs: Set<pid_t> = skipSelfWindows ? [getpid()] : []
+    let ownPID = getpid()
     let normalLevel = Int(CGWindowLevelForKey(.normalWindow))
     let popupLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
-    var best: Candidate?
-    var frontmostContainment: CGRect?
-
-    for info in list {
+    let windows: [Window] = list.compactMap { info in
       guard
         let boundsValue = info[kCGWindowBounds as String] as? [String: Any],
         let quartzBounds = CGRect(
           dictionaryRepresentation: boundsValue as CFDictionary
-        )
-      else {
-        continue
-      }
-      guard quartzBounds.contains(quartzPoint) else { continue }
-      guard
+        ),
         let number = info[kCGWindowNumber as String] as? NSNumber
       else {
-        continue
+        return nil
       }
-      let windowID = number.uint32Value
       let ownerPID = (info[kCGWindowOwnerPID as String] as? NSNumber)
         .map { pid_t($0.int32Value) } ?? 0
-      if skipPIDs.contains(ownerPID) { continue }
+      guard ownerPID != ownPID else { return nil }
 
-      let ownerName = info[kCGWindowOwnerName as String] as? String
       let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
-      guard layer >= normalLevel, layer <= popupLevel else { continue }
+      guard layer >= normalLevel, layer <= popupLevel else { return nil }
 
       if let alpha = info[kCGWindowAlpha as String] as? NSNumber,
         alpha.doubleValue <= 0
       {
-        continue
+        return nil
       }
-      if let ownerName, systemProcessBlacklist.contains(ownerName) {
-        continue
+      if let ownerName = info[kCGWindowOwnerName as String] as? String,
+        systemProcessBlacklist.contains(ownerName)
+      {
+        return nil
       }
       // Skip system full-screen overlays such as Mission Control and Spaces.
       if quartzBounds.width >= mainBounds.width - 1,
         quartzBounds.height >= mainBounds.height - 1
       {
-        continue
+        return nil
       }
-
-      let candidate = Candidate(
-        windowID: windowID,
+      return Window(
+        windowID: number.uint32Value,
         quartzBounds: quartzBounds,
-        ownerPID: ownerPID,
-        ownerName: ownerName,
-        layer: layer
+        ownerPID: ownerPID
       )
-
-      if best == nil {
-        best = candidate
-        frontmostContainment = quartzBounds.insetBy(dx: -1, dy: -1)
-        continue
-      }
-
-      // Promote a same-PID parent window that fully contains the frontmost
-      // candidate (Chromium/Electron child windows).
-      guard
-        let currentBest = best,
-        candidate.ownerPID == currentBest.ownerPID,
-        let containment = frontmostContainment,
-        candidate.quartzBounds.contains(containment)
-      else {
-        continue
-      }
-      if candidate.area > currentBest.area {
-        best = candidate
-      }
     }
+    return WindowHitTester(windows: windows, mainDisplayHeight: mainBounds.height)
+  }
 
-    guard let best else { return nil }
-    let appKitBounds = CaptureGeometry.appKitRect(
-      fromQuartzRect: best.quartzBounds,
-      mainDisplayHeight: mainBounds.height
+  func hitTest(appKitPoint: CGPoint) -> WindowHitTestResult? {
+    let point = CaptureGeometry.quartzPoint(
+      fromAppKitPoint: appKitPoint,
+      mainDisplayHeight: mainDisplayHeight
     )
+    let hits = windows.filter { $0.quartzBounds.contains(point) }
+    guard let frontmost = hits.first else { return nil }
+
+    // Promote a same-PID parent window that fully contains the frontmost
+    // one (Chromium/Electron child windows).
+    let containment = frontmost.quartzBounds.insetBy(dx: -1, dy: -1)
+    var best = frontmost
+    for window in hits.dropFirst()
+    where window.ownerPID == frontmost.ownerPID
+      && window.quartzBounds.contains(containment)
+      && window.area > best.area
+    {
+      best = window
+    }
     return WindowHitTestResult(
       windowID: best.windowID,
-      frameInAppKitPoints: appKitBounds,
-      ownerPID: best.ownerPID,
-      ownerName: best.ownerName,
-      layer: best.layer
+      frameInAppKitPoints: CaptureGeometry.appKitRect(
+        fromQuartzRect: best.quartzBounds,
+        mainDisplayHeight: mainDisplayHeight
+      ),
+      ownerPID: best.ownerPID
     )
   }
 }

@@ -62,9 +62,11 @@ final class EditorCanvasView: NSView {
   /// Shared with the session core so toolbar changes and new annotations read
   /// from the same app-run style defaults.
   let styleStore: EditorToolStyleStore
-  private var image: NSImage?
   private var sourceCGImage: CGImage?
-  private var mosaicPreviewCache: [CGFloat: NSImage] = [:]
+  private var mosaicPreviewCache: [CGFloat: CGImage] = [:]
+  /// The part of an image that was drawn last, for the next draw. Its keys are
+  /// images that `sourceCGImage` or `mosaicPreviewCache` keep alive.
+  private var displayImageCache: [ObjectIdentifier: (sourceRect: CGRect, image: NSImage)] = [:]
   private var lastViewport = EditorCanvasViewport(
     modelRect: .zero,
     displayRect: .zero
@@ -206,13 +208,13 @@ final class EditorCanvasView: NSView {
 
   func setImage(_ image: NSImage?) {
     clearQRCodes()
-    self.image = image
     self.sourceCGImage = image?.cgImage(
       forProposedRect: nil,
       context: nil,
       hints: nil
     )
     mosaicPreviewCache.removeAll()
+    displayImageCache.removeAll()
     scrollOffset = 0
     needsDisplay = true
   }
@@ -610,6 +612,10 @@ final class EditorCanvasView: NSView {
     _ cgImage: CGImage,
     sourceRect: CGRect
   ) -> NSImage? {
+    let key = ObjectIdentifier(cgImage)
+    if let cached = displayImageCache[key], cached.sourceRect == sourceRect {
+      return cached.image
+    }
     let cropRect = CGRect(
       x: sourceRect.minX,
       y: sourceRect.minY,
@@ -625,6 +631,7 @@ final class EditorCanvasView: NSView {
       )
     )
     result.addRepresentation(representation)
+    displayImageCache[key] = (sourceRect, result)
     return result
   }
 
@@ -905,14 +912,7 @@ final class EditorCanvasView: NSView {
       let sourceRect = interactionState.isCropModeActive
         ? interactionState.originalPixelBounds
         : interactionState.crop.appliedCropRect
-      if let pixellatedCG = pixellated.cgImage(
-        forProposedRect: nil,
-        context: nil,
-        hints: nil
-      ), let displayImage = croppedDisplayImage(
-        pixellatedCG,
-        sourceRect: sourceRect
-      ) {
+      if let displayImage = croppedDisplayImage(pixellated, sourceRect: sourceRect) {
         displayImage.draw(
           in: viewport.displayRect,
           from: .zero,
@@ -926,16 +926,12 @@ final class EditorCanvasView: NSView {
     }
   }
 
-  private func pixellatedPreview(scale: CGFloat) -> NSImage? {
+  private func pixellatedPreview(scale: CGFloat) -> CGImage? {
     let key = max(scale, 1)
     if let cached = mosaicPreviewCache[key] {
       return cached
     }
-    guard let cgImage = image?.cgImage(
-      forProposedRect: nil,
-      context: nil,
-      hints: nil
-    ), let filter = CIFilter(name: "CIPixellate") else {
+    guard let cgImage = sourceCGImage, let filter = CIFilter(name: "CIPixellate") else {
       return nil
     }
     let input = CIImage(cgImage: cgImage)
@@ -945,13 +941,8 @@ final class EditorCanvasView: NSView {
     guard let result = SharedCIContext.shared.createCGImage(output, from: output.extent) else {
       return nil
     }
-    let representation = NSBitmapImageRep(cgImage: result)
-    let resultImage = NSImage(
-      size: NSSize(width: representation.pixelsWide, height: representation.pixelsHigh)
-    )
-    resultImage.addRepresentation(representation)
-    mosaicPreviewCache[key] = resultImage
-    return resultImage
+    mosaicPreviewCache[key] = result
+    return result
   }
 
   private func drawText(_ annotation: TextAnnotation, selected: Bool) {
