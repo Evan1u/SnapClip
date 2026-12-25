@@ -486,8 +486,9 @@ fn whole_workflow() {
     let live = sys::capture(shots.1).unwrap();
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
+    let outline = |i: &Image| i.pixel(sx as u32, 300) == [0x48, 0x65, 0xE9, 255];
+    wait("outline of the window", || outline(&sys::capture(shots.1).unwrap()));
     let marked = shots.take("11-window");
-    assert_eq!(marked.pixel(sx as u32, 300), [0x48, 0x65, 0xE9, 255], "outline of the window");
     assert_eq!(marked.pixel(200, 400), live.pixel(200, 400), "the window is not darkened");
     // The magnifier: 21 x 15 pixels, 8 times as large, 20 away from the mouse.
     let mid = |img: &Image| img.pixel(480 + 21 + 10 * 8 + 4, 300 + 21 + 7 * 8 + 4);
