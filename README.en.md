@@ -78,7 +78,7 @@ Copy, edit, save or pin a recent screenshot again at any time. History lives onl
 | Platform | Download | Requirements |
 |---|---|---|
 | **macOS** | [**SnapClip-v2.1.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.zip) | Apple silicon, macOS 14 or later |
-| **Windows** | [**SnapClip-v2.1.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-windows-x64.exe) | x64, Windows 10 1809 or later |
+| **Windows** | [**SnapClip-v2.2.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.2.0/SnapClip-v2.2.0-windows-x64.exe) | x64, Windows 10 1809 or later |
 
 <details>
 <summary>SHA-256 checksums</summary>
@@ -86,7 +86,7 @@ Copy, edit, save or pin a recent screenshot again at any time. History lives onl
 ```text
 6f78074bd4637c5bab4c4b57a5ab236d143265e19a4077e2cad1d9619869a312  SnapClip-v2.1.0-arm64.dmg
 a387f8f33c9ad056f3824e659f4cd3add5af29209e5c11e23eb76591b2428d98  SnapClip-v2.1.0-arm64.zip
-c6b916dad0f35b09ff4ca5693599dc289490ef4e1022732cb1aa4bfc243c8596  SnapClip-v2.1.0-windows-x64.exe
+8bc355c7d80e164ab14f6df6a832d7b934f9f3e07c98229c12c020f5b7de6219  SnapClip-v2.2.0-windows-x64.exe
 ```
 
 </details>
@@ -113,7 +113,8 @@ Versions 1.5.1 and earlier have no automatic updates, so you need to install a n
 |---|---|---|
 | Capture a region | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>4</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
 | Capture the main display | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>3</kbd> | <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
-| Switch to window capture | <kbd>Space</kbd> | <kbd>Space</kbd> |
+| Capture a window | <kbd>Space</kbd>, then click the window | Click the window |
+| Move the mouse pixel by pixel | — | Arrow keys, with <kbd>Shift</kbd> 10 pixels |
 | Finish and copy | Double-click the image or click ✓ | Double-click the image, <kbd>Enter</kbd> or click ✓ |
 | Long Screenshot | <kbd>L</kbd> | <kbd>L</kbd> |
 | Pin | <kbd>P</kbd> | <kbd>P</kbd> |

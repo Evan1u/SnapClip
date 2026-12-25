@@ -78,7 +78,7 @@ macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统�
 | 平台 | 下载 | 系统要求 |
 |---|---|---|
 | **macOS** | [**SnapClip-v2.1.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.zip) | Apple 芯片，macOS 14 或更高 |
-| **Windows** | [**SnapClip-v2.1.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-windows-x64.exe) | x64，Windows 10 1809 或更高 |
+| **Windows** | [**SnapClip-v2.2.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.2.0/SnapClip-v2.2.0-windows-x64.exe) | x64，Windows 10 1809 或更高 |
 
 <details>
 <summary>SHA-256 校验值</summary>
@@ -86,7 +86,7 @@ macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统�
 ```text
 6f78074bd4637c5bab4c4b57a5ab236d143265e19a4077e2cad1d9619869a312  SnapClip-v2.1.0-arm64.dmg
 a387f8f33c9ad056f3824e659f4cd3add5af29209e5c11e23eb76591b2428d98  SnapClip-v2.1.0-arm64.zip
-c6b916dad0f35b09ff4ca5693599dc289490ef4e1022732cb1aa4bfc243c8596  SnapClip-v2.1.0-windows-x64.exe
+8bc355c7d80e164ab14f6df6a832d7b934f9f3e07c98229c12c020f5b7de6219  SnapClip-v2.2.0-windows-x64.exe
 ```
 
 </details>
@@ -113,7 +113,8 @@ v1.5.1 及更早的版本没有自动更新，需要手动安装一次新版。
 |---|---|---|
 | 截取选区 | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>4</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
 | 截取主显示器 | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>3</kbd> | <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
-| 切换到窗口截图 | <kbd>空格</kbd> | <kbd>空格</kbd> |
+| 截取窗口 | <kbd>空格</kbd>，再点窗口 | 直接点窗口 |
+| 逐像素移动鼠标 | — | 方向键，加 <kbd>Shift</kbd> 为 10 像素 |
 | 完成并复制 | 双击画面或点 ✓ | 双击画面、<kbd>Enter</kbd> 或点 ✓ |
 | 长截图 | <kbd>L</kbd> | <kbd>L</kbd> |
 | 贴图 | <kbd>P</kbd> | <kbd>P</kbd> |
