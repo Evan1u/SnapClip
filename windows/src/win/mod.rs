@@ -5,7 +5,6 @@
 //! loop (menus, dialogs) is queued in `Ctx::modal` and runs unborrowed.
 
 pub mod gfx;
-mod grab;
 mod icons;
 mod long;
 pub mod ocr;
@@ -37,6 +36,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::Dialogs::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
@@ -46,11 +46,11 @@ const WM_EVENT: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_REPAINT: u32 = WM_APP + 3;
 const WM_SHOW_PANEL: u32 = WM_APP + 4;
-/// A shortcut or a combination to record, caught by the keyboard hook.
-const WM_GRAB: u32 = WM_APP + 5;
-const WM_RECORDED: u32 = WM_APP + 6;
-/// A full-screen game came to the front or left it.
-const WM_GAME: u32 = WM_APP + 7;
+/// Another window came to the front.
+const WM_FOREGROUND: u32 = WM_APP + 5;
+/// Some games fill the screen only after coming to the front, so look again.
+const GAME_TIMER: usize = 2;
+const GAME_CHECK_MS: u32 = 5000;
 const MAIN_CLASS: PCWSTR = w!("SnapClipMain");
 const WINDOW_CLASS: PCWSTR = w!("SnapClipWindow");
 /// Only registered during a long screenshot.
@@ -166,8 +166,8 @@ struct App {
     panel: Panel,
     prefs: Option<Prefs>,
     taskbar_created: u32,
-    /// Another program has registered one of the shortcuts.
-    taken: bool,
+    /// A full-screen game is in front, so the shortcuts are released.
+    in_game: bool,
     saving: bool,
     recognizing: bool,
     /// Confirmed shots that have not reached the history yet.
@@ -281,19 +281,19 @@ fn start() -> Result<()> {
             panel: Panel::default(),
             prefs: None,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
-            taken: false,
+            in_game: settings.pause_in_games && sys::game_in_front(),
             saving: false,
             recognizing: false,
             encoding: 0,
         };
-        grab::pause_in_games(settings.pause_in_games);
-        grab::start();
         app.register_hotkeys();
         app.tray(NIM_ADD);
         // A silent failure here would look like a broken program.
         if let Some(e) = app.cx.hotkey_error.clone() {
             app.notify(&e, true);
         }
+        SetTimer(Some(main), GAME_TIMER, GAME_CHECK_MS, None);
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
         app.start_updates();
         if first_run {
             settings.save();
@@ -315,6 +315,11 @@ fn start() -> Result<()> {
         });
     }
     Ok(())
+}
+
+unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    let main = HWND(MAIN.load(Ordering::Relaxed) as *mut _);
+    let _ = unsafe { PostMessageW(Some(main), WM_FOREGROUND, WPARAM(0), LPARAM(0)) };
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -494,23 +499,6 @@ impl App {
                 HOTKEY_CANCEL => Cmd::LongCancel,
                 n => Cmd::Capture { full: n == 2 },
             }),
-            WM_GRAB => {
-                // The program that had the shortcut may be gone by now.
-                if self.taken {
-                    self.register_hotkeys();
-                }
-                self.cx.cmds.push(Cmd::Capture { full: w.0 == 1 });
-            }
-            WM_GAME => {
-                self.register_hotkeys();
-                self.tray(NIM_MODIFY);
-            }
-            WM_RECORDED => {
-                let full = self.prefs.as_mut().and_then(|p| p.take_record());
-                if let (Some(full), Some(key)) = (full, crate::core::hotkey::Hotkey::unpack(w.0 as u32)) {
-                    self.cx.cmds.push(Cmd::SetHotkey { full, key });
-                }
-            }
             WM_EVENT => {
                 let events = std::mem::take(&mut *EVENTS.lock().unwrap());
                 for e in events {
@@ -545,6 +533,8 @@ impl App {
                     self.notify(tr("显示器设置已变化，请重试。", "The display setup changed. Try again."), true);
                 }
             }
+            WM_FOREGROUND => self.check_game(),
+            WM_TIMER if w.0 == GAME_TIMER => self.check_game(),
             WM_TIMER => self.update_timer(),
             WM_ENDSESSION => return None,
             m if m == self.taskbar_created => self.tray(NIM_ADD),
@@ -658,7 +648,6 @@ impl App {
             Cmd::SuspendHotkeys(on) => {
                 if on {
                     self.unregister_hotkeys();
-                    grab::record();
                 } else {
                     self.register_hotkeys();
                 }
@@ -682,7 +671,7 @@ impl App {
             Cmd::SetPauseInGames(on) => {
                 self.cx.settings.pause_in_games = on;
                 self.cx.settings.save();
-                grab::pause_in_games(on);
+                self.check_game();
                 self.refresh();
             }
             Cmd::SetAutoUpdate(on) => self.set_auto_update(on),
@@ -1040,7 +1029,7 @@ impl App {
             uCallbackMessage: WM_TRAY,
             ..Default::default()
         };
-        let tip = if grab::paused() {
+        let tip = if self.in_game {
             tr("SnapClip（游戏中，快捷键已停用）", "SnapClip (shortcuts off during the game)").into()
         } else {
             trf!("SnapClip（{} 截图）", "SnapClip ({} to capture)", self.cx.settings.region.display())
@@ -1066,19 +1055,35 @@ impl App {
     // MARK: hotkeys
 
     fn unregister_hotkeys(&self) {
-        grab::set([None; 2]);
         unsafe {
             let _ = UnregisterHotKey(Some(self.cx.main), 1);
             let _ = UnregisterHotKey(Some(self.cx.main), 2);
         }
     }
 
-    /// The keyboard hook gets the shortcuts even if another program has them.
-    /// Registering them as well covers what a hook can't see: keys pressed while
-    /// a program running as administrator is in front.
+    /// Releases the shortcuts while a full-screen game is in front.
+    fn check_game(&mut self) {
+        let game = self.cx.settings.pause_in_games && sys::game_in_front();
+        if self.in_game == game {
+            return;
+        }
+        self.in_game = game;
+        self.tray(NIM_MODIFY);
+        // Recording a shortcut registers them when it ends.
+        if self.prefs.as_ref().is_some_and(|p| p.recording()) {
+            return;
+        }
+        self.register_hotkeys();
+        // Another program may have taken them during the game.
+        if let Some(e) = self.cx.hotkey_error.clone() {
+            self.notify(&e, true);
+        }
+    }
+
+    /// Registers both shortcuts; on conflict the other one still works.
     fn register_hotkeys(&mut self) {
         self.unregister_hotkeys();
-        if grab::paused() {
+        if self.in_game {
             self.cx.hotkey_error = None;
             return;
         }
@@ -1091,10 +1096,8 @@ impl App {
             })
             .map(|(_, k)| k.display())
             .collect();
-        grab::set([Some(s.region), Some(s.screen)]);
-        self.taken = !failed.is_empty();
         let was = self.cx.hotkey_error.take();
-        if !failed.is_empty() && !grab::active() {
+        if !failed.is_empty() {
             let msg = trf!(
                 "快捷键 {} 已被其他程序（比如飞书、微信）占用，请在设置里换一组，或在那个程序里改掉。",
                 "Another app already uses {}. Pick a different shortcut in Settings, or change it in that app.",
