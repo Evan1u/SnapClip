@@ -2,6 +2,8 @@
 
 use super::gfx::*;
 use super::sys::{self, Monitor};
+use super::camera::Camera;
+use super::setup::{Mode, ModeBar, Setup};
 use super::{icons, invalidate, key_down, set_cursor, Cmd, Ctx, Modal};
 use crate::core::editor::*;
 use crate::core::geom::*;
@@ -65,6 +67,8 @@ enum Phase {
     /// a click would take, and the mouse.
     Select { drag: Option<(usize, P, P)>, hover: Option<(usize, R)>, at: Option<(usize, P)> },
     Edit(Box<Edit>),
+    /// The area is chosen and the options are shown.
+    Record(Box<Setup>),
 }
 
 pub struct Session {
@@ -72,6 +76,7 @@ pub struct Session {
     windows: Vec<RECT>,
     phase: Phase,
     stamp: Stamp,
+    bar: ModeBar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -180,6 +185,7 @@ impl Session {
             windows,
             phase: Phase::Select { drag: None, hover: None, at: None },
             stamp: sys::now(),
+            bar: ModeBar::new(),
         })
     }
 
@@ -236,6 +242,149 @@ impl Session {
         self.redraw();
     }
 
+    fn begin_recording(&mut self, cx: &mut Ctx, screen: usize, area: R) {
+        let sc = &self.screens[screen];
+        let bounds = r(0.0, 0.0, sc.frame.w as f32, sc.frame.h as f32);
+        self.phase = Phase::Record(Box::new(Setup::new(cx, screen, area, bounds, sc.mon.scale)));
+        self.redraw();
+    }
+
+    /// Continues with a selected area in the way the bar says.
+    fn selected(&mut self, cx: &mut Ctx, screen: usize, area: R) {
+        if self.bar.mode == Mode::Record {
+            return self.begin_recording(cx, screen, area);
+        }
+        self.begin_edit(cx, screen, area);
+        match self.bar.mode {
+            Mode::Long => cx.cmds.push(Cmd::Long),
+            Mode::Text => self.recognize(cx),
+            _ => {}
+        }
+    }
+
+    fn recognize(&mut self, cx: &mut Ctx) {
+        if let Phase::Edit(e) = &mut self.phase {
+            let hwnd = self.screens[e.screen].hwnd;
+            e.switch(cx, hwnd, Tool::Ocr);
+        }
+    }
+
+    /// A click on the bar. An area that is already chosen stays.
+    fn choose(&mut self, cx: &mut Ctx, mode: Mode) {
+        self.bar.mode = mode;
+        match &mut self.phase {
+            Phase::Select { .. } => {}
+            Phase::Edit(e) => {
+                let (i, area) = (e.screen, e.ed.crop);
+                let hwnd = self.screens[i].hwnd;
+                match mode {
+                    Mode::Shot => e.switch(cx, hwnd, Tool::Select),
+                    Mode::Text => e.switch(cx, hwnd, Tool::Ocr),
+                    Mode::Long => cx.cmds.push(Cmd::Long),
+                    Mode::Record => self.begin_recording(cx, i, area),
+                }
+            }
+            Phase::Record(s) if mode != Mode::Record => {
+                let (i, area) = (s.screen, s.area);
+                self.selected(cx, i, area);
+            }
+            Phase::Record(_) => {}
+        }
+        self.redraw();
+    }
+
+    /// The screen that shows the bar. It goes away once there is work that
+    /// changing the kind of capture would lose.
+    fn bar_screen(&self) -> Option<usize> {
+        match &self.phase {
+            Phase::Select { drag: Some((_, a, b)), .. } if a != b => None,
+            Phase::Select { at, .. } => at.map(|a| a.0),
+            Phase::Edit(e) if e.can_go_long() => Some(e.screen),
+            Phase::Edit(_) => None,
+            Phase::Record(s) => Some(s.screen),
+        }
+    }
+
+    /// Mouse messages for the bar never reach what is below it.
+    fn handle_bar(&mut self, cx: &mut Ctx, i: usize, msg: u32, l: LPARAM) -> bool {
+        let hwnd = self.screens[i].hwnd;
+        let idle = match &self.phase {
+            Phase::Select { drag, .. } => drag.is_none(),
+            Phase::Edit(e) => e.ed.gesture.is_none() && e.down.is_none(),
+            Phase::Record(s) => s.idle(),
+        };
+        if !self.bar.busy() && (!idle || self.bar.area.is_none() || self.bar_screen() != Some(i)) {
+            self.bar.over = false;
+            return false;
+        }
+        match msg {
+            WM_SETCURSOR if self.bar.over => set_cursor(Some(IDC_ARROW)),
+            WM_MOUSEMOVE => {
+                let was = self.bar.over;
+                if !self.bar.moved(pt(l)) {
+                    if was {
+                        invalidate(hwnd);
+                    }
+                    return false;
+                }
+                match &mut self.phase {
+                    // The magnifier would cover the bar.
+                    Phase::Select { hover, .. } => *hover = None,
+                    Phase::Edit(e) => (e.hover, e.mouse) = (None, pt(l)),
+                    Phase::Record(s) => s.left(),
+                }
+                set_cursor(Some(IDC_ARROW));
+                invalidate(hwnd);
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                if !self.bar.pressed(pt(l)) {
+                    return false;
+                }
+                unsafe { SetCapture(hwnd) };
+            }
+            WM_LBUTTONUP if self.bar.busy() => {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                if let Some(m) = self.bar.released(pt(l)) {
+                    self.choose(cx, m);
+                }
+                invalidate(hwnd);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// What to record, if the options are open.
+    pub fn take_recording(&mut self) -> Option<(RECT, Monitor, Stamp, Option<Camera>)> {
+        let Phase::Record(s) = &mut self.phase else { return None };
+        let m = self.screens[s.screen].mon;
+        let b = s.area.offset(m.rect.left as f32, m.rect.top as f32);
+        let rc = RECT { left: b.x as i32, top: b.y as i32, right: b.right() as i32, bottom: b.bottom() as i32 };
+        Some((rc, m, self.stamp, s.camera.take()))
+    }
+
+    pub fn set_camera(&mut self, cx: &mut Ctx) {
+        if let Phase::Record(s) = &mut self.phase {
+            s.set_camera(cx, self.screens[s.screen].hwnd, true);
+        }
+        self.redraw();
+    }
+
+    pub fn camera_failed(&mut self, cx: &mut Ctx, e: &str) {
+        if let Phase::Record(s) = &mut self.phase {
+            s.camera_failed(cx, e);
+        }
+        self.redraw();
+    }
+
+    pub fn redraw(&self) {
+        for s in &self.screens {
+            invalidate(s.hwnd);
+        }
+    }
+
     fn screen_under_cursor(&self) -> usize {
         let mut c = POINT::default();
         let _ = unsafe { GetCursorPos(&mut c) };
@@ -258,7 +407,8 @@ impl Session {
         }
         let active = match &self.phase {
             Phase::Edit(e) => e.screen,
-            _ => self.screen_under_cursor(),
+            Phase::Record(s) => s.screen,
+            Phase::Select { .. } => self.screen_under_cursor(),
         };
         let hwnd = self.screens[active].hwnd;
         unsafe {
@@ -269,12 +419,6 @@ impl Session {
 
     pub fn monitor_of(&self, hwnd: HWND) -> Option<usize> {
         self.screens.iter().position(|s| s.hwnd == hwnd)
-    }
-
-    fn redraw(&self) {
-        for s in &self.screens {
-            invalidate(s.hwnd);
-        }
     }
 
     // MARK: called by the application
@@ -397,11 +541,45 @@ impl Session {
             }
             _ => {}
         }
-        if matches!(self.phase, Phase::Select { .. }) {
-            self.handle_select(cx, i, msg, w, l)
-        } else {
-            self.handle_edit(cx, i, msg, w, l)
+        if self.handle_bar(cx, i, msg, l) {
+            return Some(LRESULT(0));
         }
+        match self.phase {
+            Phase::Select { .. } => self.handle_select(cx, i, msg, w, l),
+            Phase::Edit(_) => self.handle_edit(cx, i, msg, w, l),
+            Phase::Record(_) => self.handle_record(cx, i, msg, w, l),
+        }
+    }
+
+    fn handle_record(&mut self, cx: &mut Ctx, i: usize, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        let Phase::Record(s) = &mut self.phase else { return None };
+        let hwnd = self.screens[s.screen].hwnd;
+        match msg {
+            WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => cx.cmds.push(Cmd::EndSession),
+            WM_KEYDOWN if w.0 == VK_RETURN.0 as usize => cx.cmds.push(Cmd::Record),
+            WM_RBUTTONUP => cx.cmds.push(Cmd::EndSession),
+            // The other screens are only dimmed.
+            WM_SETCURSOR if i != s.screen => set_cursor(Some(IDC_ARROW)),
+            _ if i != s.screen => return None,
+            WM_SETCURSOR => s.show_cursor(),
+            WM_MOUSEMOVE => {
+                s.moved(cx, pt(l));
+                s.show_cursor();
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                unsafe { SetCapture(hwnd) };
+                s.pressed(cx, pt(l));
+            }
+            WM_LBUTTONUP => {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                s.released(cx, hwnd, pt(l));
+            }
+            _ => return None,
+        }
+        invalidate(hwnd);
+        Some(LRESULT(0))
     }
 
     fn handle_select(&mut self, cx: &mut Ctx, i: usize, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
@@ -453,7 +631,7 @@ impl Session {
                 };
                 match sel {
                     Some(s) if click || s.w >= MIN_SELECTION * k && s.h >= MIN_SELECTION * k => {
-                        self.begin_edit(cx, i, s);
+                        self.selected(cx, i, s);
                         set_cursor(Some(IDC_ARROW));
                     }
                     _ => invalidate(hwnd),
@@ -586,6 +764,7 @@ impl Session {
     }
 
     fn try_paint(&mut self, cx: &Ctx, i: usize) -> Result<()> {
+        let bar_here = self.bar_screen() == Some(i);
         let sc = &mut self.screens[i];
         let (w, h) = (sc.frame.w, sc.frame.h);
         if sc.target.is_none() {
@@ -626,12 +805,31 @@ impl Session {
                     d.round(bg, 4.0 * k, 0, 0.62);
                     d.text(&label, bg, ty.center(), WHITE, 1.0);
                 }
-                if let Some((_, q)) = at.filter(|a| a.0 == i) {
+                if let Some((_, q)) = at.filter(|a| a.0 == i && !(bar_here && self.bar.over)) {
                     paint_loupe(&d, &sc.frame, q, screen, k);
                 }
             }
             Phase::Edit(e) if e.screen == i => e.paint(cx, &d, t, screen, k),
-            Phase::Edit(_) => d.rect(screen, 0, 0.45),
+            Phase::Record(s) if s.screen == i => s.paint(cx, &d, &t.frame, screen),
+            Phase::Edit(_) | Phase::Record(_) => d.rect(screen, 0, 0.45),
+        }
+        if bar_here {
+            self.bar.mode = match &self.phase {
+                Phase::Select { .. } => self.bar.mode,
+                Phase::Edit(e) if e.ed.tool == Tool::Ocr => Mode::Text,
+                Phase::Edit(_) => Mode::Shot,
+                Phase::Record(_) => Mode::Record,
+            };
+            // The toolbars may need the same place.
+            let b = self.bar.place(cx, screen, k);
+            let taken = matches!(&self.phase, Phase::Edit(e) if e.hits.iter().any(|h| h.0.intersect(b).is_some()));
+            if taken {
+                self.bar.hide();
+            } else {
+                self.bar.paint(cx, &d, screen, k);
+            }
+        } else if self.bar_screen().is_none() {
+            self.bar.hide();
         }
         unsafe { rt.EndDraw(None, None) }
     }

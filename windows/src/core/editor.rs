@@ -170,6 +170,20 @@ pub fn edge_point(b: R, (hx, hy): (i8, i8)) -> P {
     )
 }
 
+/// The edge or corner to resize by when the mouse is at `q`.
+pub fn edge_at(b: R, q: P, tol: f32) -> Option<(i8, i8)> {
+    if let Some(e) = EDGES.iter().find(|e| edge_point(b, **e).dist(q) <= tol) {
+        return Some(*e);
+    }
+    // The whole border is draggable, not only the visible knobs.
+    let c = b.corners();
+    [(0, -1), (1, 0), (0, 1), (-1, 0)]
+        .into_iter()
+        .enumerate()
+        .find(|(i, _)| q.dist_to_segment(c[*i], c[(*i + 1) % 4]) <= tol * 0.6)
+        .map(|(_, e)| e)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Gesture {
     Create { start: P, draft: Annotation },
@@ -403,20 +417,7 @@ impl Editor {
     }
 
     pub fn crop_edge_at(&self, q: P, tol: f32) -> Option<(i8, i8)> {
-        let b = self.crop_draft?;
-        if let Some(e) = EDGES
-            .iter()
-            .find(|e| edge_point(b, **e).dist(q) <= tol)
-        {
-            return Some(*e);
-        }
-        // The whole border is draggable, not only the visible knobs.
-        let c = b.corners();
-        [(0, -1), (1, 0), (0, 1), (-1, 0)]
-            .into_iter()
-            .enumerate()
-            .find(|(i, _)| q.dist_to_segment(c[*i], c[(*i + 1) % 4]) <= tol * 0.6)
-            .map(|(_, e)| e)
+        edge_at(self.crop_draft?, q, tol)
     }
 
     // MARK: tools
@@ -591,7 +592,7 @@ impl Editor {
                     Some(original.offset(q.x - start.x, q.y - start.y).shifted_into(self.bounds));
             }
             Gesture::CropResize { edge, original } => {
-                self.crop_draft = Some(resize_crop(*original, *edge, q, self.bounds));
+                self.crop_draft = Some(resize_crop(*original, *edge, q, self.bounds, MIN_CROP));
             }
             Gesture::CropNew { start, original } => {
                 let n = R::from_points(*start, self.bounds.clamp(q));
@@ -776,9 +777,9 @@ fn resized(a: &Annotation, handle: Handle, q: P, crop: R, constrain: bool, scale
     out
 }
 
-fn resize_crop(b: R, (hx, hy): (i8, i8), q: P, bounds: R) -> R {
+pub fn resize_crop(b: R, (hx, hy): (i8, i8), q: P, bounds: R, min: f32) -> R {
     let q = bounds.clamp(q);
-    let (mw, mh) = (MIN_CROP.min(bounds.w), MIN_CROP.min(bounds.h));
+    let (mw, mh) = (min.min(bounds.w), min.min(bounds.h));
     let (mut x0, mut y0, mut x1, mut y1) = (b.x, b.y, b.right(), b.bottom());
     // A selection smaller than the minimum may start out below it.
     match hx {

@@ -4,14 +4,21 @@
 //! call the procedure re-entrantly, so anything that spins its own message
 //! loop (menus, dialogs) is queued in `Ctx::modal` and runs unborrowed.
 
+mod camera;
 pub mod gfx;
+pub mod grab;
 mod icons;
 mod long;
+pub mod media;
 pub mod ocr;
 mod overlay;
 mod panel;
 mod pin;
+mod record;
+mod setup;
+pub mod sound;
 pub mod sys;
+pub mod tape;
 pub mod update;
 
 use crate::core::editor::{Color, Style};
@@ -20,11 +27,14 @@ use crate::core::image::Image;
 use crate::core::lang::{tr, Lang};
 use crate::trf;
 use crate::core::ocr::Word;
+use crate::core::record::Options;
 use crate::core::qr;
 use gfx::Gfx;
 use long::Long;
 use overlay::{Origin, Session};
 use panel::{Panel, Prefs};
+use record::Recorder;
+use setup::Choice;
 use pin::Pin;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -68,6 +78,8 @@ enum Event {
     EditOcr { gen: u64, result: std::result::Result<Vec<Word>, String> },
     EditQr { gen: u64, codes: Vec<qr::Code> },
     Update(update::Progress),
+    CameraFailed(String),
+    Recorded(std::result::Result<std::path::PathBuf, String>),
 }
 
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
@@ -93,6 +105,7 @@ enum Modal {
     TrayMenu,
     PinMenu(HWND),
     PickColor { owner: HWND, initial: Color },
+    RecordMenu { owner: HWND, choice: Choice, at: crate::core::geom::P },
 }
 
 /// What windows ask the application to do.
@@ -105,6 +118,12 @@ enum Cmd {
     LongDone,
     LongEdit,
     LongCancel,
+    Record,
+    RecordPause,
+    RecordDone,
+    RecordDiscard,
+    RecordShow,
+    RecordClose,
     PinCopy(HWND),
     PinSave(HWND),
     PinReset(HWND),
@@ -131,7 +150,7 @@ enum Cmd {
     RestoreDefaults,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum ItemCmd {
     Copy,
     Pin,
@@ -146,6 +165,8 @@ struct Ctx {
     main: HWND,
     style: Style,
     settings: Settings,
+    /// Options of the next recording.
+    record: Options,
     dark: bool,
     status: (String, bool),
     hotkey_error: Option<String>,
@@ -162,6 +183,7 @@ struct App {
     history: History,
     session: Option<Session>,
     long: Option<Long>,
+    recorder: Option<Recorder>,
     pins: Vec<Pin>,
     panel: Panel,
     prefs: Option<Prefs>,
@@ -265,6 +287,7 @@ fn start() -> Result<()> {
                 main,
                 style: Style::default(),
                 settings,
+                record: sys::load_recording(),
                 dark: sys::dark_mode(),
                 status: (tr("就绪", "Ready").into(), false),
                 hotkey_error: None,
@@ -277,6 +300,7 @@ fn start() -> Result<()> {
             history: History::default(),
             session: None,
             long: None,
+            recorder: None,
             pins: Vec::new(),
             panel: Panel::default(),
             prefs: None,
@@ -357,6 +381,7 @@ fn run_modal() {
     while let Some(m) = with_app(|a| a.cx.modal.pop()).flatten() {
         match m {
             Modal::TrayMenu => tray_menu(),
+            Modal::RecordMenu { owner, choice, at } => record_menu(owner, choice, at),
             Modal::PinMenu(hwnd) => pin_menu(hwnd),
             Modal::PickColor { owner, initial } => {
                 let (r, g, b) = initial.rgb();
@@ -396,14 +421,22 @@ fn tray_menu() {
             let s = sys::wide(s);
             let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(s.as_ptr()));
         };
-        item(1, &trf!("截取选区或窗口\t{region}", "Capture Region or Window\t{region}"));
-        item(2, &trf!("截取主显示器\t{screen}", "Capture Main Display\t{screen}"));
-        if pins > 0 {
-            item(5, &trf!("关闭全部贴图（{pins}）", "Close All Pins ({pins})"));
-        }
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        if let Some(v) = update {
-            item(6, &trf!("更新到 v{v} 并重启", "Update to v{v} and Restart"));
+        let recording = with_app(|a| a.recorder.as_ref().filter(|r| r.busy()).map(|r| (r.menu_title(), r.paused()))).flatten();
+        if let Some((title, paused)) = &recording {
+            let title = sys::wide(title);
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(title.as_ptr()));
+            item(11, if *paused { tr("继续录屏", "Resume Recording") } else { tr("暂停录屏", "Pause Recording") });
+            item(12, tr("结束并保存录屏", "Stop and Save Recording"));
+        } else {
+            item(1, &trf!("截取选区或窗口\t{region}", "Capture Region or Window\t{region}"));
+            item(2, &trf!("截取主显示器\t{screen}", "Capture Main Display\t{screen}"));
+            if pins > 0 {
+                item(5, &trf!("关闭全部贴图（{pins}）", "Close All Pins ({pins})"));
+            }
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            if let Some(v) = update {
+                item(6, &trf!("更新到 v{v} 并重启", "Update to v{v} and Restart"));
+            }
         }
         item(3, tr("设置…", "Settings…"));
         item(4, tr("退出 SnapClip", "Quit SnapClip"));
@@ -421,8 +454,70 @@ fn tray_menu() {
                 4 => Some(Cmd::Quit),
                 5 => Some(Cmd::PinCloseAll),
                 6 => Some(Cmd::InstallUpdate),
+                11 => Some(Cmd::RecordPause),
+                12 => Some(Cmd::RecordDone),
                 _ => None,
             })
+        });
+    }
+}
+
+/// Devices or mouse options, below the arrow that was clicked.
+fn record_menu(owner: HWND, choice: Choice, at: crate::core::geom::P) {
+    let Some(options) = with_app(|a| a.cx.record.clone()) else { return };
+    let (devices, chosen, on) = match choice {
+        Choice::Mic => (sound::microphones(), &options.mic_id, options.mic),
+        Choice::Camera => (media::cameras(), &options.camera_id, options.camera),
+        Choice::Mouse => (Vec::new(), &options.mic_id, false),
+    };
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        let item = |id: usize, s: &str, on: bool| {
+            let flags = if id == 0 { MF_GRAYED } else { MF_STRING } | if on { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(menu, flags, id, &HSTRING::from(s));
+        };
+        let known = devices.iter().any(|d| d.0 == *chosen);
+        match choice {
+            Choice::Mouse => {
+                item(1, tr("录下鼠标指针", "Record the Pointer"), options.pointer);
+                item(2, tr("标出鼠标点击", "Highlight Clicks"), options.clicks);
+            }
+            _ if devices.is_empty() => {
+                item(0, if choice == Choice::Mic { tr("没有找到麦克风", "No microphone found") } else { tr("没有找到摄像头", "No camera found") }, false)
+            }
+            _ => {
+                if choice == Choice::Mic {
+                    item(1, tr("系统默认", "System Default"), on && !known);
+                }
+                for (i, (id, name)) in devices.iter().enumerate() {
+                    // Without a choice the first camera is used.
+                    let used = id == chosen || choice == Choice::Camera && !known && i == 0;
+                    item(i + 2, name, on && used);
+                }
+            }
+        }
+        let mut pt = POINT { x: at.x as i32, y: at.y as i32 };
+        let _ = ClientToScreen(owner, &mut pt);
+        let id = TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, None, owner, None).0 as usize;
+        let _ = DestroyMenu(menu);
+        if id == 0 {
+            return;
+        }
+        with_app(|a| {
+            let o = &mut a.cx.record;
+            let device = id.checked_sub(2).and_then(|i| devices.get(i)).map(|d| d.0.clone()).unwrap_or_default();
+            match choice {
+                Choice::Mouse if id == 1 => o.pointer = !o.pointer,
+                Choice::Mouse => o.clicks = !o.clicks,
+                Choice::Mic => (o.mic, o.mic_id) = (true, device),
+                Choice::Camera => o.camera_id = device,
+            }
+            if let Some(s) = &mut a.session {
+                if choice == Choice::Camera {
+                    s.set_camera(&mut a.cx);
+                }
+                s.redraw();
+            }
         });
     }
 }
@@ -460,6 +555,10 @@ fn pin_menu(hwnd: HWND) {
 impl App {
     fn handle(&mut self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         if msg == WM_REPAINT {
+            if let Some(b) = self.recorder.as_ref().and_then(|r| r.bubble.as_ref()).filter(|b| b.hwnd == hwnd) {
+                b.show();
+                return Some(LRESULT(0));
+            }
             invalidate(hwnd);
             return Some(LRESULT(0));
         }
@@ -473,6 +572,9 @@ impl App {
         }
         if let Some(s) = self.long.as_mut().filter(|s| s.is(hwnd)) {
             return s.handle(&mut self.cx, hwnd, msg, w, l);
+        }
+        if let Some(r) = self.recorder.as_mut().filter(|r| r.is(hwnd)) {
+            return r.handle(&mut self.cx, hwnd, msg, w, l);
         }
         if let Some(pin) = self.pins.iter_mut().find(|p| p.hwnd == hwnd) {
             return pin.handle(&mut self.cx, msg, w, l);
@@ -512,7 +614,7 @@ impl App {
                         self.panel.toggle(&mut self.cx, &self.history);
                     }
                 }
-                WM_RBUTTONUP if !self.capturing() => self.cx.modal.push(Modal::TrayMenu),
+                WM_RBUTTONUP if !self.capturing() || self.recording() => self.cx.modal.push(Modal::TrayMenu),
                 _ => return None,
             },
             WM_SHOW_PANEL => {
@@ -527,7 +629,9 @@ impl App {
             }
             // Frozen frames no longer match the screens.
             WM_DISPLAYCHANGE => {
-                if self.capturing() {
+                if self.recording() {
+                    self.cx.cmds.push(Cmd::RecordDone);
+                } else if self.capturing() {
                     self.end_session();
                     self.end_long();
                     self.notify(tr("显示器设置已变化，请重试。", "The display setup changed. Try again."), true);
@@ -536,7 +640,12 @@ impl App {
             WM_FOREGROUND => self.check_game(),
             WM_TIMER if w.0 == GAME_TIMER => self.check_game(),
             WM_TIMER => self.update_timer(),
-            WM_ENDSESSION => return None,
+            WM_ENDSESSION => {
+                if w.0 != 0 {
+                    self.finish_recording_now();
+                }
+                return None;
+            }
             m if m == self.taskbar_created => self.tray(NIM_ADD),
             _ => return None,
         }
@@ -567,6 +676,29 @@ impl App {
                     self.keep(img, Origin::New, stamp, then);
                 }
             }
+            Cmd::Record => self.start_recording(),
+            Cmd::RecordPause => {
+                if let Some(r) = &mut self.recorder {
+                    r.toggle_pause(&self.cx);
+                }
+            }
+            Cmd::RecordDone => {
+                if let Some(r) = &mut self.recorder {
+                    r.finish(&self.cx);
+                }
+            }
+            Cmd::RecordDiscard => {
+                if let Some(r) = self.recorder.take() {
+                    r.discard();
+                }
+                self.set_status(tr("已放弃录屏", "Recording discarded"), false);
+            }
+            Cmd::RecordShow => {
+                if let Some(record::State::Saved(path)) = self.recorder.take().map(Recorder::into_state) {
+                    sys::show_in_folder(&path);
+                }
+            }
+            Cmd::RecordClose => self.recorder = None,
             Cmd::PinCopy(h) => {
                 if let Some(pin) = self.pins.iter().find(|p| p.hwnd == h) {
                     let (img, pin) = (pin.img.clone(), h.0 as isize);
@@ -640,6 +772,7 @@ impl App {
             Cmd::Quit => {
                 self.end_session();
                 self.end_long();
+                self.finish_recording_now();
                 self.pins.clear();
                 self.unregister_hotkeys();
                 unsafe { PostQuitMessage(0) };
@@ -711,13 +844,23 @@ impl App {
 
     /// A selection, an editor or a long screenshot is open.
     fn capturing(&self) -> bool {
-        self.session.is_some() || self.long.is_some()
+        self.session.is_some() || self.long.is_some() || self.recording()
+    }
+
+    fn recording(&self) -> bool {
+        self.recorder.as_ref().is_some_and(Recorder::busy)
     }
 
     fn capture(&mut self, full: bool) {
+        // The same shortcut ends a recording.
+        if self.recording() {
+            return self.cx.cmds.push(Cmd::RecordDone);
+        }
         if self.capturing() {
             return;
         }
+        // The message about the last recording must not be in the picture.
+        self.recorder = None;
         self.panel.hide_before_capture();
         match Session::start(&mut self.cx, full) {
             Some(s) => self.session = Some(s),
@@ -797,6 +940,56 @@ impl App {
         }
     }
 
+    fn start_recording(&mut self) {
+        let Some((area, mon, stamp, camera)) = self.session.as_mut().and_then(Session::take_recording) else { return };
+        let Some(folder) = sys::desktop_dir() else {
+            return self.notify(tr("找不到桌面文件夹", "The desktop folder is missing"), true);
+        };
+        sys::save_recording_options(&self.cx.record);
+        self.end_session();
+        // Wait until the frozen picture has left the screen.
+        for _ in 0..3 {
+            let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+        }
+        self.recorder = Recorder::start(area, &mon, stamp, camera, folder, &self.cx);
+        match &self.recorder {
+            None => self.notify(tr("无法开始录屏，请重试。", "Couldn't start the recording. Try again."), true),
+            Some(r) if r.keys_only => {
+                let msg = trf!(
+                    "正在录屏：按 {} 结束，或右键点托盘图标。",
+                    "Recording: press {} to stop, or right-click the tray icon.",
+                    self.cx.settings.region.display()
+                );
+                self.notify(&msg, false)
+            }
+            Some(_) => self.set_status(tr("正在录屏", "Recording the screen"), false),
+        }
+    }
+
+    fn on_recorded(&mut self, result: std::result::Result<std::path::PathBuf, String>) {
+        match &result {
+            Ok(path) => {
+                let copied = sys::copy_file(self.cx.main, path).is_ok();
+                if self.cx.settings.sound {
+                    sys::play_shutter();
+                }
+                let name = sys::file_name(path);
+                self.set_status(&trf!("已保存到桌面：{name}", "Saved to the desktop: {name}"), !copied);
+            }
+            Err(e) => self.set_status(&tape::explain(e), true),
+        }
+        if let Some(r) = &mut self.recorder {
+            r.finished(&self.cx, result);
+        }
+    }
+
+    /// Before the program or Windows ends.
+    fn finish_recording_now(&mut self) {
+        if let Some(r) = self.recorder.take().filter(Recorder::busy) {
+            r.finish_now(&self.cx);
+        }
+    }
+
     fn end_long(&mut self) {
         if self.long.take().is_some() {
             self.release_long_keys();
@@ -851,6 +1044,14 @@ impl App {
                 Err(e) => self.notify(&trf!("保存失败：{e}", "Couldn't save: {e}"), true),
             },
             Event::Update(p) => self.on_update(p),
+            Event::Recorded(result) => self.on_recorded(result),
+            Event::CameraFailed(e) => {
+                if let Some(s) = &mut self.session {
+                    s.camera_failed(&mut self.cx, &e);
+                } else if let Some(r) = &mut self.recorder {
+                    r.bubble = None;
+                }
+            }
             Event::Saved { result, in_editor } => {
                 self.saving = false;
                 let (msg, err) = match result {

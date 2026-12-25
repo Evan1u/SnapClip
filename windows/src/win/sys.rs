@@ -6,8 +6,9 @@ use crate::core::history::Stamp;
 use crate::core::hotkey::Hotkey;
 use crate::core::image::Image;
 use crate::core::lang::{self, tr, Lang};
+use crate::core::record::Options;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -17,6 +18,7 @@ use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
+use windows::Win32::System::Performance::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::*;
@@ -32,6 +34,16 @@ pub fn wide(s: &str) -> Vec<u16> {
 pub fn now() -> Stamp {
     let t = unsafe { GetLocalTime() };
     Stamp { year: t.wYear, month: t.wMonth, day: t.wDay, hour: t.wHour, minute: t.wMinute, second: t.wSecond }
+}
+
+/// The clock that sound devices use too, in units of 100 ns.
+pub fn ticks() -> i64 {
+    let (mut t, mut f) = (0, 0);
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut t);
+        let _ = QueryPerformanceFrequency(&mut f);
+    }
+    (t as i128 * 10_000_000 / f.max(1) as i128) as i64
 }
 
 // MARK: monitors and windows
@@ -350,6 +362,19 @@ pub fn copy_text(owner: HWND, text: &str) -> Result<()> {
     })
 }
 
+/// Puts a file on the clipboard, to be pasted into chats and folders.
+pub fn copy_file(owner: HWND, path: &Path) -> Result<()> {
+    const CF_HDROP: u32 = 15;
+    let head = DROPFILES { pFiles: size_of::<DROPFILES>() as u32, fWide: true.into(), ..Default::default() };
+    let mut data = unsafe { std::slice::from_raw_parts(&head as *const _ as *const u8, size_of_val(&head)) }.to_vec();
+    // A list of names, ended by an empty one.
+    data.extend(wide(&path.to_string_lossy()).into_iter().chain([0]).flat_map(u16::to_le_bytes));
+    with_clipboard(owner, || {
+        unsafe { EmptyClipboard()? };
+        put(CF_HDROP, &data)
+    })
+}
+
 pub fn paste_text(owner: HWND) -> Option<String> {
     with_clipboard(owner, || unsafe {
         let h = HGLOBAL(GetClipboardData(CF_UNICODETEXT)?.0);
@@ -378,23 +403,58 @@ pub fn desktop_dir() -> Option<PathBuf> {
     }
 }
 
+pub fn save_png(dir: &Path, png: &[u8], stamp: Stamp) -> std::result::Result<String, String> {
+    let (mut f, path) = new_file(dir, stamp, "png")?;
+    f.write_all(png).map(|_| file_name(&path)).map_err(|e| {
+        let _ = std::fs::remove_file(&path);
+        e.to_string()
+    })
+}
+
+/// Moves a finished recording out of the temporary folder.
+pub fn save_recording(dir: &Path, from: &Path, stamp: Stamp, extension: &str) -> std::result::Result<PathBuf, String> {
+    let (f, path) = new_file(dir, stamp, extension)?;
+    drop(f);
+    // Renaming does not reach other drives.
+    let moved = std::fs::rename(from, &path).or_else(|_| {
+        std::fs::copy(from, &path)?;
+        std::fs::remove_file(from)
+    });
+    moved.map(|_| path.clone()).map_err(|e| {
+        let _ = std::fs::remove_file(&path);
+        e.to_string()
+    })
+}
+
+pub fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 /// Never overwrites: later saves get a numeric suffix.
-pub fn save_png(dir: &std::path::Path, png: &[u8], stamp: Stamp) -> std::result::Result<String, String> {
+fn new_file(dir: &Path, stamp: Stamp, extension: &str) -> std::result::Result<(std::fs::File, PathBuf), String> {
     for attempt in 1..1000 {
-        let name = stamp.file_name(attempt);
-        let path = dir.join(&name);
+        let path = dir.join(stamp.file_name(attempt, extension));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut f) => {
-                return f.write_all(png).map(|_| name).map_err(|e| {
-                    let _ = std::fs::remove_file(&path);
-                    e.to_string()
-                });
-            }
+            Ok(f) => return Ok((f, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
         }
     }
     Err(tr("同名文件过多", "too many files with the same name").into())
+}
+
+/// Opens the folder with the file selected.
+pub fn show_in_folder(path: &Path) -> bool {
+    let path = wide(&path.to_string_lossy());
+    unsafe {
+        let item = ILCreateFromPathW(PCWSTR(path.as_ptr()));
+        if item.is_null() {
+            return false;
+        }
+        let shown = SHOpenFolderAndSelectItems(item, None, 0).is_ok();
+        ILFree(Some(item));
+        shown
+    }
 }
 
 /// Callers must validate the link first (`core::qr::link_host`).
@@ -456,6 +516,34 @@ fn write_dword(name: PCWSTR, v: u32) {
     unsafe {
         let _ = RegSetKeyValueW(HKEY_CURRENT_USER, KEY, name, REG_DWORD.0, Some(&v as *const _ as *const _), 4);
     }
+}
+
+fn read_text(name: PCWSTR) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut n = size_of_val(&buf) as u32;
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, KEY, name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut n)) };
+    r.is_ok().then(|| String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())]))
+}
+
+fn write_text(name: PCWSTR, text: &str) {
+    let w = wide(text);
+    unsafe {
+        let _ = RegSetKeyValueW(HKEY_CURRENT_USER, KEY, name, REG_SZ.0, Some(w.as_ptr() as *const _), w.len() as u32 * 2);
+    }
+}
+
+pub fn load_recording() -> Options {
+    Options {
+        mic_id: read_text(w!("RecordMicrophone")).unwrap_or_default(),
+        camera_id: read_text(w!("RecordCamera")).unwrap_or_default(),
+        ..read_dword(KEY, w!("Record")).map(Options::unpack).unwrap_or_default()
+    }
+}
+
+pub fn save_recording_options(o: &Options) {
+    write_dword(w!("Record"), o.pack());
+    write_text(w!("RecordMicrophone"), &o.mic_id);
+    write_text(w!("RecordCamera"), &o.camera_id);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

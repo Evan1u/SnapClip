@@ -11,11 +11,12 @@ use snapclip::core::geom::*;
 use snapclip::core::image::Image;
 use snapclip::core::lang::Lang;
 use snapclip::core::layout;
-use snapclip::win::gfx::Gfx;
+use snapclip::win::gfx::{ty, Gfx};
 use snapclip::win::sys;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -365,9 +366,11 @@ fn fullscreen(folder: &std::path::Path) -> App {
     App(child)
 }
 
-#[test]
-#[ignore = "takes over mouse, keyboard and clipboard"]
-fn whole_workflow() {
+/// There is only one mouse: one workflow after the other.
+static MOUSE: Mutex<()> = Mutex::new(());
+
+fn prepare() -> (MutexGuard<'static, ()>, R, Shots) {
+    let turn = MOUSE.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -379,7 +382,179 @@ fn whole_workflow() {
     println!("screen {screen:?} scale {}", mon.scale);
     assert_eq!(mon.scale, 1.0, "run at 100% scaling");
     assert!(screen.w >= 1000.0 && screen.h >= 700.0);
-    let shots = Shots(dir, mon.rect);
+    (turn, screen, Shots(dir, mon.rect))
+}
+
+fn is_wine() -> bool {
+    unsafe { GetModuleHandleW(w!("ntdll.dll")).is_ok_and(|h| GetProcAddress(h, s!("wine_get_version")).is_some()) }
+}
+
+/// The window with the buttons of a recording, known by its size.
+fn control_bar() -> Option<R> {
+    let mut last = None;
+    loop {
+        let h = unsafe { FindWindowExW(None, last, OVERLAY, None) }.ok()?;
+        let mut rc = RECT::default();
+        unsafe { GetWindowRect(h, &mut rc).ok()? };
+        let b = sys::rect_of(rc);
+        if (b.w, b.h) == (420.0, 104.0) && unsafe { IsWindowVisible(h) }.as_bool() {
+            return Some(b);
+        }
+        last = Some(h);
+    }
+}
+
+/// SnapClip's files on the desktop.
+fn recordings() -> Vec<PathBuf> {
+    let files = std::fs::read_dir(sys::desktop_dir().unwrap()).unwrap().map(|f| f.unwrap().path());
+    files.filter(|f| f.extension().is_some_and(|e| e == "gif" || e == "mp4")).collect()
+}
+
+#[test]
+#[ignore = "takes over mouse, keyboard and clipboard"]
+fn recording_workflow() {
+    let (_turn, _, shots) = prepare();
+    // Chinese characters are as wide as high, so the buttons can be found.
+    sys::Settings { lang: Lang::Chinese, ..Default::default() }.save();
+    sys::save_recording_options(&Default::default());
+    let g = Gfx::new().unwrap();
+    PICTURE.with(|c| *c.borrow_mut() = Some(stage_picture(&g, 840, 700)));
+    let stage = unsafe {
+        let inst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+        let wc = WNDCLASSW { lpfnWndProc: Some(stage_proc), hInstance: inst, lpszClassName: w!("Stage2"), ..Default::default() };
+        RegisterClassW(&wc);
+        CreateWindowExW(
+            WS_EX_TOPMOST, w!("Stage2"), w!("Stage2"), WS_POPUP | WS_VISIBLE, 60, 90, 840, 700, None, None, Some(inst), None,
+        )
+        .unwrap()
+    };
+    let _app = App(Command::new(EXE).arg("--background").spawn().unwrap());
+    wait("tray window", || unsafe { FindWindowW(w!("SnapClipMain"), None) }.is_ok());
+    pump(400);
+    let begin = || {
+        chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+        wait("overlay", || overlay().is_some());
+        pump(200);
+    };
+    let middle = shots.1.right as f32 / 2.0;
+    // 截图 is 60 wide, 长截图 74, 录屏 60 and 提取文字 88, after a grip of 30.
+    let mode = |x: f32| p(middle - 160.0 + x, 34.0);
+    let area = r(200.0, 200.0, 600.0, 420.0);
+    let panel = |x: f32, y: f32| p(area.center().x - 168.0 + x, area.center().y - 86.0 + y);
+
+    // The bar changes the kind of capture before and after an area is chosen.
+    begin();
+    hover(p(400.0, 300.0));
+    shots.take("40-modes");
+    select(area);
+    shots.take("41-modes-editor");
+    click(mode(194.0));
+    shots.take("42-recording-options");
+    // Move the area and put it back.
+    drag(p(250.0, 230.0), p(300.0, 260.0));
+    drag(p(300.0, 260.0), p(250.0, 230.0));
+    click(mode(60.0));
+    chord(&[VK_RETURN]);
+    wait("editor to close", || overlay().is_none());
+    wait("picture", || clipboard_image().is_some_and(|i| (i.w, i.h) == (600, 420)));
+
+    // GIF, with clicks marked.
+    begin();
+    drag(mode(12.0), p(middle - 148.0 + 200.0, 34.0));
+    shots.take("43-modes-moved");
+    click(p(mode(194.0).x + 200.0, 34.0));
+    select(area);
+    click(panel(120.0, 80.0));
+    click(panel(208.0, 80.0));
+    hover(panel(168.0, 36.0));
+    shots.take("44-recording-gif");
+    // The arrow next to the mouse opens a menu with two entries.
+    click(panel(307.0, 120.0));
+    pump(300);
+    shots.take("45-recording-menu");
+    chord(&[VK_DOWN]);
+    chord(&[VK_DOWN]);
+    chord(&[VK_RETURN]);
+    shots.take("46-recording-clicks");
+    let old = recordings();
+    let saved = |old: &[PathBuf]| recordings().into_iter().find(|f| !old.contains(f));
+    click(panel(168.0, 36.0));
+    wait("control bar", || control_bar().is_some());
+    pump(600);
+    click(p(300.0, 300.0));
+    click(p(400.0, 300.0));
+    let seen = shots.take("47-recording");
+    let bar = control_bar().unwrap();
+    // Time and three buttons, centered in the window.
+    let time = g.text_width("0:00", ty(14.0).bold()).ceil() + 2.0;
+    let stop = bar.center().x + (158.0 + time) / 2.0 - 26.0;
+    if !is_wine() {
+        let red = seen.pixel(stop as u32 - 12, bar.y as u32 + 36) == [0x2A, 0x37, 0xE5, 255];
+        assert!(!red, "the control bar is visible to the capture");
+    }
+    let button = |i: f32| p(stop - 36.0 * i, bar.y + 36.0);
+    click(button(2.0));
+    pump(800);
+    shots.take("48-recording-paused");
+    click(button(2.0));
+    pump(400);
+    click(button(0.0));
+    wait("the file", || saved(&old).is_some());
+    pump(300);
+    shots.take("49-recording-saved");
+    let file = saved(&old).unwrap();
+    let data = std::fs::read(&file).unwrap();
+    println!("{file:?}: {} bytes", data.len());
+    std::fs::rename(&file, shots.0.join("50-recording.gif")).or_else(|_| std::fs::copy(&file, shots.0.join("50-recording.gif")).and_then(|_| std::fs::remove_file(&file))).unwrap();
+    assert_eq!((&data[..6], data[6], data[8]), (&b"GIF89a"[..], (600 % 256) as u8, (420 % 256) as u8));
+    assert!(unsafe { IsClipboardFormatAvailable(15) }.is_ok(), "the file can be pasted");
+
+    // Discarding takes two clicks and leaves nothing.
+    let old = recordings();
+    begin();
+    click(mode(194.0));
+    select(area);
+    chord(&[VK_RETURN]);
+    wait("control bar", || control_bar().is_some());
+    pump(500);
+    click(button(1.0));
+    shots.take("51-recording-discard");
+    assert!(control_bar().is_some());
+    click(button(1.0));
+    wait("control bar to close", || control_bar().is_none());
+    pump(500);
+    assert!(saved(&old).is_none());
+
+    // The shortcut ends a recording. Wine cannot write videos.
+    if !is_wine() {
+        begin();
+        click(mode(194.0));
+        select(area);
+        click(panel(120.0, 80.0));
+        shots.take("52-recording-mp4");
+        chord(&[VK_RETURN]);
+        wait("control bar", || control_bar().is_some());
+        pump(2000);
+        chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+        wait("the video", || saved(&old).is_some());
+        pump(500);
+        shots.take("53-recording-mp4-saved");
+        let file = saved(&old).unwrap();
+        println!("{file:?}: {} bytes", file.metadata().unwrap().len());
+        std::fs::copy(&file, shots.0.join("54-recording.mp4")).unwrap();
+        std::fs::remove_file(&file).unwrap();
+    }
+    sys::save_recording_options(&Default::default());
+    sys::Settings::default().save();
+    unsafe {
+        let _ = DestroyWindow(stage);
+    }
+}
+
+#[test]
+#[ignore = "takes over mouse, keyboard and clipboard"]
+fn whole_workflow() {
+    let (_turn, screen, shots) = prepare();
 
     // The window being photographed.
     let g = Gfx::new().unwrap();
@@ -688,10 +863,7 @@ fn whole_workflow() {
     chord(&[VK_L]);
     wait("editor to close", || overlay().is_none_or(|o| sys::rect_of(o.1) != screen));
     pump(3000);
-    let wine = unsafe {
-        GetModuleHandleW(w!("ntdll.dll")).is_ok_and(|h| GetProcAddress(h, s!("wine_get_version")).is_some())
-    };
-    if !wine {
+    if !is_wine() {
         let (_, b) = overlay().expect("preview over the area");
         let seen = sys::capture(b).unwrap();
         let accent = seen.bgra.chunks_exact(4).filter(|c| c[..3] == [0x48, 0x65, 0xE9]).count();

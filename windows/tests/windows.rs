@@ -6,7 +6,10 @@ use snapclip::core::geom::*;
 use snapclip::core::image::Image;
 use snapclip::core::{ocr, qr};
 use snapclip::win::gfx::Gfx;
-use snapclip::win::sys;
+use snapclip::core::record::{Format, Options};
+use snapclip::win::grab::Grab;
+use snapclip::win::tape::{Job, Tape};
+use snapclip::win::{media, sound, sys};
 use windows::Win32::System::Com::*;
 
 fn gfx() -> Gfx {
@@ -270,4 +273,91 @@ mod updating {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing left behind");
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+// MARK: recordings
+
+/// Values from an MP4 file: length in seconds, pictures, and whether it has sound.
+fn mp4(data: &[u8]) -> (f64, u32, bool) {
+    let find = |name: &[u8]| data.windows(4).position(|w| w == name);
+    let number = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+    let head = find(b"mvhd").expect("no index in the file") + 4;
+    let long = data[head] == 1;
+    let (scale, length) = if long { (number(head + 20), number(head + 28)) } else { (number(head + 12), number(head + 16)) };
+    // The picture track comes first.
+    let sizes = find(b"stsz").unwrap() + 4;
+    (length as f64 / scale as f64, number(sizes + 8), find(b"mp4a").is_some())
+}
+
+fn record(options: Options, seconds: f32, pause: bool) -> std::result::Result<Vec<u8>, String> {
+    gfx();
+    let folder = std::env::temp_dir().join(format!("snapclip-test-{:?}", options.format));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let area = windows::Win32::Foundation::RECT { left: 100, top: 100, right: 501, bottom: 401 };
+    let job = Job { area, scale: 1.0, options, stamp: sys::now(), folder };
+    let sleep = |s: f32| std::thread::sleep(std::time::Duration::from_secs_f32(s));
+    let mut tape = Tape::start(job, move |r| tx.send(r).unwrap());
+    sleep(seconds / 2.0);
+    if pause {
+        tape.pause(true);
+        sleep(1.0);
+        tape.pause(false);
+    }
+    sleep(seconds / 2.0);
+    println!("speaker broken: {}, microphone broken: {}", tape.speaker_broken(), tape.mic_broken());
+    tape.stop(true);
+    tape.join();
+    let path = rx.recv().unwrap()?;
+    let data = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    Ok(data)
+}
+
+#[test]
+fn records_a_video() {
+    let data = record(Options::default(), 3.0, true).unwrap();
+    let (length, pictures, sound) = mp4(&data);
+    println!("{} bytes, {length:.2} s, {pictures} pictures, sound {sound}", data.len());
+    // Starting takes a moment that is not recorded.
+    assert!((1.8..3.6).contains(&length), "the pause is left out");
+    assert!(pictures as f64 > length * 20.0);
+    assert!(sound);
+}
+
+#[test]
+fn records_a_gif() {
+    let o = Options { format: Format::Gif, clicks: true, ..Default::default() };
+    let data = record(o, 1.0, false).unwrap();
+    println!("{} bytes", data.len());
+    assert_eq!(&data[..6], b"GIF89a");
+    assert_eq!(u16::from_le_bytes([data[6], data[7]]), 401);
+    assert_eq!(data.last(), Some(&0x3B));
+}
+
+#[test]
+fn a_discarded_recording_leaves_nothing() {
+    gfx();
+    let folder = std::env::temp_dir().join("snapclip-test-discard");
+    std::fs::create_dir_all(&folder).unwrap();
+    let area = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 100, bottom: 100 };
+    let options = Options { format: Format::Gif, ..Default::default() };
+    let job = Job { area, scale: 1.0, options, stamp: sys::now(), folder: folder.clone() };
+    let mut tape = Tape::start(job, |_| panic!("nobody wants to hear about it"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    tape.stop(false);
+    tape.join();
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+}
+
+#[test]
+fn how_fast_the_screen_is_read() {
+    let area = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 640, bottom: 480 };
+    let mut grab = Grab::new(area, 1.0, true, true).unwrap();
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        assert_eq!(grab.take().0.len(), 640 * 480 * 4);
+    }
+    println!("graphics card: {}, {} us per picture", grab.is_fast(), t.elapsed().as_micros() / 20);
+    println!("cameras: {:?}, microphones: {:?}", media::cameras(), sound::microphones());
 }
