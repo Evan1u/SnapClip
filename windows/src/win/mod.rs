@@ -49,6 +49,8 @@ const WM_SHOW_PANEL: u32 = WM_APP + 4;
 /// A shortcut or a combination to record, caught by the keyboard hook.
 const WM_GRAB: u32 = WM_APP + 5;
 const WM_RECORDED: u32 = WM_APP + 6;
+/// A full-screen game came to the front or left it.
+const WM_GAME: u32 = WM_APP + 7;
 const MAIN_CLASS: PCWSTR = w!("SnapClipMain");
 const WINDOW_CLASS: PCWSTR = w!("SnapClipWindow");
 /// Only registered during a long screenshot.
@@ -122,6 +124,7 @@ enum Cmd {
     SetSound(bool),
     SetAutostart(bool),
     SetAutoUpdate(bool),
+    SetPauseInGames(bool),
     SetLang(Lang),
     CheckUpdate,
     InstallUpdate,
@@ -163,6 +166,8 @@ struct App {
     panel: Panel,
     prefs: Option<Prefs>,
     taskbar_created: u32,
+    /// Another program has registered one of the shortcuts.
+    taken: bool,
     saving: bool,
     recognizing: bool,
     /// Confirmed shots that have not reached the history yet.
@@ -276,10 +281,12 @@ fn start() -> Result<()> {
             panel: Panel::default(),
             prefs: None,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            taken: false,
             saving: false,
             recognizing: false,
             encoding: 0,
         };
+        grab::pause_in_games(settings.pause_in_games);
         grab::start();
         app.register_hotkeys();
         app.tray(NIM_ADD);
@@ -487,7 +494,17 @@ impl App {
                 HOTKEY_CANCEL => Cmd::LongCancel,
                 n => Cmd::Capture { full: n == 2 },
             }),
-            WM_GRAB => self.cx.cmds.push(Cmd::Capture { full: w.0 == 1 }),
+            WM_GRAB => {
+                // The program that had the shortcut may be gone by now.
+                if self.taken {
+                    self.register_hotkeys();
+                }
+                self.cx.cmds.push(Cmd::Capture { full: w.0 == 1 });
+            }
+            WM_GAME => {
+                self.register_hotkeys();
+                self.tray(NIM_MODIFY);
+            }
             WM_RECORDED => {
                 let full = self.prefs.as_mut().and_then(|p| p.take_record());
                 if let (Some(full), Some(key)) = (full, crate::core::hotkey::Hotkey::unpack(w.0 as u32)) {
@@ -662,6 +679,12 @@ impl App {
                 self.cx.autostart = sys::autostart();
                 self.refresh();
             }
+            Cmd::SetPauseInGames(on) => {
+                self.cx.settings.pause_in_games = on;
+                self.cx.settings.save();
+                grab::pause_in_games(on);
+                self.refresh();
+            }
             Cmd::SetAutoUpdate(on) => self.set_auto_update(on),
             Cmd::SetLang(lang) => {
                 self.cx.settings.lang = lang;
@@ -682,6 +705,7 @@ impl App {
                 self.unregister_hotkeys();
                 self.cx.settings = Settings {
                     auto_update: self.cx.settings.auto_update,
+                    pause_in_games: self.cx.settings.pause_in_games,
                     lang: self.cx.settings.lang,
                     ..Settings::default()
                 };
@@ -1016,7 +1040,12 @@ impl App {
             uCallbackMessage: WM_TRAY,
             ..Default::default()
         };
-        copy_wide(&mut d.szTip, &trf!("SnapClip（{} 截图）", "SnapClip ({} to capture)", self.cx.settings.region.display()));
+        let tip = if grab::paused() {
+            tr("SnapClip（游戏中，快捷键已停用）", "SnapClip (shortcuts off during the game)").into()
+        } else {
+            trf!("SnapClip（{} 截图）", "SnapClip ({} to capture)", self.cx.settings.region.display())
+        };
+        copy_wide(&mut d.szTip, &tip);
         unsafe {
             let size = GetSystemMetrics(SM_CXSMICON);
             if let Ok(inst) = GetModuleHandleW(None) {
@@ -1049,6 +1078,10 @@ impl App {
     /// a program running as administrator is in front.
     fn register_hotkeys(&mut self) {
         self.unregister_hotkeys();
+        if grab::paused() {
+            self.cx.hotkey_error = None;
+            return;
+        }
         let s = self.cx.settings;
         let failed: Vec<String> = [(1, s.region), (2, s.screen)]
             .into_iter()
@@ -1059,6 +1092,7 @@ impl App {
             .map(|(_, k)| k.display())
             .collect();
         grab::set([Some(s.region), Some(s.screen)]);
+        self.taken = !failed.is_empty();
         let was = self.cx.hotkey_error.take();
         if !failed.is_empty() && !grab::active() {
             let msg = trf!(

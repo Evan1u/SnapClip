@@ -1,5 +1,6 @@
 //! Win32 services: screen capture, clipboard, settings, files and sound.
 
+use crate::core::game;
 use crate::core::geom::*;
 use crate::core::history::Stamp;
 use crate::core::hotkey::Hotkey;
@@ -18,6 +19,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
@@ -110,6 +112,70 @@ pub fn wheel(notches: i32) {
     let mi = MOUSEINPUT { mouseData: (notches * WHEEL_DELTA as i32) as u32, dwFlags: MOUSEEVENTF_WHEEL, ..Default::default() };
     let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } };
     unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+}
+
+/// A game fills the screen in front. Videos, browsers and slide shows do not
+/// count: they need a full-screen window that is known to belong to a game, or
+/// one that has the display to itself, as only games do.
+pub fn game_in_front() -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut rc = RECT::default();
+        if hwnd.is_invalid() || GetWindowRect(hwnd, &mut rc).is_err() {
+            return false;
+        }
+        let Some(m) = monitor_info(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)) else { return false };
+        let m = m.rect;
+        if rc.left > m.left || rc.top > m.top || rc.right < m.right || rc.bottom < m.bottom {
+            return false;
+        }
+        if SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) {
+            return true;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        // Only programs guarded against cheating refuse even this much.
+        process_path(pid).is_none_or(|path| game::is_game(&path, known_games()))
+    }
+}
+
+fn process_path(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let r = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(process);
+        r.ok()?;
+        Some(String::from_utf16_lossy(&buf[..n as usize]))
+    }
+}
+
+/// Executables that Windows (Game Bar, Game Mode) has recognized as games.
+fn known_games() -> Vec<String> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut list = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("System\\GameConfigStore\\Children"), None, KEY_READ, &mut list).is_err() {
+            return out;
+        }
+        for i in 0.. {
+            let mut name = [0u16; 256];
+            let mut n = name.len() as u32;
+            if RegEnumKeyExW(list, i, Some(PWSTR(name.as_mut_ptr())), &mut n, None, None, None, None).is_err() {
+                break;
+            }
+            let mut path = [0u16; 1024];
+            let mut bytes = size_of_val(&path) as u32;
+            let (key, value) = (PCWSTR(name.as_ptr()), w!("MatchedExeFullPath"));
+            if RegGetValueW(list, key, value, RRF_RT_REG_SZ, None, Some(path.as_mut_ptr() as *mut _), Some(&mut bytes)).is_ok() {
+                let n = path.iter().position(|c| *c == 0).unwrap_or(path.len());
+                out.push(String::from_utf16_lossy(&path[..n]));
+            }
+        }
+        let _ = RegCloseKey(list);
+    }
+    out
 }
 
 /// Windows only lets the program with the latest input come to the front. A
@@ -396,12 +462,14 @@ pub struct Settings {
     pub screen: Hotkey,
     pub sound: bool,
     pub auto_update: bool,
+    /// Hands the shortcuts back while a full-screen game is in front.
+    pub pause_in_games: bool,
     pub lang: Lang,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true, auto_update: true, lang: Lang::System }
+        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true, auto_update: true, pause_in_games: true, lang: Lang::System }
     }
 }
 
@@ -415,6 +483,7 @@ impl Settings {
             screen: key(w!("HotkeyScreen")).unwrap_or(d.screen),
             sound: read_dword(KEY, w!("Sound")).unwrap_or(1) != 0,
             auto_update: read_dword(KEY, w!("AutoUpdate")).unwrap_or(1) != 0,
+            pause_in_games: read_dword(KEY, w!("PauseInGames")).unwrap_or(1) != 0,
             lang: read_dword(KEY, w!("Language")).map(Lang::from_number).unwrap_or_default(),
         };
         // The first test build stored its defaults. Move on from them once.
@@ -435,6 +504,7 @@ impl Settings {
         write_dword(w!("Sound"), self.sound as u32);
         write_dword(w!("Version"), 2);
         write_dword(w!("AutoUpdate"), self.auto_update as u32);
+        write_dword(w!("PauseInGames"), self.pause_in_games as u32);
         write_dword(w!("Language"), self.lang as u32);
     }
 }
