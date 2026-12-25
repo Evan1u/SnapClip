@@ -1,0 +1,220 @@
+<div align="center">
+
+<img src="docs/assets/readme/icon.png" width="112" alt="SnapClip icon">
+
+# SnapClip
+
+<a href="README.md"><img src="docs/assets/readme/lang-zh-off.png" height="32" alt="简体中文"></a>
+<a href="README.en.md"><img src="docs/assets/readme/lang-en-on.png" height="32" alt="English"></a>
+
+**Capture, annotate and copy without leaving the spot.**
+
+A native screenshot tool for macOS and Windows that lives quietly in your menu bar or system tray.<br>
+No account, no cloud. Your screenshots stay on your computer.
+
+<a href="https://github.com/Evan1u/SnapClip/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Evan1u/SnapClip?include_prereleases&style=flat-square&label=release&color=E96548"></a>
+<img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-363635?style=flat-square&logo=apple&logoColor=white">
+<img alt="Windows 10+" src="https://img.shields.io/badge/Windows-10%2B-363635?style=flat-square">
+<a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-C8C4BC?style=flat-square"></a>
+
+[**Download**](#download) · [Features](#features) · [Shortcuts](#shortcuts) · [Privacy](#privacy-and-permissions) · [Build from source](#build-from-source)
+
+<br>
+
+<img src="docs/assets/readme/en/hero.webp" width="880" alt="The screen is frozen and dimmed while the selection stays bright, with a box, an arrow, text and a blackout on it, and the toolbar right below">
+
+</div>
+
+<br>
+
+Press the shortcut and the screen freezes. Drag out a region, mark it up right where it is, click ✓, and the image is on your clipboard. No extra window pops up along the way.
+
+## Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/assets/readme/en/annotate.webp" alt="A screenshot with a box, an arrow, text and a blacked-out phone number">
+<h3>Annotate in place</h3>
+Rectangles, ellipses, lines, arrows, a brush and text, in the color and thickness you want. Brush over sensitive details to black them out, or switch to pixelation.
+</td>
+<td width="50%" valign="top">
+<img src="docs/assets/readme/en/highlight.webp" alt="Three cards, with only the middle one bright">
+<h3>Spotlight</h3>
+Keep one area bright and dim everything else, so the point is obvious. Choose a rectangle, rounded rectangle or ellipse, and set how dark the rest gets.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/assets/readme/long.webp" alt="A scrolling selection on the left and the stitched long image on the right">
+<h3>Long Screenshot</h3>
+Scroll inside the selection and watch the long image come together beside it. Fixed headers and footers appear only once, and scrolling back adds no duplicates. Up to 30,000 pixels tall.
+</td>
+<td width="50%" valign="top">
+<img src="docs/assets/readme/en/pin.webp" alt="A screenshot of an order pinned above a code window">
+<h3>Pin</h3>
+Keep a screenshot on top of every window while you work. Drag to move it, scroll to resize it, or make it see-through.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/assets/readme/en/recognize.webp" alt="Text selected inside an image, and a QR code link recognized">
+<h3>Text and QR codes</h3>
+Select text right inside an image, or copy all of it at once. QR codes show their content first, and you decide whether to open the link. All of it runs on your device.
+</td>
+<td width="50%" valign="top">
+<img src="docs/assets/readme/en/history.webp" alt="A menu listing the three most recent screenshots">
+<h3>Last three shots</h3>
+Copy, edit, save or pin a recent screenshot again at any time. History lives only in memory and is gone when you quit.
+</td>
+</tr>
+</table>
+
+<p align="center"><sub>These pictures are illustrations. The app's interface is currently in Chinese.</sub></p>
+
+## Download
+
+<!-- downloads:start -->
+| Platform | Download | Requirements |
+|---|---|---|
+| **macOS** | [**SnapClip-v2.0.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.0.0/SnapClip-v2.0.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.0.0/SnapClip-v2.0.0-arm64.zip) | Apple silicon, macOS 14 or later |
+| **Windows** | [**SnapClip-v2.0.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.0.0/SnapClip-v2.0.0-windows-x64.exe) | x64, Windows 10 1809 or later |
+
+<details>
+<summary>SHA-256 checksums</summary>
+
+```text
+82f07abae71b84e3fa7ad8c8284ab2158e225fed588fc5828cefca8c01715bfb  SnapClip-v2.0.0-arm64.dmg
+0e03a2d49819f94f98f44594ce092d72bc15f802fd6074db169f749e2298a9d9  SnapClip-v2.0.0-arm64.zip
+9047a2dd0f7bb3861c0f0708eb0ff526f19bca221f465af798dbc1b3248659e5  SnapClip-v2.0.0-windows-x64.exe
+```
+
+</details>
+<!-- downloads:end -->
+
+**macOS**: Open the DMG, drag SnapClip to Applications, then launch it and grant the permissions it asks for.
+
+**Windows**: Put the exe in a folder you can write to and double-click it. There is nothing to install.
+
+> [!NOTE]
+> The macOS app is not notarized by Apple and the Windows app is not code-signed, so your system may block the first launch.
+> - **macOS**: Go to **System Settings → Privacy & Security** and click **Open Anyway**.
+> - **Windows**: In the SmartScreen prompt, click **More info → Run anyway**.
+
+### Automatic updates
+
+SnapClip checks for a new version at launch and every 6 hours after that, and verifies the checksum before installing. If you have recent screenshots, pins or a capture in progress, it won't interrupt you; the menu offers to update and restart instead. You can turn this off in Settings.
+
+Versions 1.5.1 and earlier have no automatic updates, so you need to install a newer version by hand once.
+
+## Shortcuts
+
+| Action | macOS | Windows |
+|---|---|---|
+| Capture a region | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>4</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
+| Capture the main display | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>3</kbd> | <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
+| Switch to window capture | <kbd>Space</kbd> | <kbd>Space</kbd> |
+| Finish and copy | Double-click the image or click ✓ | Double-click the image, <kbd>Enter</kbd> or click ✓ |
+| Long Screenshot | <kbd>L</kbd> | <kbd>L</kbd> |
+| Pin | <kbd>P</kbd> | <kbd>P</kbd> |
+| Undo / redo | <kbd>⌘</kbd> <kbd>Z</kbd> / <kbd>⌘</kbd> <kbd>Y</kbd> | <kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd> |
+| Cancel | <kbd>Esc</kbd> or right-click | <kbd>Esc</kbd> or right-click |
+
+Both capture shortcuts can be changed in Settings.
+
+<details>
+<summary>Working with pinned screenshots</summary>
+
+| Action | macOS | Windows |
+|---|---|---|
+| Move / resize | Drag / scroll | Drag / scroll |
+| Change opacity | <kbd>⌘</kbd> + scroll | <kbd>Ctrl</kbd> + scroll |
+| Copy / save to desktop | <kbd>⌘</kbd> <kbd>C</kbd> / <kbd>⌘</kbd> <kbd>S</kbd> | <kbd>Ctrl</kbd> <kbd>C</kbd> / <kbd>Ctrl</kbd> <kbd>S</kbd> |
+| Close | × at the top left, double-click or <kbd>Esc</kbd> | × at the top left, double-click or <kbd>Esc</kbd> |
+
+</details>
+
+## Privacy and permissions
+
+- **Screenshots are never uploaded.** Annotation, text recognition, QR codes and long-image stitching all happen on your device.
+- **History never touches the disk.** It holds up to three shots in memory and is cleared when you quit. A file is written only when you choose to save.
+- **No account, no analytics.** SnapClip itself connects only to GitHub, to check for and download updates, and you can turn that off.
+
+The macOS app needs two system permissions:
+
+| Permission | What it is for | What it never does |
+|---|---|---|
+| Screen Recording | Freezes the screen, and reads the selection continuously during a long screenshot | Records audio, or keeps recording outside a long screenshot |
+| Accessibility | Takes over <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>3</kbd> / <kbd>4</kbd> so the system doesn't capture twice | Logs other keys, or changes your system shortcut settings |
+
+<details>
+<summary>Permission granted, but macOS still blocks captures?</summary>
+
+<br>
+
+Screen Recording permission is tied to the app's code signature. If you ran a build with a different signature before, reset the old record, then reopen SnapClip and grant permission again:
+
+```sh
+tccutil reset ScreenCapture com.local.SnapClip
+```
+
+</details>
+
+## Build from source
+
+Each version is written with its platform's own technology. There is no Electron and no WebView.
+
+| | macOS | Windows |
+|---|---|---|
+| Language | Swift | Rust |
+| Interface | AppKit, SwiftUI | Win32, Direct2D |
+| Capture and recognition | ScreenCaptureKit, Vision, VisionKit | Win32, built-in Windows OCR |
+| Source | [`SnapClip/`](SnapClip) | [`windows/`](windows) |
+
+**macOS**: You need a Mac with Apple silicon and the full version of Xcode.
+
+```sh
+git clone https://github.com/Evan1u/SnapClip.git
+cd SnapClip
+open SnapClip.xcodeproj
+```
+
+Under **Signing & Capabilities**, choose your own team, then run on **My Mac**. Avoid Sign to Run Locally, or macOS may ask for permission again after every rebuild.
+
+To run the tests:
+
+```sh
+xcodebuild -project SnapClip.xcodeproj -scheme SnapClip \
+  -destination 'platform=macOS,arch=arm64' -jobs 1 test
+```
+
+**Windows**: You need Rust and Visual Studio Build Tools with the C++ desktop workload.
+
+```powershell
+cd windows
+cargo build --release   # creates target\release\SnapClip.exe
+cargo test
+```
+
+<details>
+<summary>Update the macOS app with a script</summary>
+
+<br>
+
+In-app updates use this same script. It verifies the SHA-256, bundle ID, version, architecture and signature, replaces the app only if everything matches, and restores the previous version if something fails.
+
+```sh
+./scripts/update-snapclip.sh --check     # check only
+./scripts/update-snapclip.sh --dry-run   # show what would happen
+./scripts/update-snapclip.sh             # download and install
+```
+
+If the app is not at `/Applications/SnapClip.app`, set `SNAPCLIP_APP_PATH`. If GitHub limits your requests, provide an access token in `GITHUB_TOKEN`. In-app updates write their log to `~/Library/Logs/SnapClip-Update.log`.
+
+</details>
+
+More documentation, in Chinese: [Product requirements](docs/PRD.md) · [Visual guidelines](docs/brand-spec.md) · [Windows version](windows/README.md)
+
+## License
+
+[MIT](LICENSE) © 2026 Evan Lu. Icons in the Windows version come from [Lucide](https://lucide.dev) ([license](windows/assets/lucide-license.txt)).
