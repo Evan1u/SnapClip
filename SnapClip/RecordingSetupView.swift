@@ -49,7 +49,7 @@ final class RecordingSetupView: NSView {
   private(set) var area: CGRect
   private var camera: CameraBubbleView?
   private var panel: FirstMouseHostingView<RecordingSetupPanel>?
-  private var menu: FirstMouseHostingView<RecordingMenuList>?
+  private var menuList: FirstMouseHostingView<RecordingMenuList>?
   private var observation: AnyCancellable?
   private var trackingAreaReference: NSTrackingArea?
 
@@ -127,8 +127,8 @@ final class RecordingSetupView: NSView {
   }
 
   private func layoutMenu(below panel: CGRect) {
-    menu?.removeFromSuperview()
-    menu = nil
+    menuList?.removeFromSuperview()
+    menuList = nil
     guard let open = model.openMenu, drag == nil else { return }
     let view = FirstMouseHostingView(rootView: RecordingMenuList(rows: rows(of: open)))
     let size = view.fittingSize
@@ -146,7 +146,7 @@ final class RecordingSetupView: NSView {
       x: min(max(center - 20, bounds.minX + 4), bounds.maxX - 4 - size.width),
       y: y, width: size.width, height: size.height)
     addSubview(view)
-    menu = view
+    menuList = view
   }
 
   override func draw(_ dirtyRect: NSRect) {
