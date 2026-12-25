@@ -59,7 +59,7 @@ final class LongCaptureViewModel: ObservableObject {
   @Published var width = 0
   @Published var height = 0
   /// Only shown when there is something to say.
-  @Published var message: String? = "在选区里上下滚动"
+  @Published var message: String? = tr("在选区里上下滚动", "Scroll up or down inside the region")
   @Published var needsAttention = false
   @Published var isFinishing = false
 
@@ -79,9 +79,9 @@ final class LongCaptureViewModel: ObservableObject {
     case .moved:
       show(nil)
     case .lost:
-      show("没接上，请往回滚一点", needsAttention: true)
+      show(tr("没接上，请往回滚一点", "Lost the match. Scroll back a little."), needsAttention: true)
     case .full:
-      show("已到最大长度", needsAttention: true)
+      show(tr("已到最大长度", "Maximum length reached"), needsAttention: true)
     }
   }
 
@@ -128,19 +128,21 @@ struct LongCapturePanelView: View {
           .aspectRatio(contentMode: .fit)
           .frame(maxWidth: Self.previewSize.width, maxHeight: Self.previewSize.height)
           .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
-          .accessibilityLabel("长截图预览，高 \(model.height) 像素")
+          .accessibilityLabel(tr(
+            "长截图预览，高 \(model.height) 像素",
+            "Long screenshot preview, \(model.height) pixels tall"))
       }
 
       HStack(spacing: 4) {
-        button("编辑", isEnabled: canFinish, action: onEdit) {
+        button(tr("编辑", "Edit"), isEnabled: canFinish, action: onEdit) {
           PencilOutline()
             .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
             .frame(width: 18, height: 18)
         }
-        button("取消（Esc）", isEnabled: true, action: onCancel) {
+        button(tr("取消（Esc）", "Cancel (Esc)"), isEnabled: true, action: onCancel) {
           Image(systemName: "xmark")
         }
-        button("完成（回车）", isEnabled: canFinish, isPrimary: true, action: onFinish) {
+        button(tr("完成（回车）", "Done (Return)"), isEnabled: canFinish, isPrimary: true, action: onFinish) {
           Image(systemName: "checkmark")
         }
       }
@@ -299,7 +301,9 @@ final class LongCaptureController {
       },
       onInterruption: { [weak self] in
         Task { @MainActor [weak self] in
-          self?.model.show("系统中断了录制，可以点完成保存已有部分", needsAttention: true)
+          self?.model.show(tr(
+            "系统中断了录制，可以点完成保存已有部分",
+            "The system stopped the recording. Click Done to keep what you have."), needsAttention: true)
         }
       }
     )
@@ -310,7 +314,9 @@ final class LongCaptureController {
       } catch is CancellationError {
         return
       } catch {
-        self?.model.show("无法开始：\(error.localizedDescription)", needsAttention: true)
+        self?.model.show(tr(
+          "无法开始：\(error.localizedDescription)",
+          "Couldn't start: \(error.localizedDescription)"), needsAttention: true)
       }
     }
   }
@@ -322,7 +328,7 @@ final class LongCaptureController {
   private func finish(to destination: LongCaptureDestination) {
     guard let engine, !model.isFinishing, model.height > 0 else { return }
     model.isFinishing = true
-    model.show("正在生成图片…")
+    model.show(tr("正在生成图片…", "Creating the image…"))
     task = Task { [weak self] in
       do {
         let data: Data
@@ -349,7 +355,9 @@ final class LongCaptureController {
       } catch {
         guard let self, !Task.isCancelled else { return }
         model.isFinishing = false
-        model.show("生成失败：\(error.localizedDescription)", needsAttention: true)
+        model.show(tr(
+          "生成失败：\(error.localizedDescription)",
+          "Couldn't create the image: \(error.localizedDescription)"), needsAttention: true)
       }
     }
   }

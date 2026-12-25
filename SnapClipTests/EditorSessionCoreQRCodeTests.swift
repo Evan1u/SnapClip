@@ -67,6 +67,10 @@ private final class QRCodeURLOpenerSpy: ExternalURLOpening {
 
 @MainActor
 final class EditorSessionCoreQRCodeTests: XCTestCase {
+  override func setUp() async throws {
+    AppLanguage.current = .chinese
+  }
+
   func testNoQRCodeReturnsToSelectionAndClearsBusyState() async throws {
     let png = try makeSolidPNG(width: 40, height: 40)
     let core = makeCore(

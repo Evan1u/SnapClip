@@ -45,6 +45,7 @@ final class AppUpdaterTests: XCTestCase {
   private var scripts: [URL] = []
 
   override func setUp() async throws {
+    AppLanguage.current = .chinese
     suiteName = "AppUpdaterTests.\(UUID().uuidString)"
     defaults = UserDefaults(suiteName: suiteName)
   }
@@ -227,6 +228,18 @@ final class AppUpdaterTests: XCTestCase {
       XCTFail("expected an error")
     } catch {
       XCTAssertEqual(error as? UpdateError, UpdateError(message: "网络不可用"))
+    }
+  }
+
+  func testScriptUsesTheLanguageOfTheApp() async throws {
+    AppLanguage.current = .english
+    let runner = try scriptRunner(
+      "[ \"$SNAPCLIP_LANG\" = en ] && echo 'SnapClip Updater: Error: no network' >&2; exit 1")
+    do {
+      _ = try await runner.check()
+      XCTFail("expected an error")
+    } catch {
+      XCTAssertEqual(error as? UpdateError, UpdateError(message: "no network"))
     }
   }
 

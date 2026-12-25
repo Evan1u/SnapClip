@@ -9,6 +9,7 @@
 use snapclip::core::editor::*;
 use snapclip::core::geom::*;
 use snapclip::core::image::Image;
+use snapclip::core::lang::Lang;
 use snapclip::core::layout;
 use snapclip::win::gfx::Gfx;
 use snapclip::win::sys;
@@ -224,7 +225,9 @@ fn clipboard_image() -> Option<Image> {
 }
 
 fn pin() -> Option<(HWND, R)> {
-    let h = unsafe { FindWindowW(OVERLAY, w!("SnapClip 贴图")) }.ok()?;
+    // The app follows the language of Windows.
+    let find = |title| unsafe { FindWindowW(OVERLAY, title) };
+    let h = find(w!("SnapClip Pin")).or_else(|_| find(w!("SnapClip 贴图"))).ok()?;
     let mut rc = RECT::default();
     unsafe { GetWindowRect(h, &mut rc).ok()? };
     Some((h, sys::rect_of(rc)))
@@ -706,9 +709,22 @@ fn whole_workflow() {
     shots.take("18-settings-general");
     click(at(80.0, 175.0));
     shots.take("19-settings-privacy");
-    // Put the default shortcut back through the UI.
+    // Each language applies at once, in every pane, and is remembered.
+    for (x, lang, name) in [(648.0, Lang::English, "en"), (577.0, Lang::Chinese, "zh")] {
+        click(at(80.0, 137.0));
+        click(at(x, 205.0));
+        assert_eq!(sys::Settings::load().0.lang, lang);
+        for (y, pane) in [(99.0, "shortcuts"), (137.0, "general"), (175.0, "privacy")] {
+            click(at(80.0, y));
+            hover(at(300.0, 540.0));
+            shots.take(&format!("30-settings-{pane}-{name}"));
+        }
+    }
     click(at(80.0, 137.0));
-    click(at(630.0, 255.0));
+    click(at(505.0, 205.0));
+    assert_eq!(sys::Settings::load().0.lang, Lang::System);
+    // Put the default shortcut back through the UI.
+    click(at(630.0, 317.0));
     chord(&[VK_ESCAPE]);
     wait("settings to close", || overlay().is_none());
     assert_eq!(sys::Settings::load().0, sys::Settings::default());

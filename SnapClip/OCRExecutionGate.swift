@@ -4,7 +4,7 @@ enum OCRExecutionError: LocalizedError, Equatable {
   case busy
 
   var errorDescription: String? {
-    "请等待当前文字识别完成。"
+    tr("请等待当前文字识别完成。", "Wait for the current text recognition to finish.")
   }
 }
 

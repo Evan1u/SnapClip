@@ -1,5 +1,6 @@
 //! Picks the newest usable build from the GitHub Releases list.
 
+use crate::core::lang::tr;
 use serde_json::Value;
 
 const DOWNLOADS: &str = "https://github.com/Evan1u/SnapClip/releases/download/";
@@ -40,7 +41,7 @@ fn parse_sha256(s: &str) -> Option<[u8; 32]> {
 /// The newest release with a Windows build, if it is newer than `current`.
 /// Pre-releases count; Mac-only releases are skipped.
 pub fn newer(json: &[u8], current: &str) -> Result<Option<Release>, String> {
-    let bad = || "GitHub 返回的数据无法识别".to_string();
+    let bad = || tr("GitHub 返回的数据无法识别", "GitHub returned data that SnapClip can't read").to_string();
     let list: Value = serde_json::from_slice(json).map_err(|_| bad())?;
     let best = list
         .as_array()
@@ -60,7 +61,7 @@ pub fn newer(json: &[u8], current: &str) -> Result<Option<Release>, String> {
         return Ok(None);
     }
     let url = asset["browser_download_url"].as_str().filter(|u| u.starts_with(DOWNLOADS)).ok_or_else(bad)?;
-    let sha256 = asset["digest"].as_str().and_then(parse_sha256).ok_or("更新包缺少 SHA-256 校验值")?;
+    let sha256 = asset["digest"].as_str().and_then(parse_sha256).ok_or(tr("更新包缺少 SHA-256 校验值", "The update has no SHA-256 checksum"))?;
     Ok(Some(Release { version: version.into(), url: url.into(), sha256 }))
 }
 

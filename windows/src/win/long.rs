@@ -9,6 +9,7 @@ use super::{create_window, icons, set_cursor, Cmd, Ctx};
 use crate::core::geom::*;
 use crate::core::history::Stamp;
 use crate::core::image::Image;
+use crate::core::lang::Text;
 use crate::core::layout;
 use crate::core::stitch::{Step, Stitcher};
 use windows::Win32::Foundation::*;
@@ -52,7 +53,7 @@ pub struct Long {
     stitch: Stitcher,
     pub stamp: Stamp,
     /// Shown above the preview while there is something to say.
-    msg: Option<(&'static str, bool)>,
+    msg: Option<(Text, bool)>,
     preview: Image,
     /// The buttons could not be kept out of the picture and are hidden.
     pub keys_only: bool,
@@ -68,8 +69,8 @@ impl Drop for Long {
     }
 }
 
-const HINT: Option<(&str, bool)> = Some(("滚动页面，回车完成", false));
-const AUTO: Option<(&str, bool)> = Some(("自动滚动中，移开鼠标停止", false));
+const HINT: Option<(Text, bool)> = Some((Text("滚动页面，回车完成", "Scroll, then press Enter"), false));
+const AUTO: Option<(Text, bool)> = Some((Text("自动滚动中，移开鼠标停止", "Move the mouse to stop"), false));
 
 impl Long {
     /// `first` is the frozen picture of `area`, so the result starts with
@@ -159,11 +160,11 @@ impl Long {
         let old = self.msg;
         match step {
             Step::Moved(_) => self.msg = None,
-            Step::Lost => self.msg = Some(("滚太快了，请往回滚一点", true)),
+            Step::Lost => self.msg = Some((Text("滚太快了，请往回滚一点", "Too fast, scroll back a little"), true)),
             Step::Full => {
                 self.full = true;
                 self.auto = None;
-                self.msg = Some(("已到最大长度", false));
+                self.msg = Some((Text("已到最大长度", "Maximum length reached"), false));
             }
             Step::Still => {
                 if self.msg.is_some_and(|m| m.1) {
@@ -216,7 +217,7 @@ impl Long {
                 (a.still, a.lost) = (0, a.lost + 1);
                 if a.lost > 25 {
                     self.auto = None;
-                    self.msg = Some(("接不上了，请往回滚一点", true));
+                    self.msg = Some((Text("接不上了，请往回滚一点", "Lost, scroll back a little"), true));
                 }
                 return;
             }
@@ -228,7 +229,7 @@ impl Long {
             a.fails += 1;
             if a.fails > 3 {
                 self.auto = None;
-                self.msg = Some(("已滚动到底", false));
+                self.msg = Some((Text("已滚动到底", "Reached the end"), false));
                 return;
             }
         } else {
@@ -315,11 +316,12 @@ impl Long {
         let hint = if hover != Some(Hit::LongAuto) {
             self.msg
         } else if self.auto.is_some() {
-            Some(("点击停止", false))
+            Some((Text("点击停止", "Click to stop"), false))
         } else {
-            self.msg.filter(|m| m.1).or(Some(("点击预览自动滚动", false)))
+            self.msg.filter(|m| m.1).or(Some((Text("点击预览自动滚动", "Click to auto-scroll"), false)))
         };
         if let Some((text, err)) = hint {
+            let text = text.get();
             let w = cx.gfx.text_width(text, ty(12.0)) + 20.0;
             let y = if self.hangs {
                 (row + BUTTON + 8.0).min(self.height - 30.0)

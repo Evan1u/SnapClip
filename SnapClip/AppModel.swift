@@ -26,7 +26,9 @@ final class AppModel: ObservableObject {
   @Published private(set) var isCapturing = false
   @Published private(set) var isEditing = false
   @Published private(set) var isIconFlashing = false
-  @Published private(set) var statusMessage = "就绪"
+  @Published private var status: () -> String = { tr("就绪", "Ready") }
+  /// Looked up whenever it is shown, so it follows a change of language.
+  var statusMessage: String { status() }
   @Published private(set) var statusIsError = false
   @Published private(set) var canOpenPermissionSettings = false
   @Published private(set) var hotKeyPermissionRequired = false
@@ -34,6 +36,7 @@ final class AppModel: ObservableObject {
   @Published private(set) var mainDisplayShortcut: HotKeyShortcut
   @Published private(set) var shortcutError: ShortcutError?
   @Published private(set) var soundEnabled: Bool
+  @Published private(set) var language = AppLanguage.current
   @Published private(set) var launchAtLoginEnabled = false
   @Published private(set) var loginItemRequiresApproval = false
   @Published private(set) var recognizingItemID: UUID?
@@ -188,12 +191,12 @@ final class AppModel: ObservableObject {
 
     guard permissionService.isAuthorized || permissionService.requestAuthorization() else {
       canOpenPermissionSettings = true
-      showError("需要屏幕录制权限才能截图。")
+      showError(tr("需要屏幕录制权限才能截图。", "Screenshots need the Screen Recording permission."))
       return
     }
 
     isCapturing = true
-    statusMessage = "正在截图…"
+    status = { tr("正在截图…", "Taking screenshot…") }
     statusIsError = false
     canOpenPermissionSettings = false
     let soundEnabled = soundEnabled
@@ -214,7 +217,7 @@ final class AppModel: ObservableObject {
         case .editorOpened:
           break
         case .cancelled:
-          showFeedback("已取消截图", duration: .milliseconds(800))
+          showFeedback(tr("已取消截图", "Screenshot canceled"), duration: .milliseconds(800))
         }
       } catch {
         showError(error.localizedDescription)
@@ -224,18 +227,18 @@ final class AppModel: ObservableObject {
 
   func copyImage(_ item: ScreenshotItem) {
     if clipboardService.copyImage(pngData: item.pngData) {
-      showFeedback("已复制截图")
+      showFeedback(tr("已复制截图", "Screenshot copied"))
     } else {
-      showError("无法把截图写入剪贴板。")
+      showError(tr("无法把截图写入剪贴板。", "Couldn't copy the screenshot to the clipboard."))
     }
   }
 
   func pin(_ item: ScreenshotItem) {
     guard pinService.pin(pngData: item.pngData, capturedAt: item.capturedAt, frame: nil) else {
-      showError("无法读取这张截图。")
+      showError(tr("无法读取这张截图。", "Couldn't read this screenshot."))
       return
     }
-    showFeedback("已贴到屏幕上")
+    showFeedback(tr("已贴到屏幕上", "Pinned to the screen"))
   }
 
   func closeAllPins() {
@@ -252,12 +255,12 @@ final class AppModel: ObservableObject {
 
   func saveToDesktop(_ item: ScreenshotItem) {
     guard savingItemID == nil else {
-      showError("请等待当前图片保存完成。")
+      showError(tr("请等待当前图片保存完成。", "Wait for the current image to finish saving."))
       return
     }
 
     savingItemID = item.id
-    statusMessage = "正在保存到桌面…"
+    status = { tr("正在保存到桌面…", "Saving to the desktop…") }
     statusIsError = false
 
     exportTask = Task { [weak self] in
@@ -273,11 +276,15 @@ final class AppModel: ObservableObject {
           capturedAt: item.capturedAt
         )
         guard !Task.isCancelled else { return }
-        showFeedback("已保存：\(destination.lastPathComponent)")
+        showFeedback(tr(
+          "已保存：\(destination.lastPathComponent)",
+          "Saved: \(destination.lastPathComponent)"))
       } catch is CancellationError {
         return
       } catch {
-        showError("无法保存到桌面：\(error.localizedDescription)")
+        showError(tr(
+          "无法保存到桌面：\(error.localizedDescription)",
+          "Couldn't save to the desktop: \(error.localizedDescription)"))
       }
     }
   }
@@ -289,7 +296,7 @@ final class AppModel: ObservableObject {
     }
 
     guard recognizingItemID == nil else {
-      showError("请等待当前文字识别完成。")
+      showError(tr("请等待当前文字识别完成。", "Wait for the current text recognition to finish."))
       return
     }
     guard item.ocrState != .recognizing else { return }
@@ -302,7 +309,7 @@ final class AppModel: ObservableObject {
       recognizingItemID = nil
       return
     }
-    statusMessage = "正在识别文字…"
+    status = { tr("正在识别文字…", "Recognizing text…") }
     statusIsError = false
     let requestID = UUID()
 
@@ -345,7 +352,7 @@ final class AppModel: ObservableObject {
 
   func clearHistory() {
     history.clear()
-    showFeedback("已清空历史")
+    showFeedback(tr("已清空历史", "History cleared"))
   }
 
   func updateShortcut(_ shortcut: HotKeyShortcut, for action: HotKeyAction) {
@@ -379,7 +386,7 @@ final class AppModel: ObservableObject {
         mainDisplayShortcut = shortcut
         saveShortcut(shortcut, key: PreferenceKey.mainDisplayShortcut)
       }
-      showFeedback("快捷键已更新")
+      showFeedback(tr("快捷键已更新", "Shortcut updated"))
     } catch {
       if Self.isPermissionError(error) {
         shortcutError = nil
@@ -406,14 +413,27 @@ final class AppModel: ObservableObject {
     userDefaults.set(enabled, forKey: PreferenceKey.soundEnabled)
   }
 
+  func setLanguage(_ newLanguage: AppLanguage) {
+    userDefaults.set(newLanguage.rawValue, forKey: AppLanguage.preferenceKey)
+    AppLanguage.current = newLanguage
+    // Describes a rejected change, already put into words.
+    shortcutError = nil
+    language = newLanguage
+  }
+
   func setLaunchAtLogin(_ enabled: Bool) {
     do {
       try loginItemService.setEnabled(enabled)
       refreshLoginItemStatus()
-      showFeedback(enabled ? "已启用登录时启动" : "已关闭登录时启动")
+      showFeedback(
+        enabled
+          ? tr("已启用登录时启动", "Launch at login is on")
+          : tr("已关闭登录时启动", "Launch at login is off"))
     } catch {
       refreshLoginItemStatus()
-      showError("无法更新登录项：\(error.localizedDescription)")
+      showError(tr(
+        "无法更新登录项：\(error.localizedDescription)",
+        "Couldn't change the login item: \(error.localizedDescription)"))
     }
   }
 
@@ -437,7 +457,7 @@ final class AppModel: ObservableObject {
       soundEnabled,
       !hotKeyPermissionRequired
     {
-      showFeedback("当前已是默认设置")
+      showFeedback(tr("当前已是默认设置", "Already using the default settings"))
       return
     }
 
@@ -456,7 +476,7 @@ final class AppModel: ObservableObject {
       setSoundEnabled(true)
       hotKeyPermissionRequired = false
       shortcutError = nil
-      showFeedback("已恢复默认设置")
+      showFeedback(tr("已恢复默认设置", "Default settings restored"))
     } catch {
       handleHotKeyError(error)
     }
@@ -483,7 +503,7 @@ final class AppModel: ObservableObject {
       ])
       hotKeyPermissionRequired = false
       shortcutError = nil
-      showFeedback("快捷键已启用")
+      showFeedback(tr("快捷键已启用", "Shortcuts are active"))
     } catch {
       handleHotKeyError(error)
     }
@@ -529,10 +549,10 @@ final class AppModel: ObservableObject {
 
   private func copyTextAndReport(_ text: String) {
     guard clipboardService.copyText(text) else {
-      showError("无法把识别结果写入剪贴板。")
+      showError(tr("无法把识别结果写入剪贴板。", "Couldn't copy the recognized text to the clipboard."))
       return
     }
-    showFeedback("已复制 \(text.count) 个字符")
+    showFeedback(tr("已复制 \(text.count) 个字符", "Characters copied: \(text.count)"))
   }
 
   private func flashMenuBarIcon() {
@@ -546,23 +566,23 @@ final class AppModel: ObservableObject {
   }
 
   private func showFeedback(
-    _ message: String,
+    _ message: @autoclosure @escaping () -> String,
     duration: Duration = .seconds(2)
   ) {
     feedbackTask?.cancel()
-    statusMessage = message
+    status = message
     statusIsError = false
     canOpenPermissionSettings = false
     feedbackTask = Task { [weak self] in
       try? await Task.sleep(for: duration)
       guard !Task.isCancelled else { return }
-      self?.statusMessage = "就绪"
+      self?.status = { tr("就绪", "Ready") }
     }
   }
 
-  private func showError(_ message: String) {
+  private func showError(_ message: @autoclosure @escaping () -> String) {
     feedbackTask?.cancel()
-    statusMessage = message
+    status = message
     statusIsError = true
   }
 
@@ -609,7 +629,7 @@ final class AppModel: ObservableObject {
 extension AppModel: EditorSessionDelegate {
   func editorDidBeginSession() {
     isEditing = true
-    statusMessage = "正在编辑截图"
+    status = { tr("正在编辑截图", "Editing screenshot") }
     statusIsError = false
     canOpenPermissionSettings = false
   }
@@ -617,24 +637,26 @@ extension AppModel: EditorSessionDelegate {
   func editorDidCancelSession() {
     guard isEditing else { return }
     isEditing = false
-    showFeedback("已取消截图编辑")
+    showFeedback(tr("已取消截图编辑", "Editing canceled"))
   }
 
   func editorDidRequestCommit(_ output: EditorOutput) -> EditorCommitResult {
     commit(output, feedback: nil) {
       clipboardService.copyImage(pngData: output.pngData)
         ? nil
-        : "截图成功，但无法写入剪贴板。"
+        : tr(
+          "截图成功，但无法写入剪贴板。",
+          "The screenshot was taken but couldn't be copied to the clipboard.")
     }
   }
 
   func editorDidRequestPin(_ output: EditorOutput, frame: CGRect?) -> EditorCommitResult {
-    commit(output, feedback: "已贴到屏幕上") {
+    commit(output, feedback: tr("已贴到屏幕上", "Pinned to the screen")) {
       pinService.pin(
         pngData: output.pngData,
         capturedAt: output.target.capturedAt,
         frame: frame
-      ) ? nil : "无法读取这张截图。"
+      ) ? nil : tr("无法读取这张截图。", "Couldn't read this screenshot.")
     }
   }
 
@@ -660,11 +682,13 @@ extension AppModel: EditorSessionDelegate {
       history.insert(pngData: output.pngData, capturedAt: capturedAt)
       flashMenuBarIcon()
       isEditing = false
-      showFeedback(feedback ?? "已复制截图")
+      showFeedback(feedback ?? tr("已复制截图", "Screenshot copied"))
       return .accepted
     case .historyItem(let id, _, let sourceRevision):
       guard let item = history.item(id: id), item.imageRevision == sourceRevision else {
-        return .rejected(message: "原历史截图已不存在。")
+        return .rejected(message: tr(
+          "原历史截图已不存在。",
+          "The original screenshot is no longer in the history."))
       }
       if let message = deliver() {
         return .rejected(message: message)
@@ -676,10 +700,12 @@ extension AppModel: EditorSessionDelegate {
         contentChanged: output.contentChanged,
         ocrCache: output.ocrCache
       ) else {
-        return .rejected(message: "原历史截图已不存在。")
+        return .rejected(message: tr(
+          "原历史截图已不存在。",
+          "The original screenshot is no longer in the history."))
       }
       isEditing = false
-      showFeedback(feedback ?? "已复制并更新截图")
+      showFeedback(feedback ?? tr("已复制并更新截图", "Screenshot updated and copied"))
       return .accepted
     }
   }

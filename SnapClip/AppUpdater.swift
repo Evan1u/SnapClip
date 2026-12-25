@@ -37,9 +37,13 @@ final class AppUpdater: ObservableObject {
 
   @Published private(set) var automaticUpdatesEnabled: Bool
   @Published private(set) var availableVersion: String?
-  @Published private(set) var statusText = "尚未检查更新。"
+  @Published private var status: () -> String = {
+    tr("尚未检查更新。", "Haven't checked for updates yet.")
+  }
   @Published private var activity = Activity.idle
 
+  /// Looked up whenever it is shown, so it follows a change of language.
+  var statusText: String { status() }
   var isBusy: Bool { activity != .idle }
   var isInstalling: Bool { activity == .installing }
 
@@ -76,7 +80,11 @@ final class AppUpdater: ObservableObject {
     automaticUpdatesEnabled =
       userDefaults.object(forKey: PreferenceKey.automaticUpdates) as? Bool ?? true
     if !isSupported {
-      statusText = "只有安装在“应用程序”文件夹中的 SnapClip 才能更新。"
+      status = {
+        tr(
+          "只有安装在“应用程序”文件夹中的 SnapClip 才能更新。",
+          "SnapClip can only update itself from the Applications folder.")
+      }
     }
   }
 
@@ -156,24 +164,33 @@ final class AppUpdater: ObservableObject {
     guard !isBusy else { return true }
     activity = .checking
     failedSinceLastCheck = false
-    statusText = "正在检查更新…"
+    status = { tr("正在检查更新…", "Checking for updates…") }
     defer { activity = .idle }
 
     do {
       switch try await runner.check() {
       case .current:
         availableVersion = nil
-        statusText = "已是最新版本。"
+        status = { tr("已是最新版本。", "SnapClip is up to date.") }
       case .available(let version):
         availableVersion = version
-        statusText =
-          userDefaults.string(forKey: PreferenceKey.attemptedVersion) == version
-          ? "v\(version) 上次安装失败，已恢复原版本。可手动重试。"
-          : "新版本 v\(version) 可用。"
+        if userDefaults.string(forKey: PreferenceKey.attemptedVersion) == version {
+          status = {
+            tr(
+              "v\(version) 上次安装失败，已恢复原版本。可手动重试。",
+              "v\(version) failed to install. The previous version was restored; you can try again.")
+          }
+        } else {
+          status = { tr("新版本 v\(version) 可用。", "Version \(version) is available.") }
+        }
       }
       return true
     } catch {
-      statusText = "检查更新失败：\(error.localizedDescription)"
+      status = {
+        tr(
+          "检查更新失败：\(error.localizedDescription)",
+          "Couldn't check for updates: \(error.localizedDescription)")
+      }
       return false
     }
   }
@@ -181,7 +198,7 @@ final class AppUpdater: ObservableObject {
   private func install(automatic: Bool) async {
     guard !isBusy else { return }
     activity = .installing
-    statusText = "正在下载并验证更新…"
+    status = { tr("正在下载并验证更新…", "Downloading and verifying the update…") }
     defer { activity = .idle }
 
     do {
@@ -194,13 +211,25 @@ final class AppUpdater: ObservableObject {
         return true
       }
       if !installed {
-        statusText = availableVersion.map { "新版本 v\($0) 可用，将在空闲时安装。" } ?? "已是最新版本。"
+        if let availableVersion {
+          status = {
+            tr(
+              "新版本 v\(availableVersion) 可用，将在空闲时安装。",
+              "Version \(availableVersion) is available and will be installed when SnapClip is idle.")
+          }
+        } else {
+          status = { tr("已是最新版本。", "SnapClip is up to date.") }
+        }
       }
     } catch {
       failedSinceLastCheck = true
       // Still running, so nothing was replaced and a later retry is safe.
       userDefaults.removeObject(forKey: PreferenceKey.attemptedVersion)
-      statusText = "更新失败：\(error.localizedDescription)"
+      status = {
+        tr(
+          "更新失败：\(error.localizedDescription)",
+          "Update failed: \(error.localizedDescription)")
+      }
     }
   }
 }
@@ -220,7 +249,7 @@ struct ScriptUpdateRunner: UpdateRunning {
     switch words.first {
     case "current": return .current
     case "available" where words.count == 2: return .available(version: String(words[1]))
-    default: throw UpdateError(message: "更新脚本没有返回结果。")
+    default: throw UpdateError(message: tr("更新脚本没有返回结果。", "The update script returned no result."))
     }
   }
 
@@ -238,7 +267,9 @@ struct ScriptUpdateRunner: UpdateRunning {
       do {
         try await session.finish()
       } catch {
-        throw UpdateError(message: "未能替换应用，详情见 ~/Library/Logs/SnapClip-Update.log。")
+        throw UpdateError(message: tr(
+          "未能替换应用，详情见 ~/Library/Logs/SnapClip-Update.log。",
+          "Couldn't replace the app. See ~/Library/Logs/SnapClip-Update.log."))
       }
       return true
     }
@@ -259,7 +290,10 @@ final class UpdateScriptSession {
   private let exitStatus: Task<Int32, Never>
 
   init(mode: String, scriptURL: URL?, appURL: URL) throws {
-    guard let scriptURL else { throw UpdateError(message: "应用中缺少更新脚本。") }
+    guard let scriptURL else {
+      throw UpdateError(
+        message: tr("应用中缺少更新脚本。", "The update script is missing from the app."))
+    }
     let fileManager = FileManager.default
     directory = fileManager.temporaryDirectory
       .appendingPathComponent(UpdateScriptSession.directoryPrefix + UUID().uuidString, isDirectory: true)
@@ -279,6 +313,7 @@ final class UpdateScriptSession {
       process.currentDirectoryURL = URL(fileURLWithPath: "/")
       var environment = ProcessInfo.processInfo.environment
       environment["SNAPCLIP_APP_PATH"] = appURL.path
+      environment["SNAPCLIP_LANG"] = AppLanguage.current.usesChinese() ? "zh" : "en"
       environment["SNAPCLIP_UPDATE_LOG"] = UpdateScriptSession.logURL.path
       process.environment = environment
       process.standardInput = input
@@ -335,12 +370,12 @@ final class UpdateScriptSession {
     let errors = (try? String(contentsOf: errorURL, encoding: .utf8)) ?? ""
     try? FileManager.default.removeItem(at: directory)
     guard status != 0 else { return }
-    let marker = "错误："
+    let markers = ["错误：", "Error: "]
     for line in errors.split(separator: "\n").reversed() {
-      if let range = line.range(of: marker) {
+      if let range = markers.lazy.compactMap({ line.range(of: $0) }).first {
         throw UpdateError(message: String(line[range.upperBound...]))
       }
     }
-    throw UpdateError(message: "更新脚本异常退出（\(status)）。")
+    throw UpdateError(message: tr("更新脚本异常退出（\(status)）。", "The update script failed (\(status))."))
   }
 }

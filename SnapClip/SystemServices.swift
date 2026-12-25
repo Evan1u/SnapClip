@@ -51,9 +51,9 @@ enum DesktopExportError: LocalizedError, Equatable, Sendable {
   var errorDescription: String? {
     switch self {
     case .desktopUnavailable:
-      return "无法找到桌面文件夹。"
+      return tr("无法找到桌面文件夹。", "Couldn't find the desktop folder.")
     case .noAvailableFilename:
-      return "无法生成可用的截图文件名。"
+      return tr("无法生成可用的截图文件名。", "Couldn't find a free file name for the screenshot.")
     }
   }
 }
@@ -129,9 +129,9 @@ enum OCRError: LocalizedError, Equatable {
   var errorDescription: String? {
     switch self {
     case .invalidImage:
-      return "无法读取这张截图。"
+      return tr("无法读取这张截图。", "Couldn't read this screenshot.")
     case .noText:
-      return "未识别到文字。"
+      return tr("未识别到文字。", "No text found.")
     }
   }
 }

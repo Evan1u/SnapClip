@@ -692,7 +692,9 @@ final class CaptureSessionController: InPlaceCapturePresenting {
         in: editorPresentation.sourceImage
       )
     else {
-      editorPresentation.core.statusHandler?("裁剪区域无效，请重试", true)
+      editorPresentation.core.statusHandler?(tr(
+        "裁剪区域无效，请重试",
+        "Invalid crop area. Try again."), true)
       return
     }
 
@@ -724,7 +726,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       self.editorPresentation?.editorRect = alignedRect
     } catch {
       editorPresentation.core.statusHandler?(
-        "裁剪失败：\(error.localizedDescription)",
+        tr("裁剪失败：\(error.localizedDescription)", "Crop failed: \(error.localizedDescription)"),
         true
       )
     }
@@ -757,7 +759,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       region: region,
       deliver: { [weak self] data, destination in
         guard let delegate = self?.sessionDelegate else {
-          return .rejected(message: "无法提交截图。")
+          return .rejected(message: tr("无法提交截图。", "Couldn't finish the screenshot."))
         }
         switch destination {
         case .editor:

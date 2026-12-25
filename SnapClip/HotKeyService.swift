@@ -16,17 +16,29 @@ enum HotKeyRegistrationError: LocalizedError, Equatable {
   var errorDescription: String? {
     switch self {
     case .eventHandlerInstallationFailed(let status):
-      return "无法启动快捷键监听（状态码：\(status)）。"
+      return tr(
+        "无法启动快捷键监听（状态码：\(status)）。",
+        "Couldn't start listening for shortcuts (code \(status)).")
     case .registrationFailed(let status):
-      return "快捷键已被系统或其他应用占用（状态码：\(status)）。"
+      return tr(
+        "快捷键已被系统或其他应用占用（状态码：\(status)）。",
+        "The system or another app already uses this shortcut (code \(status)).")
     case .duplicateShortcut:
-      return "两个 SnapClip 功能不能使用相同快捷键。"
+      return tr(
+        "两个 SnapClip 功能不能使用相同快捷键。",
+        "Two SnapClip actions can't share the same shortcut.")
     case .accessibilityPermissionRequired:
-      return "使用系统截图快捷键需要先授予 SnapClip 辅助功能权限。"
+      return tr(
+        "使用系统截图快捷键需要先授予 SnapClip 辅助功能权限。",
+        "To use the system screenshot shortcuts, give SnapClip the Accessibility permission first.")
     case .eventTapCreationFailed:
-      return "无法接管系统截图快捷键，请重新授权辅助功能权限后重试。"
+      return tr(
+        "无法接管系统截图快捷键，请重新授权辅助功能权限后重试。",
+        "Couldn't take over the system screenshot shortcuts. Grant the Accessibility permission again and retry.")
     case .serviceUnavailable:
-      return "快捷键服务当前不可用，请重新启动 SnapClip。"
+      return tr(
+        "快捷键服务当前不可用，请重新启动 SnapClip。",
+        "Shortcuts aren't available right now. Restart SnapClip.")
     }
   }
 }
@@ -485,7 +497,7 @@ final class RecorderView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     setAccessibilityRole(.button)
-    setAccessibilityLabel("录制快捷键")
+    setAccessibilityLabel(tr("录制快捷键", "Record shortcut"))
     NotificationCenter.default.removeObserver(
       self,
       name: .snapClipSystemShortcutRecorded,
@@ -576,7 +588,7 @@ final class RecorderView: NSView {
     path.lineWidth = 1
     path.stroke()
 
-    let text = isRecording ? "请按新的快捷键…" : shortcut.displayString
+    let text = isRecording ? tr("请按新的快捷键…", "Press shortcut…") : shortcut.displayString
     let attributes: [NSAttributedString.Key: Any] = [
       .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .medium),
       .foregroundColor: isDark

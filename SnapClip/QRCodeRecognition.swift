@@ -27,11 +27,11 @@ enum QRCodeRecognitionError: LocalizedError, Equatable, Sendable {
   var errorDescription: String? {
     switch self {
     case .invalidImage:
-      return "无法读取当前画面。"
+      return tr("无法读取当前画面。", "Couldn't read the current image.")
     case .noQRCode:
-      return "未识别到二维码。"
+      return tr("未识别到二维码。", "No QR code found.")
     case .visionFailed:
-      return "二维码识别失败，请重试。"
+      return tr("二维码识别失败，请重试。", "Couldn't scan for QR codes. Try again.")
     }
   }
 }

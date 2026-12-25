@@ -2,6 +2,8 @@
 
 use crate::core::geom::*;
 use crate::core::image::Image;
+use crate::core::lang::tr;
+use crate::trf;
 use crate::core::ocr::{order_lines, Word};
 use windows::core::*;
 use windows::Globalization::Language;
@@ -47,13 +49,13 @@ pub fn recognize(img: &Image) -> std::result::Result<Vec<Word>, String> {
     }
     let words = order_lines(lines);
     if words.is_empty() {
-        return Err("未识别到文字".into());
+        return Err(tr("未识别到文字", "No text found").into());
     }
     Ok(words)
 }
 
 fn read(img: &Image) -> std::result::Result<Vec<Vec<Word>>, String> {
-    let engine = engine().ok_or("系统没有安装 OCR 语言包，请在 Windows 设置的“语言”里为中文添加“光学字符识别”。")?;
+    let engine = engine().ok_or(tr("系统没有安装 OCR 语言包，请在 Windows 设置的“语言”里为中文添加“光学字符识别”。", "Windows has no OCR language installed. Open Language in Windows Settings and add optical character recognition."))?;
     let max = OcrEngine::MaxImageDimension().unwrap_or(4096);
     // The engine misses text below roughly 15 px, common at 100% scaling.
     let input = if img.w.max(img.h) * 2 <= max.min(5200) {
@@ -87,5 +89,5 @@ fn read(img: &Image) -> std::result::Result<Vec<Vec<Word>>, String> {
         }
         Ok(lines)
     };
-    run().map_err(|e| format!("识别失败：{}", e.message()))
+    run().map_err(|e| trf!("识别失败：{}", "Text recognition failed: {}", e.message()))
 }

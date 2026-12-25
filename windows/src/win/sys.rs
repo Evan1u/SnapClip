@@ -4,11 +4,13 @@ use crate::core::geom::*;
 use crate::core::history::Stamp;
 use crate::core::hotkey::Hotkey;
 use crate::core::image::Image;
+use crate::core::lang::{self, tr, Lang};
 use std::io::Write;
 use std::path::PathBuf;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -317,7 +319,7 @@ pub fn save_png(dir: &std::path::Path, png: &[u8], stamp: Stamp) -> std::result:
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err("同名文件过多".into())
+    Err(tr("同名文件过多", "too many files with the same name").into())
 }
 
 /// Callers must validate the link first (`core::qr::link_host`).
@@ -387,11 +389,12 @@ pub struct Settings {
     pub screen: Hotkey,
     pub sound: bool,
     pub auto_update: bool,
+    pub lang: Lang,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true, auto_update: true }
+        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true, auto_update: true, lang: Lang::System }
     }
 }
 
@@ -405,6 +408,7 @@ impl Settings {
             screen: key(w!("HotkeyScreen")).unwrap_or(d.screen),
             sound: read_dword(KEY, w!("Sound")).unwrap_or(1) != 0,
             auto_update: read_dword(KEY, w!("AutoUpdate")).unwrap_or(1) != 0,
+            lang: read_dword(KEY, w!("Language")).map(Lang::from_number).unwrap_or_default(),
         };
         // The first test build stored its defaults. Move on from them once.
         if read_dword(KEY, w!("Version")).is_none() {
@@ -424,7 +428,16 @@ impl Settings {
         write_dword(w!("Sound"), self.sound as u32);
         write_dword(w!("Version"), 2);
         write_dword(w!("AutoUpdate"), self.auto_update as u32);
+        write_dword(w!("Language"), self.lang as u32);
     }
+}
+
+/// Puts the chosen language, or that of Windows, into effect.
+pub fn apply_language(lang: Lang) {
+    const LANG_CHINESE: u32 = 4;
+    // The low ten bits are the language without its region.
+    let system = unsafe { GetUserDefaultUILanguage() } as u32 & 0x3FF;
+    lang::set_english(!lang.is_chinese(system == LANG_CHINESE));
 }
 
 pub fn dark_mode() -> bool {

@@ -30,6 +30,7 @@ struct MenuBarContentView: View {
     .frame(width: 376)
     .foregroundStyle(SnapClipDesign.textPrimary(for: colorScheme))
     .tint(SnapClipDesign.accent)
+    .id(model.language)
     .onReceive(
       NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
     ) { _ in
@@ -69,8 +70,10 @@ struct MenuBarContentView: View {
           .tint(SnapClipDesign.accent)
           .accessibilityLabel(
             model.isCapturing
-              ? "正在截图"
-              : model.recognizingItemID != nil ? "正在识别文字" : "正在保存图片"
+              ? tr("正在截图", "Taking screenshot")
+              : model.recognizingItemID != nil
+                ? tr("正在识别文字", "Recognizing text")
+                : tr("正在保存图片", "Saving image")
           )
       }
     }
@@ -80,8 +83,8 @@ struct MenuBarContentView: View {
   private var captureSection: some View {
     VStack(spacing: SnapClipDesign.spaceS) {
       CaptureButton(
-        title: "截取选区或窗口",
-        subtitle: "按空格可切换窗口",
+        title: tr("截取选区或窗口", "Capture Region or Window"),
+        subtitle: tr("按空格可切换窗口", "Press Space to pick a window"),
         systemImage: "rectangle.dashed",
         shortcut: model.interactiveShortcut.displayString,
         disabled: model.isCapturing
@@ -90,8 +93,8 @@ struct MenuBarContentView: View {
       }
 
       CaptureButton(
-        title: "截取主显示器",
-        subtitle: "复制整个主屏幕",
+        title: tr("截取主显示器", "Capture Main Display"),
+        subtitle: tr("复制整个主屏幕", "Copy the entire main display"),
         systemImage: "display",
         shortcut: model.mainDisplayShortcut.displayString,
         disabled: model.isCapturing
@@ -101,18 +104,22 @@ struct MenuBarContentView: View {
 
       if model.canOpenPermissionSettings {
         PermissionBanner(
-          message: "需要允许屏幕录制，截图内容才会进入剪贴板。",
-          primaryTitle: "打开设置",
+          message: tr(
+            "需要允许屏幕录制，截图内容才会进入剪贴板。",
+            "Allow Screen Recording so SnapClip can take screenshots."),
+          primaryTitle: tr("打开设置", "Open Settings"),
           primaryAction: model.openScreenCaptureSettings
         )
       }
 
       if model.hotKeyPermissionRequired {
         PermissionBanner(
-          message: "允许辅助功能后，SnapClip 才能接管系统截图键。",
-          primaryTitle: "授予权限",
+          message: tr(
+            "允许辅助功能后，SnapClip 才能接管系统截图键。",
+            "Allow Accessibility so SnapClip can take over the system screenshot keys."),
+          primaryTitle: tr("授予权限", "Allow"),
           primaryAction: model.requestHotKeyPermission,
-          secondaryTitle: "重新检测",
+          secondaryTitle: tr("重新检测", "Check Again"),
           secondaryAction: model.retryHotKeys
         )
       }
@@ -122,7 +129,7 @@ struct MenuBarContentView: View {
   private var historySection: some View {
     VStack(alignment: .leading, spacing: SnapClipDesign.spaceS) {
       HStack(spacing: SnapClipDesign.spaceS) {
-        SnapClipSectionLabel(title: "最近截图", systemImage: "photo.stack")
+        SnapClipSectionLabel(title: tr("最近截图", "Recent"), systemImage: "photo.stack")
 
         Spacer()
 
@@ -134,14 +141,14 @@ struct MenuBarContentView: View {
           Button {
             model.clearHistory()
           } label: {
-            Label("清空", systemImage: "trash")
+            Label(tr("清空", "Clear"), systemImage: "trash")
               .labelStyle(.titleAndIcon)
           }
           .disabled(model.isEditing)
           .buttonStyle(.plain)
           .font(SnapClipDesign.caption.weight(.semibold))
           .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
-          .accessibilityLabel("清空截图历史")
+          .accessibilityLabel(tr("清空截图历史", "Clear screenshot history"))
         }
       }
 
@@ -161,7 +168,7 @@ struct MenuBarContentView: View {
         NSApp.activate(ignoringOtherApps: true)
         openSettings()
       } label: {
-        Label("设置…", systemImage: "gearshape")
+        Label(tr("设置…", "Settings…"), systemImage: "gearshape")
           .frame(minHeight: 32)
           .contentShape(Rectangle())
       }
@@ -172,7 +179,9 @@ struct MenuBarContentView: View {
         Button {
           model.closeAllPins()
         } label: {
-          Label("关闭全部贴图（\(model.pinCount)）", systemImage: "pin.slash")
+          Label(tr(
+            "关闭全部贴图（\(model.pinCount)）",
+            "Close All Pins (\(model.pinCount))"), systemImage: "pin.slash")
             .frame(minHeight: 32)
             .contentShape(Rectangle())
         }
@@ -183,7 +192,7 @@ struct MenuBarContentView: View {
       Button {
         NSApp.terminate(nil)
       } label: {
-        Label("退出", systemImage: "power")
+        Label(tr("退出", "Quit"), systemImage: "power")
           .frame(minHeight: 32)
           .contentShape(Rectangle())
       }
@@ -255,7 +264,7 @@ private struct CaptureButton: View {
         isHovered = hovering
       }
     }
-    .accessibilityLabel("\(title)，快捷键 \(shortcut)")
+    .accessibilityLabel(tr("\(title)，快捷键 \(shortcut)", "\(title), shortcut \(shortcut)"))
   }
 }
 
@@ -311,9 +320,15 @@ private struct UpdateBanner: View {
     if let version = updater.availableVersion {
       PermissionBanner(
         message: updater.isInstalling
-          ? "正在更新到 v\(version)，完成后会自动重新打开。"
-          : "新版本 v\(version) 可用。更新会重启 SnapClip，清空最近截图并关闭贴图。",
-        primaryTitle: updater.isInstalling ? "正在更新…" : "更新并重启",
+          ? tr(
+            "正在更新到 v\(version)，完成后会自动重新打开。",
+            "Updating to v\(version). SnapClip will reopen when it's done.")
+          : tr(
+            "新版本 v\(version) 可用。更新会重启 SnapClip，清空最近截图并关闭贴图。",
+            "Version \(version) is available. Updating restarts SnapClip, clears recent screenshots and closes pins."),
+        primaryTitle: updater.isInstalling
+          ? tr("正在更新…", "Updating…")
+          : tr("更新并重启", "Update and Restart"),
         primaryAction: updater.installNow
       )
       .disabled(updater.isInstalling)
@@ -340,14 +355,17 @@ private struct EmptyHistoryView: View {
           .foregroundStyle(SnapClipDesign.accent)
       }
 
-      Text("等待第一张截图")
+      Text(tr("等待第一张截图", "No screenshots yet"))
         .font(SnapClipDesign.heading)
 
-      Text("截图会自动复制，并在当前会话保留最近三张。")
+      Text(tr(
+        "截图会自动复制，并在当前会话保留最近三张。",
+        "Screenshots are copied automatically.\nThe last three stay here until you quit."))
         .font(SnapClipDesign.caption)
         .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
         .multilineTextAlignment(.center)
     }
+    .padding(.horizontal, SnapClipDesign.spaceM)
     .frame(maxWidth: .infinity, minHeight: 116)
     .snapClipSurface()
     .accessibilityElement(children: .combine)
@@ -378,11 +396,11 @@ private struct HistoryItemView: View {
           }
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("复制 \(timeText) 的截图")
+      .accessibilityLabel(tr("复制 \(timeText) 的截图", "Copy the screenshot from \(timeText)"))
 
       VStack(alignment: .center, spacing: 6) {
         HStack(spacing: SnapClipDesign.spaceS) {
-          Text(String(format: "截图 %02d", position))
+          Text(String(format: tr("截图 %02d", "Shot %02d"), position))
             .font(SnapClipDesign.metadata)
             .foregroundStyle(SnapClipDesign.accent)
 
@@ -400,15 +418,15 @@ private struct HistoryItemView: View {
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-          .help("贴图：把截图钉在屏幕最前面")
-          .accessibilityLabel("把 \(timeText) 的截图贴到屏幕上")
+          .help(tr("贴图：把截图钉在屏幕最前面", "Pin: keep the screenshot on top of other windows"))
+          .accessibilityLabel(tr("把 \(timeText) 的截图贴到屏幕上", "Pin the screenshot from \(timeText)"))
         }
 
         HStack(spacing: SnapClipDesign.spaceXS) {
           Button {
             model.openPreview(item)
           } label: {
-            Label("编辑", systemImage: "pencil")
+            Label(tr("编辑", "Edit"), systemImage: "pencil")
           }
           .buttonStyle(SnapClipCompactButtonStyle())
 
@@ -427,12 +445,12 @@ private struct HistoryItemView: View {
           Button {
             model.saveToDesktop(item)
           } label: {
-            Label("保存", systemImage: "square.and.arrow.down")
+            Label(tr("保存", "Save"), systemImage: "square.and.arrow.down")
           }
           .buttonStyle(SnapClipCompactButtonStyle())
           .disabled(model.savingItemID != nil)
-          .help("保存到桌面")
-          .accessibilityLabel("保存截图到桌面")
+          .help(tr("保存到桌面", "Save to Desktop"))
+          .accessibilityLabel(tr("保存截图到桌面", "Save the screenshot to the desktop"))
         }
 
         if case .failed(let message) = item.ocrState {
@@ -461,11 +479,11 @@ private struct HistoryItemView: View {
   private var ocrButtonTitle: String {
     switch item.ocrState {
     case .recognizing:
-      return "识别中…"
+      return tr("识别中…", "Reading…")
     case .completed:
-      return "再次复制"
+      return tr("再次复制", "Copy Again")
     case .idle, .failed:
-      return "复制文字"
+      return tr("复制文字", "Copy Text")
     }
   }
 }

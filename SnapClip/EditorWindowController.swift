@@ -183,7 +183,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
       pointsToImageScale: expectedScale
     )
     workspace.clearStatus()
-    window.title = "SnapClip 截图编辑器"
+    window.title = tr("SnapClip 截图编辑器", "SnapClip Editor")
     sizeWindow(for: pixelSize, window: window)
 
     NSApp.activate(ignoringOtherApps: true)
