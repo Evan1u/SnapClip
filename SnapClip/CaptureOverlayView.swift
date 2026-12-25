@@ -9,6 +9,8 @@ final class CaptureOverlayView: NSView {
 
   var onDecision: ((CaptureSelectionDecision) -> Void)?
   var onRequestCancel: ((UserCancelReason) -> Void)?
+  /// The mouse is here, and whether it selects an area.
+  var onMouse: ((_ isDragging: Bool) -> Void)?
 
   private var drag: CaptureDragState?
   /// What a click would take: the window under the mouse, or without one the
@@ -101,11 +103,23 @@ final class CaptureOverlayView: NSView {
   /// Also called when the overlay appears, before the mouse has moved.
   func trackMouse(at point: CGPoint) {
     guard !isInteractionPaused else { return }
+    if drag == nil {
+      onMouse?(false)
+      // The bar is not part of what can be captured.
+      if subviews.contains(where: { !$0.isHidden && $0.frame.contains(point) }) {
+        if mousePoint != nil {
+          mousePoint = nil
+          clearHighlight()
+        }
+        return
+      }
+    }
     let old = mousePoint
     mousePoint = point
     if var drag {
       drag.currentPoint = point
       self.drag = drag
+      onMouse?(!drag.isClick)
       needsDisplay = true
       return
     }

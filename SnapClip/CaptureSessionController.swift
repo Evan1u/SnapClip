@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 
@@ -22,6 +23,7 @@ private final class CaptureOverlayPanel: NSPanel {
 
 enum CaptureFlowResult: Equatable {
   case editorOpened
+  case recordingOptionsOpened
   case cancelled
 }
 
@@ -31,7 +33,15 @@ protocol InPlaceCapturePresenting: AnyObject {
   var sessionDelegate: EditorSessionDelegate? { get set }
   func begin(mode: CaptureMode, soundEnabled: Bool) async throws -> CaptureFlowResult
   func discardActiveSession()
+  /// Ends a running recording and saves it. False if there is none.
+  func finishRecording() -> Bool
+  func toggleRecordingPause()
   func shutdown()
+}
+
+extension InPlaceCapturePresenting {
+  func finishRecording() -> Bool { false }
+  func toggleRecordingPause() {}
 }
 
 /// Owns one new-capture session from frozen snapshot through in-place editing.
@@ -45,6 +55,8 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     case editing
     case cropping
     case scrolling
+    case recordingSetup
+    case recording
     case finished
   }
 
@@ -73,6 +85,11 @@ final class CaptureSessionController: InPlaceCapturePresenting {
   private var sessionUUID = UUID()
   private var longCapture: LongCaptureController?
   private var previousApplication: NSRunningApplication?
+  private var modeBar: CaptureModeBar?
+  private var modeObservation: AnyCancellable?
+  private var recordingSetup: RecordingSetupView?
+  private var recording: RecordingController?
+  private var soundEnabled = true
 
   weak var sessionDelegate: EditorSessionDelegate?
 
@@ -84,7 +101,8 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     switch phase {
     case .idle, .finished:
       return false
-    case .snapshotting, .selecting, .preparingImage, .editing, .cropping, .scrolling:
+    case .snapshotting, .selecting, .preparingImage, .editing, .cropping, .scrolling,
+      .recordingSetup, .recording:
       return true
     }
   }
@@ -98,6 +116,10 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     }
     phase = .snapshotting
     sessionUUID = UUID()
+    self.soundEnabled = soundEnabled
+    // The message about the last recording must not be in the picture.
+    recording?.dismiss()
+    recording = nil
     let frontmost = NSWorkspace.shared.frontmostApplication
     previousApplication = frontmost?.processIdentifier == getpid() ? nil : frontmost
 
@@ -116,7 +138,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     }
 
     try Task.checkCancellation()
-    presentSelectionPanels(screens: screens)
+    presentSelectionPanels(screens: screens, showsModes: mode == .interactive)
     phase = .selecting
 
     let decision: CaptureSelectionDecision
@@ -150,19 +172,34 @@ final class CaptureSessionController: InPlaceCapturePresenting {
         guard let display = screens.first(where: { $0.displayID == displayID }) else {
           throw CaptureGeometryError.displayUnavailable(displayID)
         }
-        return try await enterEditing(
+        if modeBar?.model.kind == .recording {
+          return presentRecordingSetup(display: display, area: rect)
+        }
+        let result = try await enterEditing(
           display: display,
           displayRect: rect,
           soundEnabled: soundEnabled
         )
+        continueInEditor()
+        return result
 
       case .window(let descriptor):
         let fallbackDisplay = screens.first(where: {
           $0.displayID == descriptor.primaryDisplayID
         })
+        if modeBar?.model.kind == .recording {
+          guard
+            let display = fallbackDisplay,
+            let rect = fallbackRect(for: descriptor, display: display)
+          else {
+            throw CaptureGeometryError.windowUnavailable(descriptor.windowID)
+          }
+          return presentRecordingSetup(display: display, area: rect)
+        }
+        let result: CaptureFlowResult
         do {
           let image = try await snapshotter.captureWindow(descriptor: descriptor)
-          return try await enterEditing(
+          result = try await enterEditing(
             displayImage: image,
             display: fallbackDisplay,
             descriptor: descriptor,
@@ -175,12 +212,14 @@ final class CaptureSessionController: InPlaceCapturePresenting {
           else {
             throw CaptureGeometryError.windowUnavailable(descriptor.windowID)
           }
-          return try await enterEditing(
+          result = try await enterEditing(
             display: display,
             displayRect: rect,
             soundEnabled: soundEnabled
           )
         }
+        continueInEditor()
+        return result
       }
     } catch {
       teardownPanels()
@@ -193,6 +232,14 @@ final class CaptureSessionController: InPlaceCapturePresenting {
   func discardActiveSession() {
     if let longCapture {
       longCapture.cancel()
+      return
+    }
+    if phase == .recordingSetup {
+      cancelRecordingSetup()
+      return
+    }
+    if phase == .recording {
+      recording?.finish()
       return
     }
     if let continuation = selectionContinuation {
@@ -211,12 +258,16 @@ final class CaptureSessionController: InPlaceCapturePresenting {
   }
 
   func shutdown() {
-    discardActiveSession()
+    if phase == .recording {
+      recording?.finishAndWait()
+    } else {
+      discardActiveSession()
+    }
   }
 
   // MARK: Selection panels
 
-  private func presentSelectionPanels(screens: [FrozenDisplaySnapshot]) {
+  private func presentSelectionPanels(screens: [FrozenDisplaySnapshot], showsModes: Bool) {
     teardownPanels()
     panelViews.removeAll(keepingCapacity: true)
 
@@ -241,6 +292,13 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       view.onRequestCancel = { [weak self] reason in
         self?.finishSelection(.cancelled(reason))
       }
+      if showsModes {
+        view.onMouse = { [weak self, weak view] isDragging in
+          guard let self, let view, let modeBar else { return }
+          if !isDragging { attachModeBar(to: view, display: view.displaySnapshot) }
+          modeBar.isHidden = isDragging
+        }
+      }
 
       panel.contentView = view
       panel.setFrame(frame, display: false)
@@ -253,6 +311,9 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     }
     NSApp.activate(ignoringOtherApps: true)
     installInputMonitor()
+    if showsModes {
+      modeBar = CaptureModeBar { [weak self] in self?.choose($0) }
+    }
     let mouse = NSEvent.mouseLocation
     let anchorIndex = panels.firstIndex { $0.frame.contains(mouse) } ?? panels.indices.first
     if let anchorIndex {
@@ -306,6 +367,8 @@ final class CaptureSessionController: InPlaceCapturePresenting {
           self.finishSelection(.cancelled(.rightClick))
         case .editing:
           self.editorPresentation?.core.handleRightClick()
+        case .recordingSetup:
+          self.cancelRecordingSetup()
         case .cropping:
           if let continuation = self.cropContinuation {
             self.cropContinuation = nil
@@ -333,6 +396,17 @@ final class CaptureSessionController: InPlaceCapturePresenting {
           return nil
         }
         return event
+      case .recordingSetup:
+        switch event.keyCode {
+        case 53:
+          if self.recordingSetup?.closeMenu() != true { self.cancelRecordingSetup() }
+          return nil
+        case 36, 76:
+          self.startRecording()
+          return nil
+        default:
+          return event
+        }
       default:
         return event
       }
@@ -439,10 +513,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       throw error
     }
 
-    guard let panel = panels.first(where: {
-      ($0.contentView as? CaptureOverlayView)?.displaySnapshot.displayID
-        == display.displayID
-    }) else {
+    guard let panel = panel(of: display.displayID) else {
       teardownPanels()
       phase = .idle
       throw CaptureGeometryError.displayUnavailable(display.displayID)
@@ -562,6 +633,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       throw error
     }
     phase = .editing
+    observeModes(core: core, host: host, display: display)
     if soundEnabled {
       playCaptureSound()
     }
@@ -781,6 +853,200 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     controller.start()
   }
 
+  // MARK: Kinds of captures
+
+  private func attachModeBar(to view: NSView, display: FrozenDisplaySnapshot) {
+    guard let modeBar, modeBar.superview !== view else { return }
+    let screen = NSScreen.screens.first { $0.frame == display.frameInAppKitPoints }
+    let menuBar = screen.map { $0.frame.maxY - $0.visibleFrame.maxY } ?? 0
+    modeBar.attach(to: view, topInset: max(menuBar, screen?.safeAreaInsets.top ?? 0))
+  }
+
+  /// A click on the bar. An area that is already chosen stays.
+  private func choose(_ kind: CaptureKind) {
+    guard let modeBar, modeBar.model.kind != kind else { return }
+    switch phase {
+    case .selecting:
+      modeBar.model.kind = kind
+    case .editing:
+      if kind == .recording {
+        switchToRecording()
+      } else {
+        modeBar.model.kind = kind
+        continueInEditor()
+      }
+    case .recordingSetup:
+      modeBar.model.kind = kind
+      leaveRecordingSetup()
+    default:
+      break
+    }
+  }
+
+  /// Does in the editor what the bar says.
+  private func continueInEditor() {
+    guard phase == .editing, let core = editorPresentation?.core, let modeBar else { return }
+    switch modeBar.model.kind {
+    case .screenshot:
+      if core.canvas.snapshotInteractionState().activeTool != .selection {
+        core.handleToolSelection(.selection)
+      }
+    case .long: core.startLongCapture()
+    case .text: core.handleToolSelection(.ocr)
+    case .recording: break
+    }
+  }
+
+  /// The bar goes away once there is work that another kind of capture would
+  /// lose, or when the toolbar needs its place.
+  private func observeModes(
+    core: EditorSessionCore, host: InPlaceEditorOverlayView, display: FrozenDisplaySnapshot
+  ) {
+    guard let modeBar else { return }
+    attachModeBar(to: host, display: display)
+    host.layoutSubtreeIfNeeded()
+    // The kind chosen before still has to be carried out.
+    modeObservation = core.toolbarModel.$model.dropFirst().sink {
+      [weak modeBar, weak host] model in
+      guard let modeBar, let host else { return }
+      modeBar.isHidden =
+        !model.canLongCapture || host.toolbarHost.frame.intersects(modeBar.frame)
+      modeBar.model.kind = model.tool == .ocr ? .text : .screenshot
+    }
+    modeBar.isHidden = host.toolbarHost.frame.intersects(modeBar.frame)
+  }
+
+  // MARK: Recording
+
+  private func presentRecordingSetup(
+    display: FrozenDisplaySnapshot, area: CGRect
+  ) -> CaptureFlowResult {
+    for view in panelViews { view.pauseInteraction() }
+    guard let panel = panel(of: display.displayID) else {
+      teardownPanels()
+      phase = .idle
+      return .cancelled
+    }
+    modeObservation = nil
+    let view = RecordingSetupView(
+      displaySnapshot: display, area: area, options: .load())
+    view.onStart = { [weak self] in self?.startRecording() }
+    view.onCancel = { [weak self] in self?.cancelRecordingSetup() }
+    view.onSystemPrompt = { [weak self] isShown in
+      guard let self else { return }
+      for panel in panels { panel.level = isShown ? .normal : .screenSaver }
+      if !isShown {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+      }
+    }
+    recordingSetup = view
+    panel.contentView = view
+    panel.makeKeyAndOrderFront(nil)
+    panel.makeFirstResponder(view)
+    attachModeBar(to: view, display: display)
+    modeBar?.isHidden = false
+    modeBar?.model.kind = .recording
+    phase = .recordingSetup
+    sessionDelegate?.recordingDidChange(.choosing)
+    return .recordingOptionsOpened
+  }
+
+  /// From the editor, before anything has been drawn.
+  private func switchToRecording() {
+    guard
+      let presentation = editorPresentation,
+      presentation.core.canvas.snapshotInteractionState().annotations.isEmpty,
+      let display = frozenScreens.first(where: { $0.displayID == presentation.displayID })
+    else {
+      return
+    }
+    // Not a cancellation: the session goes on without the editor.
+    presentation.core.shutdown()
+    editorPresentation = nil
+    _ = presentRecordingSetup(display: display, area: presentation.editorRect)
+  }
+
+  /// Back to a screenshot of the same area.
+  private func leaveRecordingSetup() {
+    guard let setup = recordingSetup else { return }
+    setup.model.options.save()
+    setup.tearDown()
+    recordingSetup = nil
+    phase = .preparingImage
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        _ = try await enterEditing(
+          display: setup.displaySnapshot, displayRect: setup.area, soundEnabled: false)
+        continueInEditor()
+      } catch {
+        finishEditing()
+        sessionDelegate?.recordingDidChange(
+          .failed(message: error.localizedDescription))
+      }
+    }
+  }
+
+  private func cancelRecordingSetup() {
+    guard phase == .recordingSetup else { return }
+    recordingSetup?.model.options.save()
+    finishEditing()
+    sessionDelegate?.recordingDidChange(.canceled)
+  }
+
+  private func startRecording() {
+    guard phase == .recordingSetup, let setup = recordingSetup else { return }
+    let options = setup.model.options
+    options.save()
+    let display = setup.displaySnapshot
+    let region = LongCaptureRegion(
+      displayID: display.displayID,
+      displayFrame: display.frameInAppKitPoints,
+      rect: CaptureGeometry.displayRectAlignedToPixels(
+        setup.area, pointScale: display.image.pointScale),
+      pointScale: display.image.pointScale
+    )
+    guard
+      let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+    else {
+      setup.model.error = DesktopExportError.desktopUnavailable.localizedDescription
+      return
+    }
+    let camera = setup.takeCamera()
+    finishEditing()
+    phase = .recording
+    let recording = RecordingController(
+      region: region, options: options, camera: camera, folder: desktop,
+      playsSound: soundEnabled,
+      onPhase: { [weak self] phase in
+        guard let self else { return }
+        switch phase {
+        case .saved, .failed, .canceled: self.phase = .idle
+        case .choosing, .recording, .saving: break
+        }
+        sessionDelegate?.recordingDidChange(phase)
+      }
+    )
+    self.recording = recording
+    // The recorded app gets its focus back.
+    if let previousApplication {
+      NSApp.yieldActivation(to: previousApplication)
+      previousApplication.activate()
+    }
+    recording.start()
+  }
+
+  func finishRecording() -> Bool {
+    guard phase == .recording, let recording else { return false }
+    recording.finish()
+    return true
+  }
+
+  func toggleRecordingPause() {
+    recording?.togglePause()
+  }
+
   // MARK: Teardown
 
   private func finishEditing() {
@@ -794,8 +1060,23 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     phase = .idle
   }
 
+  private func panel(of displayID: CGDirectDisplayID) -> NSWindow? {
+    guard
+      let index = panelViews.firstIndex(where: { $0.displaySnapshot.displayID == displayID }),
+      panels.indices.contains(index)
+    else {
+      return nil
+    }
+    return panels[index]
+  }
+
   private func teardownPanels() {
     removeInputMonitor()
+    modeObservation = nil
+    modeBar?.removeFromSuperview()
+    modeBar = nil
+    recordingSetup?.tearDown()
+    recordingSetup = nil
     for panel in panels {
       panel.delegate = nil
       panel.orderOut(nil)
