@@ -561,6 +561,11 @@ impl Prefs {
         self.record.is_some()
     }
 
+    /// Ends recording and says which shortcut it was for.
+    pub fn take_record(&mut self) -> Option<bool> {
+        self.record.take()
+    }
+
     fn stop_recording(&mut self, cx: &mut Ctx) {
         if self.record.take().is_some() {
             cx.cmds.push(Cmd::SuspendHotkeys(false));

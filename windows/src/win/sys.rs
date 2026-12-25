@@ -112,6 +112,13 @@ pub fn wheel(notches: i32) {
     unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
 }
 
+/// Windows only lets the program with the latest input come to the front. A
+/// shortcut caught by the keyboard hook does not count, an empty event does.
+pub fn allow_foreground() {
+    let input = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+}
+
 pub fn monitor_at(pt: POINT) -> Option<Monitor> {
     monitor_info(unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) })
 }

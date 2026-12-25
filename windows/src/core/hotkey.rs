@@ -77,9 +77,117 @@ pub fn key_name(vk: u32) -> Option<String> {
     Some(fixed.to_string())
 }
 
+/// What the keyboard hook does with a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Pass,
+    Swallow,
+    /// Swallow and run the shortcut with this index.
+    Fire(usize),
+    /// Swallow and report the combination to the settings.
+    Record(Hotkey),
+}
+
+/// Picks the shortcuts out of all key events.
+pub struct Grabber {
+    /// Swallowed key that is still down, and when it was last seen.
+    held: Option<(u32, u32)>,
+}
+
+impl Grabber {
+    /// Longer than the slowest key repeat. After that, a missing key-up (screen
+    /// locked, say) must not make the shortcut look held forever.
+    const REPEAT_MS: u32 = 1500;
+
+    pub const fn new() -> Self {
+        Grabber { held: None }
+    }
+
+    /// `mods` is only asked for when the answer matters.
+    pub fn on_key(
+        &mut self, vk: u32, down: bool, time: u32, mods: impl Fn() -> u32, keys: [Option<Hotkey>; 2], recording: bool,
+    ) -> Action {
+        if let Some((_, last)) = self.held.filter(|(k, _)| *k == vk) {
+            if !down {
+                self.held = None;
+                return Action::Swallow;
+            }
+            if time.wrapping_sub(last) < Self::REPEAT_MS {
+                self.held = Some((vk, time));
+                return Action::Swallow;
+            }
+            self.held = None;
+        }
+        if !down || !(recording || keys.iter().flatten().any(|k| k.vk == vk)) {
+            return Action::Pass;
+        }
+        let pressed = Hotkey { mods: mods(), vk };
+        let action = if recording {
+            if !pressed.is_valid() {
+                return Action::Pass;
+            }
+            Action::Record(pressed)
+        } else {
+            match keys.iter().position(|k| *k == Some(pressed)) {
+                Some(i) => Action::Fire(i),
+                None => return Action::Pass,
+            }
+        };
+        self.held = Some((vk, time));
+        action
+    }
+}
+
+impl Default for Grabber {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const KEYS: [Option<Hotkey>; 2] = [Some(Hotkey::REGION), Some(Hotkey::SCREEN)];
+
+    #[test]
+    fn grabs_only_the_exact_shortcut() {
+        let mut g = Grabber::new();
+        let mut key = |vk, down, t, mods| g.on_key(vk, down, t, || mods, KEYS, false);
+        assert_eq!(key(0x41, true, 0, 0), Action::Pass);
+        assert_eq!(key(0x41, false, 1, 0), Action::Pass);
+        assert_eq!(key(0x41, true, 2, CTRL), Action::Pass);
+        assert_eq!(key(0x41, true, 3, CTRL | SHIFT | ALT), Action::Pass);
+        assert_eq!(key(0x42, true, 4, CTRL | SHIFT), Action::Pass);
+        assert_eq!(key(0x41, true, 5, ALT | SHIFT), Action::Fire(1));
+    }
+
+    #[test]
+    fn fires_once_while_held() {
+        let mut g = Grabber::new();
+        let mut key = |vk, down, t, mods| g.on_key(vk, down, t, || mods, KEYS, false);
+        assert_eq!(key(0x41, true, 0, CTRL | SHIFT), Action::Fire(0));
+        assert_eq!(key(0x41, true, 500, CTRL | SHIFT), Action::Swallow);
+        // Modifiers released first: no stray letters.
+        assert_eq!(key(0x41, true, 530, 0), Action::Swallow);
+        assert_eq!(key(0x41, false, 560, 0), Action::Swallow);
+        assert_eq!(key(0x41, true, 600, 0), Action::Pass);
+        assert_eq!(key(0x41, true, 700, CTRL | SHIFT), Action::Fire(0));
+        // The key-up got lost.
+        assert_eq!(key(0x41, true, 9000, CTRL | SHIFT), Action::Fire(0));
+        assert_eq!(key(0x41, true, 20000, 0), Action::Pass);
+    }
+
+    #[test]
+    fn records_valid_combinations() {
+        let mut g = Grabber::new();
+        let mut key = |vk, mods| g.on_key(vk, true, 0, || mods, [None; 2], true);
+        assert_eq!(key(0x11, CTRL), Action::Pass);
+        assert_eq!(key(0x1B, 0), Action::Pass);
+        assert_eq!(key(0x41, 0), Action::Pass);
+        assert_eq!(key(0x41, CTRL | SHIFT), Action::Record(Hotkey::REGION));
+        assert_eq!(key(0x41, CTRL | SHIFT), Action::Swallow);
+    }
 
     #[test]
     fn display_and_roundtrip() {

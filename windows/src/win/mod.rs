@@ -5,6 +5,7 @@
 //! loop (menus, dialogs) is queued in `Ctx::modal` and runs unborrowed.
 
 pub mod gfx;
+mod grab;
 mod icons;
 mod long;
 pub mod ocr;
@@ -45,6 +46,9 @@ const WM_EVENT: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_REPAINT: u32 = WM_APP + 3;
 const WM_SHOW_PANEL: u32 = WM_APP + 4;
+/// A shortcut or a combination to record, caught by the keyboard hook.
+const WM_GRAB: u32 = WM_APP + 5;
+const WM_RECORDED: u32 = WM_APP + 6;
 const MAIN_CLASS: PCWSTR = w!("SnapClipMain");
 const WINDOW_CLASS: PCWSTR = w!("SnapClipWindow");
 /// Only registered during a long screenshot.
@@ -276,6 +280,7 @@ fn start() -> Result<()> {
             recognizing: false,
             encoding: 0,
         };
+        grab::start();
         app.register_hotkeys();
         app.tray(NIM_ADD);
         // A silent failure here would look like a broken program.
@@ -482,6 +487,13 @@ impl App {
                 HOTKEY_CANCEL => Cmd::LongCancel,
                 n => Cmd::Capture { full: n == 2 },
             }),
+            WM_GRAB => self.cx.cmds.push(Cmd::Capture { full: w.0 == 1 }),
+            WM_RECORDED => {
+                let full = self.prefs.as_mut().and_then(|p| p.take_record());
+                if let (Some(full), Some(key)) = (full, crate::core::hotkey::Hotkey::unpack(w.0 as u32)) {
+                    self.cx.cmds.push(Cmd::SetHotkey { full, key });
+                }
+            }
             WM_EVENT => {
                 let events = std::mem::take(&mut *EVENTS.lock().unwrap());
                 for e in events {
@@ -629,6 +641,7 @@ impl App {
             Cmd::SuspendHotkeys(on) => {
                 if on {
                     self.unregister_hotkeys();
+                    grab::record();
                 } else {
                     self.register_hotkeys();
                 }
@@ -1024,13 +1037,16 @@ impl App {
     // MARK: hotkeys
 
     fn unregister_hotkeys(&self) {
+        grab::set([None; 2]);
         unsafe {
             let _ = UnregisterHotKey(Some(self.cx.main), 1);
             let _ = UnregisterHotKey(Some(self.cx.main), 2);
         }
     }
 
-    /// Registers both shortcuts; on conflict the other one still works.
+    /// The keyboard hook gets the shortcuts even if another program has them.
+    /// Registering them as well covers what a hook can't see: keys pressed while
+    /// a program running as administrator is in front.
     fn register_hotkeys(&mut self) {
         self.unregister_hotkeys();
         let s = self.cx.settings;
@@ -1042,8 +1058,9 @@ impl App {
             })
             .map(|(_, k)| k.display())
             .collect();
+        grab::set([Some(s.region), Some(s.screen)]);
         let was = self.cx.hotkey_error.take();
-        if !failed.is_empty() {
+        if !failed.is_empty() && !grab::active() {
             let msg = trf!(
                 "快捷键 {} 已被其他程序（比如飞书、微信）占用，请在设置里换一组，或在那个程序里改掉。",
                 "Another app already uses {}. Pick a different shortcut in Settings, or change it in that app.",

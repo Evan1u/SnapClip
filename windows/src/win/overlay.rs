@@ -244,6 +244,7 @@ impl Session {
             _ => self.screen_under_cursor(),
         };
         let hwnd = self.screens[active].hwnd;
+        sys::allow_foreground();
         unsafe {
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));

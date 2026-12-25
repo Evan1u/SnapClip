@@ -98,12 +98,30 @@ unsafe extern "system" fn page_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     }
 }
 
+// Shortcuts that reached this process instead of the app.
+thread_local!(static STOLEN: Cell<u32> = const { Cell::new(0) });
+
+/// A program that grabs Ctrl+Shift+A with a keyboard hook of its own.
+unsafe extern "system" fn rival_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+        if code >= 0 && k.vkCode == VK_A.0 as u32 && GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 {
+            STOLEN.set(STOLEN.get() + 1);
+            return LRESULT(1);
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+}
+
 fn pump(ms: u64) {
     let end = Instant::now() + Duration::from_millis(ms);
     let mut m = MSG::default();
     while Instant::now() < end {
         unsafe {
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                if m.message == WM_HOTKEY {
+                    STOLEN.set(STOLEN.get() + 1);
+                }
                 let _ = TranslateMessage(&m);
                 DispatchMessageW(&m);
             }
@@ -347,6 +365,8 @@ fn whole_workflow() {
     };
     pump(300);
 
+    // Another program owns the shortcut already, as Feishu or WeChat would.
+    unsafe { RegisterHotKey(None, 1, MOD_CONTROL | MOD_SHIFT, VK_A.0 as u32) }.unwrap();
     let app = App(Command::new(EXE).arg("--background").spawn().unwrap());
     wait("tray window", || unsafe { FindWindowW(w!("SnapClipMain"), None) }.is_ok());
     pump(400);
@@ -358,6 +378,8 @@ fn whole_workflow() {
     wait("selection overlay", || overlay().is_some());
     println!("hotkey to overlay (incl. key delays): {} ms", t.elapsed().as_millis());
     assert_eq!(sys::rect_of(overlay().unwrap().1), screen);
+    assert_eq!(STOLEN.get(), 0, "the other program must not get the shortcut");
+    wait("keyboard focus", || unsafe { GetForegroundWindow() } == overlay().unwrap().0);
     shots.take("01-frozen");
     let sel = r(90.0, 80.0, 770.0, 400.0);
     hover(p(sel.x, sel.y));
@@ -723,6 +745,15 @@ fn whole_workflow() {
     click(at(80.0, 137.0));
     click(at(505.0, 205.0));
     assert_eq!(sys::Settings::load().0.lang, Lang::System);
+    // Record the default shortcut although another program owns it.
+    click(at(80.0, 99.0));
+    click(at(620.0, 81.0));
+    chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+    wait("recorded shortcut", || sys::Settings::load().0.region == sys::Settings::default().region);
+    click(at(620.0, 81.0));
+    chord(&[VK_CONTROL, VK_SHIFT, VK_8]);
+    wait("another shortcut", || sys::Settings::load().0.region != sys::Settings::default().region);
+    click(at(80.0, 137.0));
     // Put the default shortcut back through the UI.
     click(at(630.0, 317.0));
     chord(&[VK_ESCAPE]);
@@ -734,6 +765,21 @@ fn whole_workflow() {
     pump(300);
     chord(&[VK_ESCAPE]);
     wait("cancel", || overlay().is_none());
+    assert_eq!(STOLEN.get(), 0, "the other program must not get the shortcut");
+
+    // A keyboard hook installed later goes first, until the app renews its own.
+    let rival = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(rival_hook), Some(GetModuleHandleW(None).unwrap().into()), 0) }.unwrap();
+    pump(6000);
+    chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+    wait("shortcut despite a rival hook", || overlay().is_some());
+    assert_eq!(STOLEN.get(), 0, "the rival hook must not get the shortcut");
+    pump(300);
+    chord(&[VK_ESCAPE]);
+    wait("cancel", || overlay().is_none());
+    unsafe {
+        let _ = UnhookWindowsHookEx(rival);
+        let _ = UnregisterHotKey(None, 1);
+    }
     pump(1000);
     println!("idle after use: {}", memory(&app.0));
     let before = cpu(&app.0);
