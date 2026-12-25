@@ -45,7 +45,6 @@ enum HotKeyRegistrationError: LocalizedError, Equatable {
 
 @MainActor
 protocol HotKeyServing: AnyObject {
-  var accessibilityPermissionGranted: Bool { get }
   func setActionHandler(_ handler: @escaping (HotKeyAction) -> Void)
   func reconfigure(_ newShortcuts: [HotKeyAction: HotKeyShortcut]) throws
   func setRecordingMode(_ active: Bool) throws
@@ -256,10 +255,6 @@ final class HotKeyService: HotKeyServing {
   private var actionHandler: ((HotKeyAction) -> Void)?
   private var systemInterceptor: SystemShortcutInterceptor?
   private var isRecording = false
-
-  var accessibilityPermissionGranted: Bool {
-    AXIsProcessTrusted()
-  }
 
   init() throws {
     var eventSpec = EventTypeSpec(

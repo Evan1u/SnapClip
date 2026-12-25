@@ -181,13 +181,13 @@ final class CaptureSelectionModelsTests: XCTestCase {
       let after = try draw()
       let factor = CGFloat(after.pixelsWide) / frame.width
       var missed = 0
-      for y in stride(from: 0, to: after.pixelsHigh, by: 1) {
-        for x in stride(from: 0, to: after.pixelsWide, by: 1) {
+      var old = [0, 0, 0, 0, 0]
+      var new = old
+      for y in 0..<after.pixelsHigh {
+        for x in 0..<after.pixelsWide {
           let position = CGPoint(
             x: (CGFloat(x) + 0.5) / factor, y: 300 - (CGFloat(y) + 0.5) / factor)
           guard !area.contains(position) else { continue }
-          var old = [0, 0, 0, 0, 0]
-          var new = old
           before.getPixel(&old, atX: x, y: y)
           after.getPixel(&new, atX: x, y: y)
           if old != new { missed += 1 }

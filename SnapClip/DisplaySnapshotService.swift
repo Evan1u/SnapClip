@@ -111,14 +111,10 @@ actor SCKDisplaySnapshotter: DisplaySnapshotting {
     }
 
     let screens: [Screen]
-    let mainDisplayHeight: CGFloat
   }
 
   @MainActor
   private static func collectTopology() throws -> Topology {
-    let mainID = CGMainDisplayID()
-    guard mainID != 0 else { throw CaptureGeometryError.noDisplays }
-    let mainHeight = CGDisplayBounds(mainID).height
     let screens: [Topology.Screen] = NSScreen.screens.compactMap { screen in
       guard
         let rawID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")],
@@ -148,8 +144,7 @@ actor SCKDisplaySnapshotter: DisplaySnapshotting {
       }
     }
     return Topology(
-      screens: screens.sorted { $0.displayID < $1.displayID },
-      mainDisplayHeight: mainHeight
+      screens: screens.sorted { $0.displayID < $1.displayID }
     )
   }
 

@@ -38,12 +38,6 @@ final class EditorModelsTests: XCTestCase {
     XCTAssertEqual(EditorGeometry.normalizedAngle(181), -179)
   }
 
-  func testRotationStepperCyclesAtBothBounds() {
-    XCTAssertEqual(EditorGeometry.incrementStepperAngle(180, by: 1), -179)
-    XCTAssertEqual(EditorGeometry.incrementStepperAngle(-179, by: -1), 180)
-    XCTAssertEqual(EditorGeometry.incrementStepperAngle(0, by: 1), 1)
-  }
-
   func testShiftSnapUsesFifteenDegreeIncrements() {
     XCTAssertEqual(EditorGeometry.snappedAngle(7), 0)
     XCTAssertEqual(EditorGeometry.snappedAngle(8), 15)

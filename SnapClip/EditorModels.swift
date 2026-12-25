@@ -549,11 +549,6 @@ enum EditorGeometry {
     return value == -180 ? 180 : value
   }
 
-  /// Steppers wrap instead of clamping at both ends.
-  static func incrementStepperAngle(_ degrees: Double, by delta: Double) -> Double {
-    normalizedAngle(normalizedAngle(degrees) + delta)
-  }
-
   static func snappedAngle(_ degrees: Double, increment: Double = 15) -> Double {
     normalizedAngle((degrees / increment).rounded() * increment)
   }

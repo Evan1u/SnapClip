@@ -539,51 +539,12 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       )
     }
 
-    let host: InPlaceEditorOverlayView
-    do {
-      let toolbar = EditorToolbarView(
-        viewModel: core.toolbarModel,
-        onSelectTool: { [weak core] tool in
-          core?.handleToolSelection(tool)
-        },
-        onUndo: { [weak core] in
-          core?.canvas.undo()
-        },
-        onLongCapture: { [weak core] in
-          core?.startLongCapture()
-        },
-        onPin: { [weak core] in
-          core?.pin()
-        },
-        onSaveToDesktop: { [weak core] in
-          core?.saveToDesktop()
-        },
-        onCancel: { [weak core] in
-          core?.cancelSession()
-        },
-        onConfirm: { [weak core] in
-          core?.confirm()
-        },
-        onStyleAction: { [weak core] action in
-          core?.handleStyleAction(action)
-        },
-        onPresentColorPanel: { [weak core] initialColor, preview, completion, cancel in
-          core?.presentColorPanel(
-            initialColor: initialColor,
-            onColor: completion,
-            onPreview: preview,
-            onCancel: cancel
-          )
-        }
-      )
-      let toolbarHost = NSHostingView(rootView: toolbar)
-      host = InPlaceEditorOverlayView(
-        displaySnapshot: display,
-        selectionRectInDisplayPoints: editorRect,
-        canvas: canvas,
-        toolbarHost: toolbarHost
-      )
-    }
+    let host = InPlaceEditorOverlayView(
+      displaySnapshot: display,
+      selectionRectInDisplayPoints: editorRect,
+      canvas: canvas,
+      toolbarHost: NSHostingView(rootView: EditorToolbarView(core: core))
+    )
 
     core.onRequestClose = { [weak self] in
       self?.finishEditing()

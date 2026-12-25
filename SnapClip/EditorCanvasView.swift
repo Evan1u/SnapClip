@@ -1650,8 +1650,6 @@ final class EditorCanvasView: NSView {
     else {
       return nil
     }
-    let viewRect = viewport.viewRect(fromModel: annotation.frame)
-    let center = CGPoint(x: viewRect.midX, y: viewRect.midY)
     let handleModel = CGPoint(x: annotation.frame.midX, y: annotation.frame.minY - 24)
     let handleModelRotated = EditorGeometry.rotatedPoint(
       handleModel,
@@ -1659,7 +1657,6 @@ final class EditorCanvasView: NSView {
       by: annotation.style.rotationDegrees
     )
     let handle = viewport.viewPoint(fromModel: handleModelRotated)
-    _ = center
     if hypot(handle.x - viewPoint.x, handle.y - viewPoint.y) <= 12 {
       return id
     }

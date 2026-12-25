@@ -25,22 +25,17 @@ enum SnapClipDesign {
     srgbRed: 233 / 255, green: 230 / 255, blue: 223 / 255, alpha: 1)
   static let appKitPorcelainShadow = NSColor(
     srgbRed: 200 / 255, green: 196 / 255, blue: 188 / 255, alpha: 1)
-  static let appKitStudioPaper = NSColor(
-    srgbRed: 243 / 255, green: 241 / 255, blue: 237 / 255, alpha: 1)
 
   static let spaceXS: CGFloat = 4
   static let spaceS: CGFloat = 8
   static let spaceSM: CGFloat = 12
   static let spaceM: CGFloat = 16
   static let spaceL: CGFloat = 24
-  static let spaceXL: CGFloat = 32
 
   static let radiusS: CGFloat = 8
   static let radiusM: CGFloat = 12
-  static let radiusL: CGFloat = 16
 
   static let brandTitle = Font.system(size: 19, weight: .bold, design: .serif)
-  static let screenTitle = Font.system(size: 22, weight: .bold, design: .serif)
   static let heading = Font.system(size: 13, weight: .semibold)
   static let body = Font.system(size: 12.5)
   static let caption = Font.system(size: 10.5)
@@ -167,28 +162,6 @@ struct SnapClipSectionLabel: View {
           ? SnapClipDesign.textSecondary(for: colorScheme)
           : SnapClipDesign.graphite
       )
-  }
-}
-
-struct SnapClipKeycap: View {
-  @Environment(\.colorScheme) private var colorScheme
-
-  let text: String
-
-  var body: some View {
-    Text(text)
-      .font(SnapClipDesign.metadata)
-      .foregroundStyle(SnapClipDesign.textPrimary(for: colorScheme))
-      .padding(.horizontal, SnapClipDesign.spaceS)
-      .padding(.vertical, 6)
-      .background(
-        SnapClipDesign.background(for: colorScheme),
-        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-      )
-      .overlay {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-          .stroke(SnapClipDesign.divider(for: colorScheme), lineWidth: 1)
-      }
   }
 }
 

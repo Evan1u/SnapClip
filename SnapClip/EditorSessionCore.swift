@@ -149,10 +149,6 @@ final class EditorSessionCore {
     session != nil
   }
 
-  var isColorPanelPresenting: Bool {
-    colorPanelCoordinator.isPresenting
-  }
-
   // MARK: Session lifecycle
 
   /// Opens a capture that exists only as a bitmap so far.

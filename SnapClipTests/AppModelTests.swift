@@ -30,13 +30,6 @@ private struct StubOCRService: OCRServing {
 private final class StubEditorController: ScreenshotEditing {
   var sessionDelegate: EditorSessionDelegate?
   private(set) var isPresenting = false
-  private(set) var presentedCapture: (pngData: Data, capturedAt: Date)?
-
-  func presentNewCapture(pngData: Data, capturedAt: Date) throws {
-    presentedCapture = (pngData, capturedAt)
-    isPresenting = true
-    sessionDelegate?.editorDidBeginSession()
-  }
 
   func presentHistoryItem(_ item: ScreenshotItem) throws {
     isPresenting = true
@@ -48,7 +41,6 @@ private final class StubEditorController: ScreenshotEditing {
     sessionDelegate?.editorDidCancelSession()
   }
 
-  func focus() {}
   func shutdown() {}
 }
 

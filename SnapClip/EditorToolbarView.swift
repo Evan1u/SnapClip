@@ -632,3 +632,27 @@ private extension RGBAColor {
     return luminance < 0.5
   }
 }
+
+extension EditorToolbarView {
+  init(core: EditorSessionCore) {
+    self.init(
+      viewModel: core.toolbarModel,
+      onSelectTool: { [weak core] in core?.handleToolSelection($0) },
+      onUndo: { [weak core] in core?.canvas.undo() },
+      onLongCapture: { [weak core] in core?.startLongCapture() },
+      onPin: { [weak core] in core?.pin() },
+      onSaveToDesktop: { [weak core] in core?.saveToDesktop() },
+      onCancel: { [weak core] in core?.cancelSession() },
+      onConfirm: { [weak core] in core?.confirm() },
+      onStyleAction: { [weak core] in core?.handleStyleAction($0) },
+      onPresentColorPanel: { [weak core] initialColor, preview, completion, cancel in
+        core?.presentColorPanel(
+          initialColor: initialColor,
+          onColor: completion,
+          onPreview: preview,
+          onCancel: cancel
+        )
+      }
+    )
+  }
+}
