@@ -90,6 +90,7 @@ pub(super) enum Hit {
     Sound,
     Autostart,
     AutoUpdate,
+    PauseInGames,
     Lang(Lang),
     Update,
     Restore,
@@ -639,6 +640,7 @@ impl Prefs {
                         Some(Hit::Autostart) => cx.cmds.push(Cmd::SetAutostart(!cx.autostart)),
                         Some(Hit::Lang(l)) if l != cx.settings.lang => cx.cmds.push(Cmd::SetLang(l)),
                         Some(Hit::AutoUpdate) => cx.cmds.push(Cmd::SetAutoUpdate(!cx.settings.auto_update)),
+                        Some(Hit::PauseInGames) => cx.cmds.push(Cmd::SetPauseInGames(!cx.settings.pause_in_games)),
                         Some(Hit::Update) if cx.update.found.is_some() => cx.cmds.push(Cmd::InstallUpdate),
                         Some(Hit::Update) => cx.cmds.push(Cmd::CheckUpdate),
                         Some(Hit::Restore) => cx.cmds.push(Cmd::RestoreDefaults),
@@ -732,6 +734,10 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
                 None => (note, t.dim),
             };
             d.text(text, r(x + 4.0, b.bottom() + 12.0, w - 8.0, 44.0), ty(12.0).wrap(), ink, 1.0);
+            let b = section(246.0, tr("游戏", "Games"), 62.0);
+            let y = row(b, 0, tr("全屏游戏时停用快捷键", "Turn Off in Full-Screen Games"), tr("退出或切出游戏后自动恢复。", "Shortcuts return when you leave the game."), 56.0);
+            switch(b, y, cx.settings.pause_in_games);
+            hits.push((r(b.x, y, b.w, 62.0), Hit::PauseInGames));
         }
         1 => {
             let b = section(24.0, tr("行为", "Behavior"), 186.0);

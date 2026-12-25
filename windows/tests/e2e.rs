@@ -25,6 +25,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::ProcessStatus::*;
+use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -326,6 +327,42 @@ fn stage_picture(g: &Gfx, w: u32, h: u32) -> Image {
         line(4, "Revenue grew twelve percent year over year.", 70.0, 185.0, 16.0, 0x555555),
     ];
     g.export(&img, r(0.0, 0.0, w as f32, h as f32), &notes).unwrap()
+}
+
+/// Not a test: a copy of this executable runs it to play a full-screen program.
+#[test]
+#[ignore = "helper of whole_workflow"]
+fn fullscreen_program() {
+    if std::env::var_os("SNAPCLIP_FULLSCREEN").is_none() {
+        return;
+    }
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let inst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+        let wc = WNDCLASSW { lpfnWndProc: Some(stage_proc), hInstance: inst, lpszClassName: w!("Fullscreen"), ..Default::default() };
+        RegisterClassW(&wc);
+        let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0), w!("Fullscreen"), w!("Fullscreen"), WS_POPUP | WS_VISIBLE, 0, 0, w, h, None, None, Some(inst), None,
+        )
+        .unwrap();
+        // Windows only lets the program with the latest input come to the front.
+        send(INPUT { r#type: INPUT_MOUSE, ..Default::default() });
+        let _ = SetForegroundWindow(hwnd);
+    }
+    pump(60_000);
+}
+
+/// Runs the helper as `folder\\program.exe` and waits until it is in front.
+fn fullscreen(folder: &std::path::Path) -> App {
+    std::fs::create_dir_all(folder).unwrap();
+    let exe = folder.join("program.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    let child = Command::new(exe).args(["--ignored", "--exact", "fullscreen_program"]).env("SNAPCLIP_FULLSCREEN", "1").spawn().unwrap();
+    wait("full-screen program", || unsafe {
+        FindWindowW(w!("Fullscreen"), None).is_ok_and(|h| h == GetForegroundWindow())
+    });
+    App(child)
 }
 
 #[test]
@@ -744,6 +781,10 @@ fn whole_workflow() {
     shots.take("16-settings-recording");
     chord(&[VK_CONTROL, VK_SHIFT, VK_8]);
     shots.take("17-settings-shortcuts");
+    for on in [false, true] {
+        click(at(640.0, 303.0));
+        assert_eq!(sys::Settings::load().0.pause_in_games, on);
+    }
     click(at(80.0, 137.0));
     shots.take("18-settings-general");
     click(at(80.0, 175.0));
@@ -773,6 +814,53 @@ fn whole_workflow() {
     pump(300);
     chord(&[VK_ESCAPE]);
     wait("cancel", || overlay().is_none());
+
+    // Shortcuts pause for full-screen games, not for other full-screen programs.
+    let own = |on: bool| unsafe {
+        let ok = RegisterHotKey(None, 1, MOD_CONTROL | MOD_SHIFT, VK_A.0 as u32).is_ok();
+        if ok {
+            let _ = UnregisterHotKey(None, 1);
+        }
+        ok == on
+    };
+    let base = std::env::temp_dir().join("snapclip-e2e");
+    let (plain, steam) = (base.join("Player"), base.join("steamapps\\common\\Game"));
+    let entry = w!("System\\GameConfigStore\\Children\\snapclip-e2e");
+    for (folder, listed, game) in [(&plain, false, false), (&plain, true, true), (&steam, false, true)] {
+        if listed {
+            let path = sys::wide(folder.join("program.exe").to_str().unwrap());
+            let r = unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER, entry, w!("MatchedExeFullPath"), REG_SZ.0, Some(path.as_ptr() as *const _), path.len() as u32 * 2,
+                )
+            };
+            assert!(r.is_ok());
+        }
+        let program = fullscreen(folder);
+        if game {
+            wait("shortcut to be released", || own(true));
+        } else {
+            pump(6000);
+            assert!(own(false), "still registered");
+        }
+        chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+        pump(1500);
+        assert_eq!(overlay().is_some(), !game, "{folder:?} listed: {listed}");
+        if !game {
+            chord(&[VK_ESCAPE]);
+            wait("cancel", || overlay().is_none());
+        }
+        drop(program);
+        let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, entry) };
+        // Trying to register it here could get in the way of the app.
+        pump(6000);
+        chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+        wait("shortcut after the program", || overlay().is_some());
+        pump(300);
+        chord(&[VK_ESCAPE]);
+        wait("cancel", || overlay().is_none());
+    }
+    let _ = std::fs::remove_dir_all(&base);
     pump(1000);
     println!("idle after use: {}", memory(&app.0));
     let before = cpu(&app.0);

@@ -36,6 +36,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::Dialogs::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
@@ -45,6 +46,11 @@ const WM_EVENT: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_REPAINT: u32 = WM_APP + 3;
 const WM_SHOW_PANEL: u32 = WM_APP + 4;
+/// Another window came to the front.
+const WM_FOREGROUND: u32 = WM_APP + 5;
+/// Some games fill the screen only after coming to the front, so look again.
+const GAME_TIMER: usize = 2;
+const GAME_CHECK_MS: u32 = 5000;
 const MAIN_CLASS: PCWSTR = w!("SnapClipMain");
 const WINDOW_CLASS: PCWSTR = w!("SnapClipWindow");
 /// Only registered during a long screenshot.
@@ -118,6 +124,7 @@ enum Cmd {
     SetSound(bool),
     SetAutostart(bool),
     SetAutoUpdate(bool),
+    SetPauseInGames(bool),
     SetLang(Lang),
     CheckUpdate,
     InstallUpdate,
@@ -159,6 +166,8 @@ struct App {
     panel: Panel,
     prefs: Option<Prefs>,
     taskbar_created: u32,
+    /// A full-screen game is in front, so the shortcuts are released.
+    in_game: bool,
     saving: bool,
     recognizing: bool,
     /// Confirmed shots that have not reached the history yet.
@@ -272,6 +281,7 @@ fn start() -> Result<()> {
             panel: Panel::default(),
             prefs: None,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            in_game: settings.pause_in_games && sys::game_in_front(),
             saving: false,
             recognizing: false,
             encoding: 0,
@@ -282,6 +292,8 @@ fn start() -> Result<()> {
         if let Some(e) = app.cx.hotkey_error.clone() {
             app.notify(&e, true);
         }
+        SetTimer(Some(main), GAME_TIMER, GAME_CHECK_MS, None);
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
         app.start_updates();
         if first_run {
             settings.save();
@@ -303,6 +315,11 @@ fn start() -> Result<()> {
         });
     }
     Ok(())
+}
+
+unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    let main = HWND(MAIN.load(Ordering::Relaxed) as *mut _);
+    let _ = unsafe { PostMessageW(Some(main), WM_FOREGROUND, WPARAM(0), LPARAM(0)) };
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -516,6 +533,8 @@ impl App {
                     self.notify(tr("显示器设置已变化，请重试。", "The display setup changed. Try again."), true);
                 }
             }
+            WM_FOREGROUND => self.check_game(),
+            WM_TIMER if w.0 == GAME_TIMER => self.check_game(),
             WM_TIMER => self.update_timer(),
             WM_ENDSESSION => return None,
             m if m == self.taskbar_created => self.tray(NIM_ADD),
@@ -649,6 +668,12 @@ impl App {
                 self.cx.autostart = sys::autostart();
                 self.refresh();
             }
+            Cmd::SetPauseInGames(on) => {
+                self.cx.settings.pause_in_games = on;
+                self.cx.settings.save();
+                self.check_game();
+                self.refresh();
+            }
             Cmd::SetAutoUpdate(on) => self.set_auto_update(on),
             Cmd::SetLang(lang) => {
                 self.cx.settings.lang = lang;
@@ -669,6 +694,7 @@ impl App {
                 self.unregister_hotkeys();
                 self.cx.settings = Settings {
                     auto_update: self.cx.settings.auto_update,
+                    pause_in_games: self.cx.settings.pause_in_games,
                     lang: self.cx.settings.lang,
                     ..Settings::default()
                 };
@@ -1003,7 +1029,12 @@ impl App {
             uCallbackMessage: WM_TRAY,
             ..Default::default()
         };
-        copy_wide(&mut d.szTip, &trf!("SnapClip（{} 截图）", "SnapClip ({} to capture)", self.cx.settings.region.display()));
+        let tip = if self.in_game {
+            tr("SnapClip（游戏中，快捷键已停用）", "SnapClip (shortcuts off during the game)").into()
+        } else {
+            trf!("SnapClip（{} 截图）", "SnapClip ({} to capture)", self.cx.settings.region.display())
+        };
+        copy_wide(&mut d.szTip, &tip);
         unsafe {
             let size = GetSystemMetrics(SM_CXSMICON);
             if let Ok(inst) = GetModuleHandleW(None) {
@@ -1030,9 +1061,32 @@ impl App {
         }
     }
 
+    /// Releases the shortcuts while a full-screen game is in front.
+    fn check_game(&mut self) {
+        let game = self.cx.settings.pause_in_games && sys::game_in_front();
+        if self.in_game == game {
+            return;
+        }
+        self.in_game = game;
+        self.tray(NIM_MODIFY);
+        // Recording a shortcut registers them when it ends.
+        if self.prefs.as_ref().is_some_and(|p| p.recording()) {
+            return;
+        }
+        self.register_hotkeys();
+        // Another program may have taken them during the game.
+        if let Some(e) = self.cx.hotkey_error.clone() {
+            self.notify(&e, true);
+        }
+    }
+
     /// Registers both shortcuts; on conflict the other one still works.
     fn register_hotkeys(&mut self) {
         self.unregister_hotkeys();
+        if self.in_game {
+            self.cx.hotkey_error = None;
+            return;
+        }
         let s = self.cx.settings;
         let failed: Vec<String> = [(1, s.region), (2, s.screen)]
             .into_iter()
