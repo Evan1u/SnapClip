@@ -68,6 +68,12 @@ macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统�
 刚截过的图随时可以重新复制、编辑、保存或贴出来。历史只在内存里，退出即清空。
 </td>
 </tr>
+<tr>
+<td colspan="2" valign="top">
+<h3>录屏</h3>
+框选一块区域，录成 MP4 或 GIF。可以录电脑声音、麦克风和摄像头画面，也可以标出鼠标点击。录制中能暂停，结束后文件存到桌面，直接就能粘贴。
+</td>
+</tr>
 </table>
 
 <p align="center"><sub>配图为功能示意图，实际界面以应用为准。</sub></p>
@@ -77,16 +83,16 @@ macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统�
 <!-- downloads:start -->
 | 平台 | 下载 | 系统要求 |
 |---|---|---|
-| **macOS** | [**SnapClip-v2.1.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.zip) | Apple 芯片，macOS 14 或更高 |
-| **Windows** | [**SnapClip-v2.2.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.2.0/SnapClip-v2.2.0-windows-x64.exe) | x64，Windows 10 1809 或更高 |
+| **macOS** | [**SnapClip-v2.3.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.3.0/SnapClip-v2.3.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.3.0/SnapClip-v2.3.0-arm64.zip) | Apple 芯片，macOS 14 或更高 |
+| **Windows** | [**SnapClip-v2.3.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.3.0/SnapClip-v2.3.0-windows-x64.exe) | x64，Windows 10 1809 或更高 |
 
 <details>
 <summary>SHA-256 校验值</summary>
 
 ```text
-6f78074bd4637c5bab4c4b57a5ab236d143265e19a4077e2cad1d9619869a312  SnapClip-v2.1.0-arm64.dmg
-a387f8f33c9ad056f3824e659f4cd3add5af29209e5c11e23eb76591b2428d98  SnapClip-v2.1.0-arm64.zip
-8bc355c7d80e164ab14f6df6a832d7b934f9f3e07c98229c12c020f5b7de6219  SnapClip-v2.2.0-windows-x64.exe
+6ae950928db9297eedb097a269b6644581d27c85467ab36677c6bbc553f0e59e  SnapClip-v2.3.0-arm64.dmg
+ce9c2705b5eb56c5297be3748d158b44c4d760419ff8566e861db34740c8ba82  SnapClip-v2.3.0-arm64.zip
+d108bef2c9cb4c3e6b3353f12fa1895613841495423628c9f08e58d3d835e0e9  SnapClip-v2.3.0-windows-x64.exe
 ```
 
 </details>
@@ -113,11 +119,13 @@ v1.5.1 及更早的版本没有自动更新，需要手动安装一次新版。
 |---|---|---|
 | 截取选区 | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>4</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
 | 截取主显示器 | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>3</kbd> | <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
-| 截取窗口 | <kbd>空格</kbd>，再点窗口 | 直接点窗口 |
-| 逐像素移动鼠标 | — | 方向键，加 <kbd>Shift</kbd> 为 10 像素 |
+| 截取窗口 | 直接点窗口 | 直接点窗口 |
+| 逐像素移动鼠标 | 方向键，加 <kbd>Shift</kbd> 为 10 像素 | 方向键，加 <kbd>Shift</kbd> 为 10 像素 |
 | 完成并复制 | 双击画面或点 ✓ | 双击画面、<kbd>Enter</kbd> 或点 ✓ |
 | 长截图 | <kbd>L</kbd> | <kbd>L</kbd> |
 | 贴图 | <kbd>P</kbd> | <kbd>P</kbd> |
+| 录屏 | 截图时点屏幕上方的“录屏” | 截图时点屏幕上方的“录屏” |
+| 结束录屏 | 再按一次截取选区的快捷键，或点停止 | 再按一次截取选区的快捷键，或点停止 |
 | 撤销 / 重做 | <kbd>⌘</kbd> <kbd>Z</kbd> / <kbd>⌘</kbd> <kbd>Y</kbd> | <kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd> |
 | 取消 | <kbd>Esc</kbd> 或右键 | <kbd>Esc</kbd> 或右键 |
 
@@ -139,16 +147,18 @@ v1.5.1 及更早的版本没有自动更新，需要手动安装一次新版。
 
 ## 隐私与权限
 
-- **截图不上传。** 标注、文字识别、二维码识别和长图拼接都在本机完成。
-- **历史不落盘。** 最多三张，只在内存里，退出即清空。只有你点“保存”时才会写文件。
+- **截图和录屏不上传。** 标注、文字识别、二维码识别和长图拼接都在本机完成。
+- **历史不落盘。** 最多三张，只在内存里，退出即清空。只有你点“保存”或录屏时才会写文件。
 - **没有账号，没有统计。** SnapClip 自己只在检查和下载更新时访问 GitHub，可以关闭。
 
-macOS 版需要两项系统权限：
+macOS 版需要前两项系统权限，后两项只在录屏中打开时才会询问：
 
 | 权限 | 用来做什么 | 不会做什么 |
 |---|---|---|
-| 屏幕录制 | 冻结画面；长截图时连续读取选区 | 不录音，不在长截图以外持续录屏 |
+| 屏幕录制 | 冻结画面；长截图和录屏时连续读取选区，录屏时也录电脑声音 | 不在长截图和录屏以外持续读取屏幕或声音 |
 | 辅助功能 | 接管 <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>3</kbd> / <kbd>4</kbd>，避免系统重复截图 | 不记录其他按键，不修改系统快捷键设置 |
+| 麦克风（可选） | 录屏时录下你的声音 | 默认关闭，不录屏时不使用 |
+| 摄像头（可选） | 录屏时在画面里显示你 | 从不自己打开，不拍照 |
 
 <details>
 <summary>已经授权，但 macOS 仍然拒绝截图？</summary>
@@ -172,6 +182,7 @@ tccutil reset ScreenCapture com.local.SnapClip
 | 语言 | Swift | Rust |
 | 界面 | AppKit、SwiftUI | Win32、Direct2D |
 | 截屏与识别 | ScreenCaptureKit、Vision、VisionKit | Win32、Windows 自带 OCR |
+| 录屏 | ScreenCaptureKit、AVFoundation | Desktop Duplication、Media Foundation |
 | 源码 | [`SnapClip/`](SnapClip) | [`windows/`](windows) |
 
 **macOS**：需要 Apple 芯片的 Mac 和完整的 Xcode。
