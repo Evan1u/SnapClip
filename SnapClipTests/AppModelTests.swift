@@ -75,20 +75,10 @@ private final class StubCaptureSession: InPlaceCapturePresenting {
     case .editorOpened:
       isPresenting = true
       sessionDelegate?.editorDidBeginSession()
-    case .recordingOptionsOpened:
-      isPresenting = true
-      sessionDelegate?.recordingDidChange(.choosing)
     case .cancelled:
       isPresenting = false
     }
     return flowResult
-  }
-
-  func finishRecording() -> Bool {
-    guard isPresenting, flowResult == .recordingOptionsOpened else { return false }
-    isPresenting = false
-    sessionDelegate?.recordingDidChange(.saved(fileName: "a.mp4"))
-    return true
   }
 
   func discardActiveSession() {
@@ -272,25 +262,6 @@ final class AppModelTests: XCTestCase {
     _ = try await session.begin(mode: .interactive, soundEnabled: false)
     XCTAssertTrue(model.hasWorkToLose, "a capture is open")
     session.discardActiveSession()
-    XCTAssertFalse(model.hasWorkToLose)
-  }
-
-  func testTheCaptureShortcutEndsARecording() async throws {
-    let session = StubCaptureSession(flowResult: .recordingOptionsOpened)
-    let model = makeModel(clipboard: StubClipboardService(), captureSession: session)
-    model.capture(.interactive)
-    await waitForCaptureToFinish(model)
-    XCTAssertFalse(model.isEditing)
-    model.recordingDidChange(.recording(isPaused: true))
-    XCTAssertTrue(model.isRecording)
-    XCTAssertTrue(model.isRecordingPaused)
-    XCTAssertTrue(model.hasWorkToLose)
-
-    model.capture(.interactive)
-    XCTAssertFalse(model.isRecording)
-    XCTAssertFalse(model.isRecordingPaused)
-    XCTAssertFalse(model.statusIsError)
-    XCTAssertEqual(session.requestedModes, [.interactive], "no new capture was started")
     XCTAssertFalse(model.hasWorkToLose)
   }
 

@@ -42,9 +42,6 @@ final class AppModel: ObservableObject {
   @Published private(set) var recognizingItemID: UUID?
   @Published private(set) var savingItemID: UUID?
   @Published private(set) var pinCount = 0
-  /// A recording is running or being saved.
-  @Published private(set) var isRecording = false
-  @Published private(set) var isRecordingPaused = false
 
   private let captureSession: any InPlaceCapturePresenting
   private let clipboardService: any ClipboardServing
@@ -184,8 +181,6 @@ final class AppModel: ObservableObject {
 
   func capture(_ mode: CaptureMode) {
     guard !isCapturing else { return }
-    // The same shortcut ends a recording.
-    if captureSession.finishRecording() { return }
     if editorController.isPresenting {
       editorController.discardActiveSession()
       editorController.shutdown()
@@ -219,7 +214,7 @@ final class AppModel: ObservableObject {
           soundEnabled: soundEnabled
         )
         switch result {
-        case .editorOpened, .recordingOptionsOpened:
+        case .editorOpened:
           break
         case .cancelled:
           showFeedback(tr("已取消截图", "Screenshot canceled"), duration: .milliseconds(800))
@@ -228,14 +223,6 @@ final class AppModel: ObservableObject {
         showError(error.localizedDescription)
       }
     }
-  }
-
-  func finishRecording() {
-    _ = captureSession.finishRecording()
-  }
-
-  func toggleRecordingPause() {
-    captureSession.toggleRecordingPause()
   }
 
   func copyImage(_ item: ScreenshotItem) {
@@ -679,37 +666,6 @@ extension AppModel: EditorSessionDelegate {
     // Even if the window fails to open, the image is safe in the history.
     openPreview(item)
     return .accepted
-  }
-
-  func recordingDidChange(_ phase: RecordingPhase) {
-    feedbackTask?.cancel()
-    isEditing = false
-    isRecording = false
-    isRecordingPaused = false
-    switch phase {
-    case .choosing:
-      status = { tr("选择要录的内容", "Choosing what to record") }
-      statusIsError = false
-      canOpenPermissionSettings = false
-    case .recording(let isPaused):
-      isRecording = true
-      isRecordingPaused = isPaused
-      status = {
-        isPaused
-          ? tr("录屏已暂停", "Recording paused") : tr("正在录屏", "Recording the screen")
-      }
-      statusIsError = false
-    case .saving:
-      isRecording = true
-      status = { tr("正在保存录屏…", "Saving the recording…") }
-    case .saved(let fileName):
-      flashMenuBarIcon()
-      showFeedback(tr("已保存：\(fileName)", "Saved: \(fileName)"))
-    case .failed(let message):
-      showError(message)
-    case .canceled:
-      showFeedback(tr("已取消录屏", "Recording canceled"), duration: .milliseconds(800))
-    }
   }
 
   /// `deliver` returns an error message, in which case history stays as it was.

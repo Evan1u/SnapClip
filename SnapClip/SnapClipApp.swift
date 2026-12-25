@@ -13,7 +13,7 @@ struct SnapClipApp: App {
     MenuBarExtra {
       MenuBarContentView(model: model)
     } label: {
-      (model.isRecording ? Image(systemName: "record.circle") : Image("MenuBarScissors"))
+      Image("MenuBarScissors")
         .renderingMode(.template)
         .resizable()
         .scaledToFit()

@@ -30,11 +30,6 @@ protocol EditorSessionDelegate: AnyObject {
   func editorDidRequestPin(_ output: EditorOutput, frame: CGRect?) -> EditorCommitResult
   /// Keeps the image and opens it in the editor window, clipboard untouched.
   func editorDidRequestWindow(pngData: Data, capturedAt: Date) -> EditorCommitResult
-  func recordingDidChange(_ phase: RecordingPhase)
-}
-
-extension EditorSessionDelegate {
-  func recordingDidChange(_ phase: RecordingPhase) {}
 }
 
 @MainActor
