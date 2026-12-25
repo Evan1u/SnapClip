@@ -68,6 +68,12 @@ Select text right inside an image, or copy all of it at once. QR codes show thei
 Copy, edit, save or pin a recent screenshot again at any time. History lives only in memory and is gone when you quit.
 </td>
 </tr>
+<tr>
+<td colspan="2" valign="top">
+<h3>Screen Recording</h3>
+Record any area as an MP4 or a GIF, with the computer's sound, your microphone and your camera if you like. Mouse clicks can be highlighted. Pause at any time; the finished file lands on your desktop, ready to paste.
+</td>
+</tr>
 </table>
 
 <p align="center"><sub>These pictures are illustrations. The app may look slightly different.</sub></p>
@@ -77,16 +83,16 @@ Copy, edit, save or pin a recent screenshot again at any time. History lives onl
 <!-- downloads:start -->
 | Platform | Download | Requirements |
 |---|---|---|
-| **macOS** | [**SnapClip-v2.1.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.zip) | Apple silicon, macOS 14 or later |
-| **Windows** | [**SnapClip-v2.2.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.2.0/SnapClip-v2.2.0-windows-x64.exe) | x64, Windows 10 1809 or later |
+| **macOS** | [**SnapClip-v2.3.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.3.0/SnapClip-v2.3.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.3.0/SnapClip-v2.3.0-arm64.zip) | Apple silicon, macOS 14 or later |
+| **Windows** | [**SnapClip-v2.3.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.3.0/SnapClip-v2.3.0-windows-x64.exe) | x64, Windows 10 1809 or later |
 
 <details>
 <summary>SHA-256 checksums</summary>
 
 ```text
-6f78074bd4637c5bab4c4b57a5ab236d143265e19a4077e2cad1d9619869a312  SnapClip-v2.1.0-arm64.dmg
-a387f8f33c9ad056f3824e659f4cd3add5af29209e5c11e23eb76591b2428d98  SnapClip-v2.1.0-arm64.zip
-8bc355c7d80e164ab14f6df6a832d7b934f9f3e07c98229c12c020f5b7de6219  SnapClip-v2.2.0-windows-x64.exe
+6ae950928db9297eedb097a269b6644581d27c85467ab36677c6bbc553f0e59e  SnapClip-v2.3.0-arm64.dmg
+ce9c2705b5eb56c5297be3748d158b44c4d760419ff8566e861db34740c8ba82  SnapClip-v2.3.0-arm64.zip
+d108bef2c9cb4c3e6b3353f12fa1895613841495423628c9f08e58d3d835e0e9  SnapClip-v2.3.0-windows-x64.exe
 ```
 
 </details>
@@ -113,11 +119,13 @@ Versions 1.5.1 and earlier have no automatic updates, so you need to install a n
 |---|---|---|
 | Capture a region | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>4</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
 | Capture the main display | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>3</kbd> | <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>A</kbd> |
-| Capture a window | <kbd>Space</kbd>, then click the window | Click the window |
-| Move the mouse pixel by pixel | — | Arrow keys, with <kbd>Shift</kbd> 10 pixels |
+| Capture a window | Click the window | Click the window |
+| Move the mouse pixel by pixel | Arrow keys, with <kbd>Shift</kbd> 10 pixels | Arrow keys, with <kbd>Shift</kbd> 10 pixels |
 | Finish and copy | Double-click the image or click ✓ | Double-click the image, <kbd>Enter</kbd> or click ✓ |
 | Long Screenshot | <kbd>L</kbd> | <kbd>L</kbd> |
 | Pin | <kbd>P</kbd> | <kbd>P</kbd> |
+| Record the screen | Click Record at the top of the screen while capturing | Click Record at the top of the screen while capturing |
+| Stop recording | Press the region shortcut again or click stop | Press the region shortcut again or click stop |
 | Undo / redo | <kbd>⌘</kbd> <kbd>Z</kbd> / <kbd>⌘</kbd> <kbd>Y</kbd> | <kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd> |
 | Cancel | <kbd>Esc</kbd> or right-click | <kbd>Esc</kbd> or right-click |
 
@@ -139,16 +147,18 @@ The interface is available in English and Simplified Chinese. It follows your sy
 
 ## Privacy and permissions
 
-- **Screenshots are never uploaded.** Annotation, text recognition, QR codes and long-image stitching all happen on your device.
-- **History never touches the disk.** It holds up to three shots in memory and is cleared when you quit. A file is written only when you choose to save.
+- **Screenshots and recordings are never uploaded.** Annotation, text recognition, QR codes and long-image stitching all happen on your device.
+- **History never touches the disk.** It holds up to three shots in memory and is cleared when you quit. A file is written only when you save or record.
 - **No account, no analytics.** SnapClip itself connects only to GitHub, to check for and download updates, and you can turn that off.
 
-The macOS app needs two system permissions:
+The macOS app needs the first two system permissions. It asks for the others only if you turn them on for a recording:
 
 | Permission | What it is for | What it never does |
 |---|---|---|
-| Screen Recording | Freezes the screen, and reads the selection continuously during a long screenshot | Records audio, or keeps recording outside a long screenshot |
+| Screen Recording | Freezes the screen, and reads the selection continuously during a long screenshot or a recording, including the computer's sound in a recording | Keeps reading the screen or sound at any other time |
 | Accessibility | Takes over <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>3</kbd> / <kbd>4</kbd> so the system doesn't capture twice | Logs other keys, or changes your system shortcut settings |
+| Microphone (optional) | Records your voice in a recording | Is off by default and unused outside recordings |
+| Camera (optional) | Shows you in a recording | Turns itself on, or takes photos |
 
 <details>
 <summary>Permission granted, but macOS still blocks captures?</summary>
@@ -172,6 +182,7 @@ Each version is written with its platform's own technology. There is no Electron
 | Language | Swift | Rust |
 | Interface | AppKit, SwiftUI | Win32, Direct2D |
 | Capture and recognition | ScreenCaptureKit, Vision, VisionKit | Win32, built-in Windows OCR |
+| Recording | ScreenCaptureKit, AVFoundation | Desktop Duplication, Media Foundation |
 | Source | [`SnapClip/`](SnapClip) | [`windows/`](windows) |
 
 **macOS**: You need a Mac with Apple silicon and the full version of Xcode.
