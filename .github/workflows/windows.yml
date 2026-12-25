@@ -7,12 +7,14 @@ on:
   pull_request:
     paths: ["windows/**", ".github/workflows/windows.yml"]
   workflow_dispatch:
+  # Releases build and test in the same way.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:

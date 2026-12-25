@@ -48,7 +48,9 @@ macOS 版 SnapClip 的 Windows 原生重写：同样的“冻结屏幕 → 框�
 
 启动时和之后每 6 小时检查一次 GitHub Release（包括 Pre-release）。新版下载并核对 SHA-256 后，在没有截图记录且空闲时自动替换并重启；否则托盘面板和菜单里会出现“更新到 vX.Y.Z 并重启”。exe 需要放在当前用户可写的文件夹里。
 
-发布时在 Release 里附上名为 `SnapClip-vX.Y.Z-windows-x64.exe` 的文件，并先把 `Cargo.toml` 的 `version` 改成同一版本号，版本不符的文件会被拒绝安装。
+在 GitHub 的 Actions 里手动启动 “Release Windows”，就会从 main 编译、测试并发布 Windows 版。启动前先改好版本号，并写好 `docs/releases/vX.Y.Z.md`。Mac 安装包在 Mac 上签名后，再补到同一个 Release。
+
+手动发布时，在 Release 里附上名为 `SnapClip-vX.Y.Z-windows-x64.exe` 的文件，并先把 `Cargo.toml` 的 `version` 改成同一版本号，版本不符的文件会被拒绝安装。
 
 exe 没有代码签名，更新的可信度来自 HTTPS 和 GitHub 提供的 SHA-256。
 
