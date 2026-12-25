@@ -65,7 +65,6 @@ impl Tape {
             }
             let r = record(&job, &clock, &order, speaker, mic);
             unsafe { timeEndPeriod(1) };
-            eprintln!("DEBUG recorded {r:?} order {}", order.load(Ordering::Relaxed));
             if order.load(Ordering::Relaxed) != DISCARD {
                 done(r);
             }
@@ -187,12 +186,7 @@ fn write(job: &Job, folder: &Path, clock: &Mutex<Clock>, order: &AtomicU8, chann
         }
         let n = (now / long).max(next);
         let missed = n - next;
-        let t0 = sys::ticks();
         let (px, changed) = grab.take();
-        let took = (sys::ticks() - t0) * 1000 / SECOND;
-        if next == 0 || took > 300 || ended == SAVE {
-            eprintln!("DEBUG frame {next} n {n} took {took} ms ended {ended}");
-        }
         let step = match &mut out {
             Target::Mp4 { file, sound_from } => {
                 // The first picture stands for the time before it too.

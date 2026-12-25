@@ -212,9 +212,6 @@ impl Recorder {
         if hwnd != self.view.hwnd {
             return long::paint_ring(hwnd, msg, RED);
         }
-        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK) {
-            eprintln!("DEBUG bar {msg:#x} {:?} state {} hits {:?}", (l.0 as i16, (l.0 >> 16) as i16), std::mem::discriminant(&self.state) == std::mem::discriminant(&State::Recording), self.view.hits.iter().map(|h| h.0).collect::<Vec<_>>());
-        }
         match msg {
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_TIMER if w.0 == TICK => self.tick(cx),
