@@ -23,6 +23,13 @@ pub fn toolbar(selection: R, screen: R, w: f32, h: f32) -> R {
     r(x, y, w, h).shifted_into(area)
 }
 
+/// Grows an area around its middle until no side is shorter than `min`.
+pub fn at_least(area: R, min: f32, screen: R) -> R {
+    let (w, h) = (area.w.max(min).min(screen.w), area.h.max(min).min(screen.h));
+    let c = area.center();
+    r((c.x - w / 2.0).round(), (c.y - h / 2.0).round(), w, h).shifted_into(screen)
+}
+
 /// Size badge: above the selection, or just inside it at the top of the screen.
 pub fn badge(selection: R, screen: R, w: f32, h: f32) -> R {
     let y = if selection.y - h - 6.0 >= screen.y { selection.y - h - 6.0 } else { selection.y + 6.0 };
@@ -69,6 +76,13 @@ mod tests {
         assert_eq!(toolbar(r(800.0, 200.0, 300.0, 200.0), S, 600.0, 60.0), r(650.0, 412.0, 600.0, 60.0));
         assert_eq!(toolbar(r(800.0, 700.0, 300.0, 370.0), S, 600.0, 60.0).y, 628.0);
         assert_eq!(toolbar(S, S, 600.0, 60.0), r(660.0, 1008.0, 600.0, 60.0));
+    }
+
+    #[test]
+    fn small_areas_grow() {
+        assert_eq!(at_least(r(100.0, 100.0, 300.0, 20.0), 64.0, S), r(100.0, 78.0, 300.0, 64.0));
+        assert_eq!(at_least(r(0.0, 0.0, 10.0, 10.0), 64.0, S), r(0.0, 0.0, 64.0, 64.0));
+        assert_eq!(at_least(r(5.0, 6.0, 80.0, 90.0), 64.0, S), r(5.0, 6.0, 80.0, 90.0));
     }
 
     #[test]

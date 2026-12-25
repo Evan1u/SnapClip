@@ -72,6 +72,43 @@ impl Drop for Long {
     }
 }
 
+/// A thin border around the area, which itself stays free for the mouse.
+pub(super) fn ring(area: RECT, k: f32) -> Option<HWND> {
+    let t = (2.0 * k).round() as i32;
+    let rc = RECT { left: area.left - t, top: area.top - t, right: area.right + t, bottom: area.bottom + t };
+    let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+    let frame = create_window(ex, WS_POPUP, rc, None).ok()?;
+    let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
+    unsafe {
+        let _ = SetLayeredWindowAttributes(frame, COLORREF(0), 255, LWA_ALPHA);
+        // Only the border exists; the hole is not part of the window.
+        let ring = CreateRectRgn(0, 0, w, h);
+        let hole = CreateRectRgn(t, t, w - t, h - t);
+        CombineRgn(Some(ring), Some(ring), Some(hole), RGN_DIFF);
+        let _ = DeleteObject(hole.into());
+        // The system owns the region from here on.
+        SetWindowRgn(frame, Some(ring), false);
+        let _ = ShowWindow(frame, SW_SHOWNOACTIVATE);
+    }
+    Some(frame)
+}
+
+pub(super) fn paint_ring(hwnd: HWND, msg: u32, color: u32) -> Option<LRESULT> {
+    if msg != WM_PAINT {
+        return None;
+    }
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(hwnd, &mut ps);
+        // GDI has red and blue the other way round.
+        let brush = CreateSolidBrush(COLORREF((color & 0xFF) << 16 | color & 0xFF00 | color >> 16));
+        FillRect(dc, &ps.rcPaint, brush);
+        let _ = DeleteObject(brush.into());
+        let _ = EndPaint(hwnd, &ps);
+    }
+    Some(LRESULT(0))
+}
+
 const HINT: Option<(Text, bool)> = Some((Text("滚动页面，回车完成", "Scroll, then press Enter"), false));
 const AUTO: Option<(Text, bool)> = Some((Text("自动滚动中，移开鼠标停止", "Move the mouse to stop"), false));
 
@@ -83,21 +120,7 @@ impl Long {
         let max = MAX_ROWS.min(MAX_PIXELS / first.w as usize);
         let stitch = Stitcher::new(&first, (20.0 * k) as u32, max);
 
-        let t = (2.0 * k).round() as i32;
-        let rc = RECT { left: area.left - t, top: area.top - t, right: area.right + t, bottom: area.bottom + t };
-        let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
-        let frame = create_window(ex, WS_POPUP, rc, None).ok()?;
-        let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
-        unsafe {
-            let _ = SetLayeredWindowAttributes(frame, COLORREF(0), 255, LWA_ALPHA);
-            // Only the border exists; the hole is not part of the window.
-            let ring = CreateRectRgn(0, 0, w, h);
-            let hole = CreateRectRgn(t, t, w - t, h - t);
-            CombineRgn(Some(ring), Some(ring), Some(hole), RGN_DIFF);
-            let _ = DeleteObject(hole.into());
-            // The system owns the region from here on.
-            SetWindowRgn(frame, Some(ring), false);
-        }
+        let frame = ring(area, k)?;
 
         // Shadows may lie over the gap, so the visible parts end up closer.
         let (b, inside) = layout::beside(
@@ -121,7 +144,6 @@ impl Long {
             // No room next to the area: keep the preview out of the picture.
             // Before Windows 10 2004 that is impossible, so do without it.
             long.keys_only = inside && SetWindowDisplayAffinity(bar, WDA_EXCLUDEFROMCAPTURE).is_err();
-            let _ = ShowWindow(frame, SW_SHOWNOACTIVATE);
             if !long.keys_only {
                 let _ = ShowWindow(bar, SW_SHOWNOACTIVATE);
             }
@@ -269,18 +291,7 @@ impl Long {
 
     pub(super) fn handle(&mut self, cx: &mut Ctx, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         if hwnd == self.frame {
-            if msg != WM_PAINT {
-                return None;
-            }
-            unsafe {
-                let mut ps = PAINTSTRUCT::default();
-                let dc = BeginPaint(hwnd, &mut ps);
-                let accent = CreateSolidBrush(COLORREF(0x4865E9));
-                FillRect(dc, &ps.rcPaint, accent);
-                let _ = DeleteObject(accent.into());
-                let _ = EndPaint(hwnd, &ps);
-            }
-            return Some(LRESULT(0));
+            return paint_ring(hwnd, msg, ACCENT);
         }
         match msg {
             // Scrolling and typing must keep going to the captured window.

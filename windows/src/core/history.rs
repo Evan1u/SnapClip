@@ -18,16 +18,16 @@ impl Stamp {
     }
 
     /// `attempt` 1 has no suffix; later ones append " 2", " 3", ...
-    pub fn file_name(&self, attempt: u32) -> String {
+    pub fn file_name(&self, attempt: u32, extension: &str) -> String {
         let s = self;
         let base = format!(
             "SnapClip {:04}-{:02}-{:02} {:02}.{:02}.{:02}",
             s.year, s.month, s.day, s.hour, s.minute, s.second
         );
         if attempt <= 1 {
-            format!("{base}.png")
+            format!("{base}.{extension}")
         } else {
-            format!("{base} {attempt}.png")
+            format!("{base} {attempt}.{extension}")
         }
     }
 }
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(T.file_name(1), "SnapClip 2026-08-23 16.05.30.png");
-        assert_eq!(T.file_name(2), "SnapClip 2026-08-23 16.05.30 2.png");
+        assert_eq!(T.file_name(1, "png"), "SnapClip 2026-08-23 16.05.30.png");
+        assert_eq!(T.file_name(2, "mp4"), "SnapClip 2026-08-23 16.05.30 2.mp4");
     }
 }

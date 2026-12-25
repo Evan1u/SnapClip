@@ -77,7 +77,7 @@ fn draw_brand(d: &Painter, b: R) {
     d.image(brand(), b, None, false);
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Hit {
     Region,
     Screen,
@@ -98,6 +98,11 @@ pub(super) enum Hit {
     LongEdit,
     LongCancel,
     LongDone,
+    RecPause,
+    RecDiscard,
+    RecDone,
+    RecShow,
+    RecClose,
 }
 
 /// A software-rendered window with hover and click tracking.
@@ -804,7 +809,7 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
             {
                 row(b, i, title, sub, 0.0);
             }
-            let note = tr("截图只在你点保存时写入桌面。设置保存在当前用户的注册表 HKCU\\Software\\SnapClip。", "Screenshots are written to the desktop only when you save them. Settings are stored in the registry under HKCU\\Software\\SnapClip.");
+            let note = tr("截图只在你点保存时写入桌面，录屏结束后存到桌面。设置保存在当前用户的注册表 HKCU\\Software\\SnapClip。", "Screenshots are written to the desktop only when you save them, recordings when they end. Settings are stored in the registry under HKCU\\Software\\SnapClip.");
             d.text(note, r(x + 4.0, b.bottom() + 12.0, w - 8.0, 44.0), ty(12.0).wrap(), t.dim, 1.0);
         }
     }
