@@ -17,6 +17,7 @@ let package = Package(
       exclude: ["Info.plist", "Assets.xcassets"],
       linkerSettings: [
         .linkedFramework("AppKit"),
+        .linkedFramework("AVFoundation"),
         .linkedFramework("ApplicationServices"),
         .linkedFramework("Carbon"),
         .linkedFramework("CoreGraphics"),
