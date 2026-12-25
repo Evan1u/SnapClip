@@ -75,10 +75,20 @@ private final class StubCaptureSession: InPlaceCapturePresenting {
     case .editorOpened:
       isPresenting = true
       sessionDelegate?.editorDidBeginSession()
+    case .recordingOptionsOpened:
+      isPresenting = true
+      sessionDelegate?.recordingDidChange(.choosing)
     case .cancelled:
       isPresenting = false
     }
     return flowResult
+  }
+
+  func finishRecording() -> Bool {
+    guard isPresenting, flowResult == .recordingOptionsOpened else { return false }
+    isPresenting = false
+    sessionDelegate?.recordingDidChange(.saved(fileName: "a.mp4"))
+    return true
   }
 
   func discardActiveSession() {
@@ -262,6 +272,54 @@ final class AppModelTests: XCTestCase {
     _ = try await session.begin(mode: .interactive, soundEnabled: false)
     XCTAssertTrue(model.hasWorkToLose, "a capture is open")
     session.discardActiveSession()
+    XCTAssertFalse(model.hasWorkToLose)
+  }
+
+  func testWhatsNewIsToldOnceAfterAnUpdate() throws {
+    let suite = "SnapClipTests.whatsNew"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var shown = 0
+    func launch() {
+      let model = AppModel(
+        captureSession: StubCaptureSession(flowResult: .cancelled),
+        clipboardService: StubClipboardService(),
+        loginItemService: DisabledLoginItemService(),
+        userDefaults: defaults,
+        showWhatsNew: { shown += 1 },
+        hotKeyServiceFactory: { StubHotKeyService() })
+      model.start()
+      model.shutdown()
+    }
+    launch()
+    XCTAssertEqual(shown, 0, "a new computer")
+    // 2.2.1 and older did not store their version.
+    defaults.removeObject(forKey: WhatsNew.preferenceKey)
+    launch()
+    launch()
+    XCTAssertEqual(shown, 1)
+    XCTAssertTrue(WhatsNew.isDue(seen: "2.2.99", isNewComputer: false))
+    XCTAssertFalse(WhatsNew.isDue(seen: WhatsNew.version, isNewComputer: false))
+    XCTAssertFalse(WhatsNew.isDue(seen: "2.10.0", isNewComputer: false))
+  }
+
+  func testTheCaptureShortcutEndsARecording() async throws {
+    let session = StubCaptureSession(flowResult: .recordingOptionsOpened)
+    let model = makeModel(clipboard: StubClipboardService(), captureSession: session)
+    model.capture(.interactive)
+    await waitForCaptureToFinish(model)
+    XCTAssertFalse(model.isEditing)
+    model.recordingDidChange(.recording(isPaused: true))
+    XCTAssertTrue(model.isRecording)
+    XCTAssertTrue(model.isRecordingPaused)
+    XCTAssertTrue(model.hasWorkToLose)
+
+    model.capture(.interactive)
+    XCTAssertFalse(model.isRecording)
+    XCTAssertFalse(model.isRecordingPaused)
+    XCTAssertFalse(model.statusIsError)
+    XCTAssertEqual(session.requestedModes, [.interactive], "no new capture was started")
     XCTAssertFalse(model.hasWorkToLose)
   }
 

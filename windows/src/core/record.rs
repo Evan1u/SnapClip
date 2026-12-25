@@ -104,8 +104,15 @@ pub struct Clock {
 }
 
 impl Clock {
-    pub fn new(start: i64) -> Clock {
-        Clock { start, pauses: Vec::new() }
+    /// Stands at zero until `begin`.
+    pub fn waiting() -> Clock {
+        Clock { start: i64::MAX, pauses: Vec::new() }
+    }
+
+    /// A pause from before stays in force.
+    pub fn begin(&mut self, now: i64) {
+        self.pauses = if self.paused() { vec![(now, None)] } else { Vec::new() };
+        self.start = now;
     }
 
     pub fn paused(&self) -> bool {
@@ -361,8 +368,21 @@ mod tests {
     }
 
     #[test]
+    fn clock_can_begin_with_a_pause() {
+        let mut c = Clock::waiting();
+        c.set_paused(50, true);
+        c.begin(100);
+        assert!(c.paused());
+        assert_eq!(c.elapsed(150), 0);
+        c.set_paused(200, false);
+        assert_eq!((c.elapsed(230), c.place(230)), (30, Some(30)));
+    }
+
+    #[test]
     fn clock_leaves_out_pauses() {
-        let mut c = Clock::new(100);
+        let mut c = Clock::waiting();
+        assert_eq!((c.elapsed(90), c.place(90)), (0, None));
+        c.begin(100);
         assert_eq!(c.place(90), None);
         assert_eq!(c.place(150), Some(50));
         c.set_paused(200, true);

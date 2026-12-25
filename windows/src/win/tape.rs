@@ -52,7 +52,7 @@ pub struct Tape {
 impl Tape {
     /// `done` hears about the end, unless the recording was discarded.
     pub fn start(job: Job, done: impl FnOnce(Outcome) + Send + 'static) -> Tape {
-        let clock = Arc::new(Mutex::new(Clock::new(sys::ticks())));
+        let clock = Arc::new(Mutex::new(Clock::waiting()));
         let order = Arc::new(AtomicU8::new(RUN));
         let channel = |on: bool| (on && job.options.has_sound()).then(Arc::<Channel>::default);
         let (speaker, mic) = (channel(job.options.speaker), channel(job.options.mic));
@@ -163,10 +163,8 @@ fn write(job: &Job, folder: &Path, clock: &Mutex<Clock>, order: &AtomicU8, chann
         Format::Mp4 => SECOND / FPS as i64,
         Format::Gif => SECOND * GIF_DELAY as i64 / 100,
     };
-    // Preparing takes a moment that should not be part of the recording.
-    if !clock.lock().unwrap().paused() {
-        *clock.lock().unwrap() = Clock::new(sys::ticks());
-    }
+    // Preparing took a moment that should not be part of the recording.
+    clock.lock().unwrap().begin(sys::ticks());
 
     let mut next = 0;
     let mut trial = true;

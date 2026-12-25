@@ -142,7 +142,7 @@ enum Btn {
     Camera,
     Mouse,
     Menu(Choice),
-    /// Swallows clicks on the background.
+    /// The background, to drag the panel.
     Panel,
 }
 
@@ -159,6 +159,8 @@ const PANEL: (f32, f32) = (336.0, 172.0);
 enum Grab {
     Edge((i8, i8), R),
     Move(P, R),
+    /// Distance from the corner of the panel to the mouse.
+    Panel(P),
 }
 
 /// An area has been chosen for recording. Positions are pixels of its screen.
@@ -168,6 +170,8 @@ pub struct Setup {
     bounds: R,
     k: f32,
     grab: Option<Grab>,
+    /// Where the panel was dragged to, else it follows the area.
+    panel: Option<P>,
     hits: Vec<(R, Btn)>,
     hover: Option<Btn>,
     down: Option<Btn>,
@@ -182,7 +186,8 @@ impl Setup {
         cx.record.camera = false;
         let area = layout::at_least(area.pixel_aligned(), MIN_SIDE, bounds);
         Setup {
-            screen, area, bounds, k, grab: None, hits: Vec::new(), hover: None, down: None, mouse: p(-1.0, -1.0), camera: None, error: None,
+            screen, area, bounds, k, grab: None, panel: None, hits: Vec::new(), hover: None, down: None, mouse: p(-1.0, -1.0), camera: None,
+            error: None,
         }
     }
 
@@ -212,6 +217,7 @@ impl Setup {
             Some(Grab::Move(start, from)) => {
                 self.area = from.offset(whole.x - start.x, whole.y - start.y).shifted_into(self.bounds);
             }
+            Some(Grab::Panel(g)) => self.panel = Some(p(q.x - g.x, q.y - g.y)),
             None => self.hover = self.button().filter(|b| self.enabled(cx, *b)),
         }
         if let Some(c) = &self.camera {
@@ -222,7 +228,11 @@ impl Setup {
     pub fn pressed(&mut self, cx: &Ctx, q: P) {
         self.moved(cx, q);
         self.down = self.button();
-        if self.down.is_none() {
+        if self.down == Some(Btn::Panel) {
+            self.down = None;
+            // The background is the first of them.
+            self.grab = self.hits.first().map(|h| Grab::Panel(p(q.x - h.0.x, q.y - h.0.y)));
+        } else if self.down.is_none() {
             let whole = p(q.x.round(), q.y.round());
             self.grab = match edge_at(self.area, q, 8.0 * self.k) {
                 Some(e) => Some(Grab::Edge(e, self.area)),
@@ -280,7 +290,7 @@ impl Setup {
         };
         set_cursor(Some(match (&self.grab, self.button()) {
             (Some(Grab::Edge(e, _)), _) => by_edge(*e),
-            (Some(Grab::Move(..)), _) => IDC_SIZEALL,
+            (Some(Grab::Move(..) | Grab::Panel(_)), _) => IDC_SIZEALL,
             (None, Some(Btn::Panel)) => IDC_ARROW,
             (None, Some(_)) => IDC_HAND,
             (None, None) => match edge_at(self.area, self.mouse, 8.0 * self.k) {
@@ -320,7 +330,7 @@ impl Setup {
         d.text(&label, bg, t.center(), WHITE, 1.0);
         self.hits.clear();
         // Out of the way while the area changes.
-        if self.grab.is_none() {
+        if matches!(self.grab, None | Some(Grab::Panel(_))) {
             self.paint_panel(cx, d, screen);
         }
     }
@@ -332,7 +342,8 @@ impl Setup {
         let middle = r((c.x - w / 2.0).round(), (c.y - h / 2.0).round(), w, h);
         let fits = self.area.inset(12.0 * k).contains_rect(middle);
         let b = if fits { middle } else { layout::toolbar(self.area, screen, w, h) };
-        let b = r(b.x.round(), b.y.round(), w, h);
+        let at = self.panel.unwrap_or(p(b.x, b.y));
+        let b = r(at.x.round(), at.y.round(), w, h).shifted_into(screen.inset(4.0));
         let (bg, fg) = if cx.dark { (0x2B2B2A, 0xFFFFFF) } else { (0xFFFFFF, 0x262625) };
         d.shadow(b, 14.0 * k, 0.25);
         d.round(b, 14.0 * k, bg, 1.0);

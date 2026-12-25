@@ -10,6 +10,7 @@ pub mod grab;
 mod icons;
 mod long;
 pub mod media;
+mod news;
 pub mod ocr;
 mod overlay;
 mod panel;
@@ -31,6 +32,7 @@ use crate::core::record::Options;
 use crate::core::qr;
 use gfx::Gfx;
 use long::Long;
+use news::News;
 use overlay::{Origin, Session};
 use panel::{Panel, Prefs};
 use record::Recorder;
@@ -137,6 +139,8 @@ enum Cmd {
     Item(u64, ItemCmd),
     ClearHistory,
     ShowPrefs,
+    ShowNews,
+    CloseNews,
     Quit,
     SetHotkey { full: bool, key: crate::core::hotkey::Hotkey },
     SuspendHotkeys(bool),
@@ -187,6 +191,11 @@ struct App {
     pins: Vec<Pin>,
     panel: Panel,
     prefs: Option<Prefs>,
+    news: Option<News>,
+    /// What is new has yet to be told.
+    news_due: bool,
+    /// The tray icon while a new version is waiting.
+    icon_with_dot: Option<HICON>,
     taskbar_created: u32,
     /// A full-screen game is in front, so the shortcuts are released.
     in_game: bool,
@@ -304,6 +313,9 @@ fn start() -> Result<()> {
             pins: Vec::new(),
             panel: Panel::default(),
             prefs: None,
+            news: None,
+            news_due: crate::core::news::is_due(sys::last_version().as_deref(), first_run),
+            icon_with_dot: None,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             in_game: settings.pause_in_games && sys::game_in_front(),
             saving: false,
@@ -322,6 +334,10 @@ fn start() -> Result<()> {
         if first_run {
             settings.save();
         }
+        if !app.news_due {
+            sys::save_last_version(update::VERSION);
+        }
+        app.tell_news();
         APP.with(|a| *a.borrow_mut() = Some(app));
         if !background {
             let _ = PostMessageW(Some(main), WM_SHOW_PANEL, WPARAM(0), LPARAM(0));
@@ -333,7 +349,7 @@ fn start() -> Result<()> {
             DispatchMessageW(&msg);
         }
         APP.with(|a| {
-            if let Some(app) = a.borrow_mut().take() {
+            if let Some(mut app) = a.borrow_mut().take() {
                 app.tray(NIM_DELETE);
             }
         });
@@ -428,15 +444,16 @@ fn tray_menu() {
             item(11, if *paused { tr("继续录屏", "Resume Recording") } else { tr("暂停录屏", "Pause Recording") });
             item(12, tr("结束并保存录屏", "Stop and Save Recording"));
         } else {
+            if let Some(v) = update {
+                item(6, &trf!("● 有新版本 {v}，点此更新", "● Version {v} Is Available, Update Now"));
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            }
             item(1, &trf!("截取选区或窗口\t{region}", "Capture Region or Window\t{region}"));
             item(2, &trf!("截取主显示器\t{screen}", "Capture Main Display\t{screen}"));
             if pins > 0 {
                 item(5, &trf!("关闭全部贴图（{pins}）", "Close All Pins ({pins})"));
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            if let Some(v) = update {
-                item(6, &trf!("更新到 v{v} 并重启", "Update to v{v} and Restart"));
-            }
         }
         item(3, tr("设置…", "Settings…"));
         item(4, tr("退出 SnapClip", "Quit SnapClip"));
@@ -582,6 +599,9 @@ impl App {
         if self.panel.is(hwnd) {
             return self.panel.handle(&mut self.cx, &self.history, msg, w, l);
         }
+        if let Some(n) = self.news.as_mut().filter(|n| n.is(hwnd)) {
+            return n.handle(&mut self.cx, msg, w, l);
+        }
         if let Some(p) = &mut self.prefs {
             if p.is(hwnd) {
                 if msg == WM_CLOSE {
@@ -638,7 +658,10 @@ impl App {
                 }
             }
             WM_FOREGROUND => self.check_game(),
-            WM_TIMER if w.0 == GAME_TIMER => self.check_game(),
+            WM_TIMER if w.0 == GAME_TIMER => {
+                self.check_game();
+                self.tell_news();
+            }
             WM_TIMER => self.update_timer(),
             WM_ENDSESSION => {
                 if w.0 != 0 {
@@ -769,6 +792,11 @@ impl App {
                     None => self.prefs = Prefs::open(&self.cx),
                 }
             }
+            Cmd::ShowNews => match &self.news {
+                Some(n) => n.focus(),
+                None => self.news = News::open(&self.cx, true),
+            },
+            Cmd::CloseNews => self.news = None,
             Cmd::Quit => {
                 self.end_session();
                 self.end_long();
@@ -1191,6 +1219,16 @@ impl App {
         }
     }
 
+    /// After an update, once nothing else is going on.
+    fn tell_news(&mut self) {
+        if !self.news_due || self.in_game || self.capturing() {
+            return;
+        }
+        self.news_due = false;
+        self.news = News::open(&self.cx, false);
+        sys::save_last_version(update::VERSION);
+    }
+
     /// Status plus a tray balloon, for problems while no window is open.
     fn notify(&mut self, msg: &str, error: bool) {
         self.set_status(msg, error);
@@ -1209,6 +1247,9 @@ impl App {
         if let Some(p) = &self.prefs {
             p.redraw();
         }
+        if let Some(n) = &self.news {
+            n.refresh(&self.cx);
+        }
     }
 
     fn close_prefs(&mut self) {
@@ -1221,7 +1262,7 @@ impl App {
 
     // MARK: tray
 
-    fn tray_data(&self) -> NOTIFYICONDATAW {
+    fn tray_data(&mut self) -> NOTIFYICONDATAW {
         let mut d = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.cx.main,
@@ -1232,6 +1273,8 @@ impl App {
         };
         let tip = if self.in_game {
             tr("SnapClip（游戏中，快捷键已停用）", "SnapClip (shortcuts off during the game)").into()
+        } else if let Some(release) = &self.cx.update.found {
+            trf!("SnapClip（有新版本 {}）", "SnapClip (version {} is available)", release.version)
         } else {
             trf!("SnapClip（{} 截图）", "SnapClip ({} to capture)", self.cx.settings.region.display())
         };
@@ -1241,13 +1284,19 @@ impl App {
             if let Ok(inst) = GetModuleHandleW(None) {
                 if let Ok(h) = LoadImageW(Some(inst.into()), PCWSTR(1 as _), IMAGE_ICON, size, size, LR_SHARED) {
                     d.hIcon = HICON(h.0);
+                    if self.cx.update.found.is_some() {
+                        if self.icon_with_dot.is_none() {
+                            self.icon_with_dot = sys::icon_with_dot(d.hIcon, size, gfx::ACCENT);
+                        }
+                        d.hIcon = self.icon_with_dot.unwrap_or(d.hIcon);
+                    }
                 }
             }
         }
         d
     }
 
-    fn tray(&self, action: NOTIFY_ICON_MESSAGE) {
+    fn tray(&mut self, action: NOTIFY_ICON_MESSAGE) {
         unsafe {
             let _ = Shell_NotifyIconW(action, &self.tray_data());
         }

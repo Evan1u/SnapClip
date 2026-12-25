@@ -382,11 +382,43 @@ fn prepare() -> (MutexGuard<'static, ()>, R, Shots) {
     println!("screen {screen:?} scale {}", mon.scale);
     assert_eq!(mon.scale, 1.0, "run at 100% scaling");
     assert!(screen.w >= 1000.0 && screen.h >= 700.0);
+    // What is new must not get in the way of the workflows.
+    sys::save_last_version(snapclip::win::update::VERSION);
     (turn, screen, Shots(dir, mon.rect))
 }
 
 fn is_wine() -> bool {
     unsafe { GetModuleHandleW(w!("ntdll.dll")).is_ok_and(|h| GetProcAddress(h, s!("wine_get_version")).is_some()) }
+}
+
+#[test]
+#[ignore = "takes over mouse, keyboard and clipboard"]
+fn news_after_an_update() {
+    let (_turn, _, shots) = prepare();
+    sys::Settings { lang: Lang::Chinese, ..Default::default() }.save();
+    let news = || unsafe { FindWindowW(None, w!("SnapClip 更新内容")) }.ok().filter(|h| unsafe { IsWindowVisible(*h) }.as_bool());
+    let start = || {
+        let app = App(Command::new(EXE).arg("--background").spawn().unwrap());
+        wait("tray window", || unsafe { FindWindowW(w!("SnapClipMain"), None) }.is_ok());
+        pump(1000);
+        app
+    };
+    sys::save_last_version("2.2.0");
+    let app = start();
+    wait("what is new", || news().is_some());
+    let hwnd = news().unwrap();
+    assert_ne!(unsafe { GetForegroundWindow() }, hwnd, "it must not take the keyboard");
+    shots.take("60-news");
+    let mut rc = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut rc) }.unwrap();
+    let mut at = POINT { x: rc.right - 80, y: rc.bottom - 40 };
+    let _ = unsafe { ClientToScreen(hwnd, &mut at) };
+    click(p(at.x as f32, at.y as f32));
+    wait("what is new to close", || news().is_none());
+    drop(app);
+    pump(500);
+    let _app = start();
+    assert!(news().is_none(), "told once");
 }
 
 /// The window with the buttons of a recording, known by its size.
@@ -453,6 +485,15 @@ fn recording_workflow() {
     // Move the area and put it back.
     drag(p(250.0, 230.0), p(300.0, 260.0));
     drag(p(300.0, 260.0), p(250.0, 230.0));
+    // Move the panel by its edge. GIF is chosen at the new place, MP4 again after it.
+    drag(panel(6.0, 90.0), panel(106.0, 60.0));
+    let seen = shots.take("42-recording-panel-moved");
+    let dot = |x: f32| {
+        let c = panel(100.0 + 112.0 + x + 5.0, 80.0 - 30.0);
+        seen.pixel(c.x as u32, c.y as u32)
+    };
+    assert_eq!(dot(0.0), [0x48, 0x65, 0xE9, 255], "MP4 is chosen at the new place");
+    drag(panel(106.0, 60.0), panel(6.0, 90.0));
     click(mode(60.0));
     chord(&[VK_RETURN]);
     wait("editor to close", || overlay().is_none());
@@ -493,6 +534,10 @@ fn recording_workflow() {
         assert!(!red, "the control bar is visible to the capture");
     }
     let button = |i: f32| p(stop - 36.0 * i, bar.y + 36.0);
+    // Another window that is always on top moves over the bar.
+    let over = || unsafe { WindowFromPoint(POINT { x: stop as i32, y: bar.y as i32 + 36 }) };
+    unsafe { SetWindowPos(stage, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }.unwrap();
+    wait("control bar to come back", || over() != stage);
     click(button(2.0));
     pump(800);
     shots.take("48-recording-paused");

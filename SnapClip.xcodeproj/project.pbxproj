@@ -49,6 +49,14 @@
 		C1000000000000000000010A /* CropResizeOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000A /* CropResizeOverlayView.swift */; };
 		F2A000000000000000000003 /* PinWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000003 /* PinWindowController.swift */; };
 		F2A000000000000000000002 /* LongCaptureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000002 /* LongCaptureController.swift */; };
+		F2C000000000000000000007 /* RecordingSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000007 /* RecordingSetupView.swift */; };
+		F2E000000000000000000001 /* WhatsNew.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E000000000000000000001 /* WhatsNew.swift */; };
+		F2C000000000000000000006 /* RecordingEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000006 /* RecordingEngine.swift */; };
+		F2C000000000000000000005 /* RecordingCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000005 /* RecordingCore.swift */; };
+		F2C000000000000000000004 /* RecordingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000004 /* RecordingController.swift */; };
+		F2C000000000000000000003 /* GIFEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000003 /* GIFEncoder.swift */; };
+		F2C000000000000000000002 /* CaptureModeBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000002 /* CaptureModeBar.swift */; };
+		F2C000000000000000000001 /* CameraBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000001 /* CameraBubble.swift */; };
 		F2A000000000000000000001 /* LongCaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000001 /* LongCaptureEngine.swift */; };
 		F2A000000000000000000000 /* LongScreenshotStitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000000 /* LongScreenshotStitcher.swift */; };
 		D10000000000000000000101 /* CaptureGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000001 /* CaptureGeometryTests.swift */; };
@@ -57,6 +65,7 @@
 		F2B000000000000000000002 /* PinWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B000000000000000000002 /* PinWindowTests.swift */; };
 		F3C000000000000000000102 /* AppLanguageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000002 /* AppLanguageTests.swift */; };
 		F2B000000000000000000001 /* LongCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B000000000000000000001 /* LongCaptureTests.swift */; };
+		F2D000000000000000000001 /* RecordingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D000000000000000000001 /* RecordingTests.swift */; };
 		F2B000000000000000000000 /* LongScreenshotStitcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B000000000000000000000 /* LongScreenshotStitcherTests.swift */; };
 		E10000000000000000000201 /* QRCodeRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000101 /* QRCodeRecognition.swift */; };
 		E10000000000000000000202 /* EditorQRCodeOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000102 /* EditorQRCodeOverlayView.swift */; };
@@ -121,6 +130,14 @@
 		C1000000000000000000000A /* CropResizeOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CropResizeOverlayView.swift; sourceTree = "<group>"; };
 		F1A000000000000000000003 /* PinWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinWindowController.swift; sourceTree = "<group>"; };
 		F1A000000000000000000002 /* LongCaptureController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongCaptureController.swift; sourceTree = "<group>"; };
+		F1C000000000000000000007 /* RecordingSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingSetupView.swift; sourceTree = "<group>"; };
+		F1E000000000000000000001 /* WhatsNew.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNew.swift; sourceTree = "<group>"; };
+		F1C000000000000000000006 /* RecordingEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingEngine.swift; sourceTree = "<group>"; };
+		F1C000000000000000000005 /* RecordingCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCore.swift; sourceTree = "<group>"; };
+		F1C000000000000000000004 /* RecordingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingController.swift; sourceTree = "<group>"; };
+		F1C000000000000000000003 /* GIFEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GIFEncoder.swift; sourceTree = "<group>"; };
+		F1C000000000000000000002 /* CaptureModeBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureModeBar.swift; sourceTree = "<group>"; };
+		F1C000000000000000000001 /* CameraBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraBubble.swift; sourceTree = "<group>"; };
 		F1A000000000000000000001 /* LongCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongCaptureEngine.swift; sourceTree = "<group>"; };
 		F1A000000000000000000000 /* LongScreenshotStitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongScreenshotStitcher.swift; sourceTree = "<group>"; };
 		D10000000000000000000001 /* CaptureGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureGeometryTests.swift; sourceTree = "<group>"; };
@@ -129,6 +146,7 @@
 		F1B000000000000000000002 /* PinWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinWindowTests.swift; sourceTree = "<group>"; };
 		F3C000000000000000000002 /* AppLanguageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguageTests.swift; sourceTree = "<group>"; };
 		F1B000000000000000000001 /* LongCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongCaptureTests.swift; sourceTree = "<group>"; };
+		F1D000000000000000000001 /* RecordingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingTests.swift; sourceTree = "<group>"; };
 		F1B000000000000000000000 /* LongScreenshotStitcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongScreenshotStitcherTests.swift; sourceTree = "<group>"; };
 		E10000000000000000000101 /* QRCodeRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeRecognition.swift; sourceTree = "<group>"; };
 		E10000000000000000000102 /* EditorQRCodeOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorQRCodeOverlayView.swift; sourceTree = "<group>"; };
@@ -208,6 +226,14 @@
 				C1000000000000000000000A /* CropResizeOverlayView.swift */,
 				F1A000000000000000000003 /* PinWindowController.swift */,
 				F1A000000000000000000002 /* LongCaptureController.swift */,
+				F1C000000000000000000007 /* RecordingSetupView.swift */,
+				F1E000000000000000000001 /* WhatsNew.swift */,
+				F1C000000000000000000006 /* RecordingEngine.swift */,
+				F1C000000000000000000005 /* RecordingCore.swift */,
+				F1C000000000000000000004 /* RecordingController.swift */,
+				F1C000000000000000000003 /* GIFEncoder.swift */,
+				F1C000000000000000000002 /* CaptureModeBar.swift */,
+				F1C000000000000000000001 /* CameraBubble.swift */,
 				F1A000000000000000000001 /* LongCaptureEngine.swift */,
 				F1A000000000000000000000 /* LongScreenshotStitcher.swift */,
 				E10000000000000000000101 /* QRCodeRecognition.swift */,
@@ -236,6 +262,7 @@
 				F1B000000000000000000002 /* PinWindowTests.swift */,
 				F3C000000000000000000002 /* AppLanguageTests.swift */,
 				F1B000000000000000000001 /* LongCaptureTests.swift */,
+				F1D000000000000000000001 /* RecordingTests.swift */,
 				F1B000000000000000000000 /* LongScreenshotStitcherTests.swift */,
 				E10000000000000000000111 /* QRCodeRecognitionTests.swift */,
 				E10000000000000000000112 /* QRCodeOverlayTests.swift */,
@@ -395,6 +422,14 @@
 				C1000000000000000000010A /* CropResizeOverlayView.swift in Sources */,
 				F2A000000000000000000003 /* PinWindowController.swift in Sources */,
 				F2A000000000000000000002 /* LongCaptureController.swift in Sources */,
+				F2C000000000000000000007 /* RecordingSetupView.swift in Sources */,
+				F2E000000000000000000001 /* WhatsNew.swift in Sources */,
+				F2C000000000000000000006 /* RecordingEngine.swift in Sources */,
+				F2C000000000000000000005 /* RecordingCore.swift in Sources */,
+				F2C000000000000000000004 /* RecordingController.swift in Sources */,
+				F2C000000000000000000003 /* GIFEncoder.swift in Sources */,
+				F2C000000000000000000002 /* CaptureModeBar.swift in Sources */,
+				F2C000000000000000000001 /* CameraBubble.swift in Sources */,
 				F2A000000000000000000001 /* LongCaptureEngine.swift in Sources */,
 				F2A000000000000000000000 /* LongScreenshotStitcher.swift in Sources */,
 				E10000000000000000000201 /* QRCodeRecognition.swift in Sources */,
@@ -422,6 +457,7 @@
 				F2B000000000000000000002 /* PinWindowTests.swift in Sources */,
 				F3C000000000000000000102 /* AppLanguageTests.swift in Sources */,
 				F2B000000000000000000001 /* LongCaptureTests.swift in Sources */,
+				F2D000000000000000000001 /* RecordingTests.swift in Sources */,
 				F2B000000000000000000000 /* LongScreenshotStitcherTests.swift in Sources */,
 				E10000000000000000000211 /* QRCodeRecognitionTests.swift in Sources */,
 				E10000000000000000000212 /* QRCodeOverlayTests.swift in Sources */,
@@ -482,7 +518,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 14;
 				DEVELOPMENT_TEAM = 38BDLQYAVJ;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -491,7 +527,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 2.2.0;
+				MARKETING_VERSION = 2.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.SnapClip;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = macosx;
@@ -504,7 +540,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 14;
 				DEVELOPMENT_TEAM = 38BDLQYAVJ;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -513,7 +549,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 2.2.0;
+				MARKETING_VERSION = 2.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.SnapClip;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = macosx;

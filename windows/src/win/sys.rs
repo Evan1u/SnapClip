@@ -280,6 +280,50 @@ pub fn capture(rc: RECT) -> Option<Image> {
     }
 }
 
+/// The icon with a dot in its lower right corner.
+pub fn icon_with_dot(icon: HICON, size: i32, rgb: u32) -> Option<HICON> {
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let bi = BITMAPINFO { bmiHeader: dib_header(size, -size), ..Default::default() };
+        let mut bits = std::ptr::null_mut();
+        let color = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0);
+        let result = color.ok().and_then(|color| {
+            let old = SelectObject(dc, color.into());
+            let drawn = DrawIconEx(dc, 0, 0, icon, size, size, 0, None, DI_NORMAL).is_ok();
+            let _ = GdiFlush();
+            SelectObject(dc, old);
+            let px = std::slice::from_raw_parts_mut(bits as *mut u8, (size * size * 4) as usize);
+            update_dot(px, size as usize, rgb);
+            // The alpha channel decides, so the mask stays empty.
+            let mask = CreateBitmap(size, size, 1, 1, Some(vec![0u8; ((size + 15) / 16 * 2 * size) as usize].as_ptr() as *const _));
+            let info = ICONINFO { fIcon: true.into(), hbmMask: mask, hbmColor: color, ..Default::default() };
+            let made = drawn.then(|| CreateIconIndirect(&info).ok()).flatten();
+            let _ = DeleteObject(mask.into());
+            let _ = DeleteObject(color.into());
+            made
+        });
+        let _ = DeleteDC(dc);
+        result
+    }
+}
+
+/// A disc with a clear gap around it, on premultiplied or plain BGRA.
+fn update_dot(px: &mut [u8], size: usize, rgb: u32) {
+    let radius = size as f32 * 0.24;
+    let gap = (size as f32 / 16.0).max(1.0);
+    let c = size as f32 - radius - 0.5;
+    let [_, r, g, b] = rgb.to_be_bytes();
+    for (i, p) in px.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i % size) as f32 + 0.5 - c, (i / size) as f32 + 0.5 - c);
+        let far = (x * x + y * y).sqrt();
+        if far < radius + 0.5 {
+            p.copy_from_slice(&[b, g, r, 255]);
+        } else if far < radius + gap {
+            p.fill(0);
+        }
+    }
+}
+
 pub fn dib_header(w: i32, h: i32) -> BITMAPINFOHEADER {
     BITMAPINFOHEADER {
         biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -530,6 +574,15 @@ fn write_text(name: PCWSTR, text: &str) {
     unsafe {
         let _ = RegSetKeyValueW(HKEY_CURRENT_USER, KEY, name, REG_SZ.0, Some(w.as_ptr() as *const _), w.len() as u32 * 2);
     }
+}
+
+/// The version that ran last. Versions before 2.3.0 did not tell.
+pub fn last_version() -> Option<String> {
+    read_text(w!("LastVersion"))
+}
+
+pub fn save_last_version(version: &str) {
+    write_text(w!("LastVersion"), version);
 }
 
 pub fn load_recording() -> Options {

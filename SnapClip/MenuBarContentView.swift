@@ -21,7 +21,11 @@ struct MenuBarContentView: View {
       VStack(alignment: .leading, spacing: SnapClipDesign.spaceM) {
         header
         UpdateBanner(updater: model.updater)
-        captureSection
+        if model.isRecording {
+          recordingSection
+        } else {
+          captureSection
+        }
         historySection
         footer
       }
@@ -80,11 +84,40 @@ struct MenuBarContentView: View {
     .accessibilityElement(children: .combine)
   }
 
+  private var recordingSection: some View {
+    VStack(spacing: SnapClipDesign.spaceS) {
+      CaptureButton(
+        title: tr("结束并保存录屏", "Stop and Save Recording"),
+        subtitle: tr("存到桌面，并放进剪贴板", "To the desktop and the clipboard"),
+        systemImage: "stop.circle",
+        shortcut: model.interactiveShortcut.displayString,
+        disabled: false
+      ) {
+        model.finishRecording()
+      }
+
+      Button {
+        model.toggleRecordingPause()
+      } label: {
+        Label(
+          model.isRecordingPaused
+            ? tr("继续录屏", "Resume Recording") : tr("暂停录屏", "Pause Recording"),
+          systemImage: model.isRecordingPaused ? "play" : "pause"
+        )
+        .frame(maxWidth: .infinity, minHeight: 28)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .font(SnapClipDesign.body.weight(.semibold))
+      .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
+    }
+  }
+
   private var captureSection: some View {
     VStack(spacing: SnapClipDesign.spaceS) {
       CaptureButton(
         title: tr("截取选区或窗口", "Capture Region or Window"),
-        subtitle: tr("按空格可切换窗口", "Press Space to pick a window"),
+        subtitle: tr("拖动框选，或点一下窗口", "Drag, or click a window"),
         systemImage: "rectangle.dashed",
         shortcut: model.interactiveShortcut.displayString,
         disabled: model.isCapturing

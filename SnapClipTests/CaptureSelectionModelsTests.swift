@@ -64,7 +64,18 @@ final class CaptureSelectionModelsTests: XCTestCase {
         loupe.pixel, CaptureLoupe.Pixel(red: UInt8(x), green: UInt8(y), blue: 200))
     }
     XCTAssertEqual(
-      CaptureLoupe.Pixel(red: 233, green: 101, blue: 7).label, "#E96507   233, 101, 7")
+      CaptureLoupe.Pixel(red: 233, green: 101, blue: 7).label, "#E96507  233, 101, 7")
+  }
+
+  func testLoupeHasRoomForEveryColorValue() {
+    for (red, green, blue) in [(203, 230, 220), (221, 221, 221), (208, 208, 208), (255, 255, 255)] {
+      let label = CaptureLoupe.Pixel(
+        red: UInt8(red), green: UInt8(green), blue: UInt8(blue)
+      ).label
+      let width = (label as NSString).size(withAttributes: [.font: CaptureLoupe.font]).width
+      XCTAssertLessThanOrEqual(
+        CaptureLoupe.labelInset + width, CaptureLoupe.size.width - 5, label)
+    }
   }
 
   func testLoupeStaysOnScreenAndOffTheMouse() {

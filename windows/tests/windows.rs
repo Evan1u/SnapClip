@@ -298,6 +298,14 @@ fn record(options: Options, seconds: f32, pause: bool) -> std::result::Result<Ve
     let job = Job { area, scale: 1.0, options, stamp: sys::now(), folder };
     let sleep = |s: f32| std::thread::sleep(std::time::Duration::from_secs_f32(s));
     let mut tape = Tape::start(job, move |r| tx.send(r).unwrap());
+    // How long the encoder needs to start differs a lot between computers.
+    // After 20 s, `recv` below tells what went wrong.
+    for _ in 0..1000 {
+        if tape.elapsed() > 0 {
+            break;
+        }
+        sleep(0.02);
+    }
     sleep(seconds / 2.0);
     if pause {
         tape.pause(true);
@@ -319,8 +327,7 @@ fn records_a_video() {
     let data = record(Options::default(), 3.0, true).unwrap();
     let (length, pictures, sound) = mp4(&data);
     println!("{} bytes, {length:.2} s, {pictures} pictures, sound {sound}", data.len());
-    // Starting takes a moment that is not recorded.
-    assert!((1.8..3.6).contains(&length), "the pause is left out");
+    assert!((2.6..3.7).contains(&length), "the pause is left out");
     assert!(pictures as f64 > length * 20.0);
     assert!(sound);
 }

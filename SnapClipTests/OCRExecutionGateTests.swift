@@ -8,9 +8,9 @@ private struct StubGateOCRService: OCRServing {
   var delayNanoseconds: UInt64 = 0
 
   func recognizeText(in pngData: Data) async throws -> String {
-    if delayNanoseconds > 0 {
-      try await Task.sleep(nanoseconds: delayNanoseconds)
-    }
+    // Runs to its end when canceled, as text recognition may.
+    let delay = delayNanoseconds
+    await Task.detached { try? await Task.sleep(nanoseconds: delay) }.value
     return text
   }
 }
@@ -23,7 +23,7 @@ final class OCRExecutionGateTests: XCTestCase {
     let first = Task {
       try await gate.recognize(requestID: UUID(), pngData: Data([1]))
     }
-    try? await Task.sleep(for: .milliseconds(20))
+    while await !gate.hasActiveRequest { await Task.yield() }
 
     do {
       _ = try await gate.recognize(requestID: UUID(), pngData: Data([2]))
@@ -46,7 +46,7 @@ final class OCRExecutionGateTests: XCTestCase {
     let first = Task {
       try await gate.recognize(requestID: requestID, pngData: Data([1]))
     }
-    try? await Task.sleep(for: .milliseconds(20))
+    while await !gate.hasActiveRequest { await Task.yield() }
     await gate.cancel(requestID: requestID)
 
     do {

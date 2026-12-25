@@ -73,7 +73,7 @@ fn brand() -> &'static Image {
     })
 }
 
-fn draw_brand(d: &Painter, b: R) {
+pub(super) fn draw_brand(d: &Painter, b: R) {
     d.image(brand(), b, None, false);
 }
 
@@ -103,6 +103,8 @@ pub(super) enum Hit {
     RecDone,
     RecShow,
     RecClose,
+    News,
+    NewsDone,
 }
 
 /// A software-rendered window with hover and click tracking.
@@ -161,6 +163,15 @@ impl View {
             self.rt = None;
         }
         self.hits = hits;
+    }
+
+    /// Follows the window to a screen with another scale.
+    pub fn move_to(&mut self, rc: RECT) {
+        self.rt = None;
+        let _ = unsafe {
+            SetWindowPos(self.hwnd, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE)
+        };
+        invalidate(self.hwnd);
     }
 
     /// Shared mouse behaviour. Returns the clicked element.
@@ -323,13 +334,17 @@ fn item_height(i: &Item) -> f32 {
     }
 }
 
-fn panel_height(h: &History) -> f32 {
+/// Height of the line about a new version, with the gap below.
+const BANNER: f32 = 46.0;
+
+fn panel_height(cx: &Ctx, h: &History) -> f32 {
     let list = if h.items.is_empty() {
         124.0
     } else {
         h.items.iter().map(|i| item_height(i) + 8.0).sum()
     };
-    M + 40.0 + M + 48.0 + 8.0 + 48.0 + M + 20.0 + 8.0 + list + 8.0 + 33.0 + 10.0
+    let banner = if cx.update.found.is_some() { BANNER } else { 0.0 };
+    banner + M + 40.0 + M + 48.0 + 8.0 + 48.0 + M + 20.0 + 8.0 + list + 8.0 + 33.0 + 10.0
 }
 
 /// Next to the tray icon, inside the work area of its monitor.
@@ -346,7 +361,7 @@ fn panel_rect(cx: &Ctx, h: &History) -> RECT {
         Err(_) => unsafe { POINT { x: GetSystemMetrics(SM_CXSCREEN) - 1, y: GetSystemMetrics(SM_CYSCREEN) - 1 } },
     };
     let Some(m) = sys::monitor_at(at) else { return RECT::default() };
-    let (w, h) = ((PANEL_W * m.scale).round(), (panel_height(h) * m.scale).round());
+    let (w, h) = ((PANEL_W * m.scale).round(), (panel_height(cx, h) * m.scale).round());
     let b = r(at.x as f32 - w / 2.0, at.y as f32 - h / 2.0, w, h)
         .shifted_into(sys::rect_of(m.work).inset(10.0 * m.scale));
     RECT { left: b.x as i32, top: b.y as i32, right: b.right() as i32, bottom: b.bottom() as i32 }
@@ -357,15 +372,26 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
     let w = PANEL_W - 2.0 * M;
     d.clear(t.bg);
 
-    draw_brand(d, r(M, M, 40.0, 40.0));
-    d.text("SnapClip", r(M + 52.0, M - 2.0, 200.0, 24.0), ty(18.0).bold(), t.text, 1.0);
+    let mut top = M;
+    if let Some(release) = &cx.update.found {
+        let b = r(M, top, w, BANNER - 10.0);
+        let hot = hover == Some(Hit::Update) && !cx.update.busy;
+        d.round(b, 9.0, ACCENT, if hot { 0.3 } else { 0.16 });
+        d.disc(p(b.x + 16.0, b.center().y), 4.0, ACCENT, 1.0);
+        let label = if cx.update.busy { tr("正在更新…", "Updating…").into() } else { trf!("有新版本 {}，点此更新", "Version {} is available. Update now", release.version) };
+        d.text(&label, r(b.x + 30.0, b.y, b.w - 40.0, b.h), ty(12.5).bold(), t.text, 1.0);
+        hits.push((b, Hit::Update));
+        top += BANNER;
+    }
+    draw_brand(d, r(M, top, 40.0, 40.0));
+    d.text("SnapClip", r(M + 52.0, top - 2.0, 200.0, 24.0), ty(18.0).bold(), t.text, 1.0);
     let (msg, err) = &cx.status;
-    d.disc(p(M + 55.0, M + 31.0), 3.0, if *err { t.strong } else { ACCENT }, 1.0);
-    d.text(msg, r(M + 64.0, M + 22.0, w - 64.0, 18.0), ty(11.5), if *err { t.strong } else { t.dim }, 1.0);
+    d.disc(p(M + 55.0, top + 31.0), 3.0, if *err { t.strong } else { ACCENT }, 1.0);
+    d.text(msg, r(M + 64.0, top + 22.0, w - 64.0, 18.0), ty(11.5), if *err { t.strong } else { t.dim }, 1.0);
 
-    let mut y = M + 40.0 + M;
+    let mut y = top + 40.0 + M;
     for (hit, icon, title, sub, key) in [
-        (Hit::Region, icons::REGION, tr("截取选区或窗口", "Capture Region or Window"), tr("按空格可切换窗口", "Press Space to pick a window"), cx.settings.region),
+        (Hit::Region, icons::REGION, tr("截取选区或窗口", "Capture Region or Window"), tr("拖动框选，或点一下窗口", "Drag, or click a window"), cx.settings.region),
         (Hit::Screen, icons::DISPLAY, tr("截取主显示器", "Capture Main Display"), tr("在原位置编辑整个主屏幕", "Edit the entire main display"), cx.settings.screen),
     ] {
         let b = r(M, y, w, 48.0);
@@ -487,14 +513,6 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
         d.text(label, r(b.x + 23.0, b.y, b.w - 23.0, 30.0), ty(11.5).bold(), ink, 1.0);
         hits.push((b, hit));
     }
-    if let Some(release) = &cx.update.found {
-        let b = r(a.right() + 8.0, y + 6.0, b.x - a.right() - 16.0, 26.0);
-        let hot = hover == Some(Hit::Update);
-        d.round(b, 7.0, ACCENT, if hot { 0.3 } else { 0.16 });
-        let label = if cx.update.busy { tr("正在更新…", "Updating…").into() } else { trf!("更新到 v{} 并重启", "Update to v{} and Restart", release.version) };
-        d.text(&label, b, ty(11.5).bold().center(), t.text, 1.0);
-        hits.push((b, Hit::Update));
-    }
 }
 
 // MARK: settings
@@ -503,6 +521,17 @@ const PREFS: (f32, f32) = (720.0, 552.0);
 const SIDE: f32 = 208.0;
 const PANES: [(&str, Text); 3] =
     [(icons::KEYBOARD, Text("快捷键", "Shortcuts")), (icons::SLIDERS, Text("通用", "General")), (icons::SHIELD, Text("隐私", "Privacy"))];
+
+/// Paints the title bar in the color of the window.
+pub(super) fn title_bar(hwnd: HWND, cx: &Ctx) {
+    let dark = BOOL::from(cx.dark);
+    let bg = theme(cx).bg;
+    let bgr = (bg & 255) << 16 | (bg & 0xFF00) | bg >> 16;
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &bgr as *const _ as *const _, 4);
+    }
+}
 
 pub struct Prefs {
     view: View,
@@ -527,7 +556,7 @@ impl Prefs {
         let hwnd = create_window(WINDOW_EX_STYLE(0), style, RECT { left: x, top: y, right: x + w, bottom: y + h }, None).ok()?;
         let p = Prefs { view: View::new(hwnd), pane: 0, record: None };
         p.set_title();
-        p.title_bar(cx);
+        title_bar(hwnd, cx);
         p.focus();
         Some(p)
     }
@@ -535,16 +564,6 @@ impl Prefs {
     pub fn set_title(&self) {
         unsafe {
             let _ = SetWindowTextW(self.view.hwnd, &HSTRING::from(tr("SnapClip 设置", "SnapClip Settings")));
-        }
-    }
-
-    fn title_bar(&self, cx: &Ctx) {
-        let dark = BOOL::from(cx.dark);
-        let bg = theme(cx).bg;
-        let bgr = (bg & 255) << 16 | (bg & 0xFF00) | bg >> 16;
-        unsafe {
-            let _ = DwmSetWindowAttribute(self.view.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
-            let _ = DwmSetWindowAttribute(self.view.hwnd, DWMWA_CAPTION_COLOR, &bgr as *const _ as *const _, 4);
         }
     }
 
@@ -584,16 +603,11 @@ impl Prefs {
             }
             WM_ERASEBKGND => return Some(LRESULT(1)),
             WM_SETTINGCHANGE => {
-                self.title_bar(cx);
+                title_bar(self.view.hwnd, cx);
                 return None;
             }
             WM_DPICHANGED => {
-                let rc = unsafe { *(l.0 as *const RECT) };
-                self.view.rt = None;
-                let _ = unsafe {
-                    SetWindowPos(self.view.hwnd, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE)
-                };
-                self.redraw();
+                self.view.move_to(unsafe { *(l.0 as *const RECT) });
             }
             WM_KILLFOCUS => self.stop_recording(cx),
             // Print Screen only ever arrives as a key-up.
@@ -648,6 +662,7 @@ impl Prefs {
                         Some(Hit::PauseInGames) => cx.cmds.push(Cmd::SetPauseInGames(!cx.settings.pause_in_games)),
                         Some(Hit::Update) if cx.update.found.is_some() => cx.cmds.push(Cmd::InstallUpdate),
                         Some(Hit::Update) => cx.cmds.push(Cmd::CheckUpdate),
+                        Some(Hit::News) => cx.cmds.push(Cmd::ShowNews),
                         Some(Hit::Restore) => cx.cmds.push(Cmd::RestoreDefaults),
                         _ => {}
                     }
@@ -664,7 +679,13 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
     d.clear(t.bg);
     draw_brand(d, r(16.0, 18.0, 44.0, 44.0));
     d.text("SnapClip", r(72.0, 17.0, 130.0, 24.0), ty(17.0).bold(), t.text, 1.0);
-    d.text(&trf!("版本 {}", "Version {}", env!("CARGO_PKG_VERSION")), r(72.0, 42.0, 130.0, 18.0), ty(11.5), t.dim, 1.0);
+    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+    let vw = cx.gfx.text_width(version, ty(11.5)) + 8.0;
+    d.text(version, r(72.0, 42.0, vw, 18.0), ty(11.5), t.dim, 1.0);
+    let news = tr("更新内容", "What's New");
+    let link = r(72.0 + vw, 42.0, cx.gfx.text_width(news, ty(11.5).bold()) + 2.0, 18.0);
+    d.text(news, link, ty(11.5).bold(), t.strong, if hover == Some(Hit::News) { 0.7 } else { 1.0 });
+    hits.push((link, Hit::News));
     for (i, (icon, name)) in PANES.into_iter().enumerate() {
         let b = r(12.0, 82.0 + i as f32 * 38.0, SIDE - 24.0, 34.0);
         let on = i == pane;
@@ -716,7 +737,7 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
         0 => {
             let b = section(24.0, tr("截图快捷键", "Screenshot Shortcuts"), 124.0);
             for (i, (full, title, sub, key)) in [
-                (false, tr("选区或窗口", "Region or Window"), tr("拖动框选，按空格切换到窗口截图。", "Drag to select, or press Space for a window."), cx.settings.region),
+                (false, tr("选区或窗口", "Region or Window"), tr("拖动框选，或点一下鼠标下的窗口。", "Drag to select, or click the window under the mouse."), cx.settings.region),
                 (true, tr("主显示器", "Main Display"), tr("冻结主显示器，在原位置编辑整屏。", "Freeze the main display and edit it in place."), cx.settings.screen),
             ]
             .into_iter()
