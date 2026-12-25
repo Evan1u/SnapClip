@@ -11,7 +11,7 @@ use snapclip::core::geom::*;
 use snapclip::core::image::Image;
 use snapclip::core::lang::Lang;
 use snapclip::core::layout;
-use snapclip::win::gfx::Gfx;
+use snapclip::win::gfx::{ty, Gfx};
 use snapclip::win::sys;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -485,9 +485,13 @@ fn recording_workflow() {
     click(p(400.0, 300.0));
     let seen = shots.take("47-recording");
     let bar = control_bar().unwrap();
-    // The stop button is the rightmost red thing.
-    let red = |x: &f32| seen.pixel(*x as u32, bar.y as u32 + 36) == [0x2A, 0x37, 0xE5, 255];
-    let stop = (bar.x as u32..bar.right() as u32).map(|x| x as f32).filter(red).last().expect("stop button") - 14.0;
+    // Time and three buttons, centered in the window.
+    let time = g.text_width("0:00", ty(14.0).bold()).ceil() + 2.0;
+    let stop = bar.center().x + (158.0 + time) / 2.0 - 26.0;
+    if !is_wine() {
+        let red = seen.pixel(stop as u32 - 12, bar.y as u32 + 36) == [0x2A, 0x37, 0xE5, 255];
+        assert!(!red, "the control bar is visible to the capture");
+    }
     let button = |i: f32| p(stop - 36.0 * i, bar.y + 36.0);
     click(button(2.0));
     pump(800);
