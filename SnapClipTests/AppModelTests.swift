@@ -275,6 +275,35 @@ final class AppModelTests: XCTestCase {
     XCTAssertFalse(model.hasWorkToLose)
   }
 
+  func testWhatsNewIsToldOnceAfterAnUpdate() throws {
+    let suite = "SnapClipTests.whatsNew"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var shown = 0
+    func launch() {
+      let model = AppModel(
+        captureSession: StubCaptureSession(flowResult: .cancelled),
+        clipboardService: StubClipboardService(),
+        loginItemService: DisabledLoginItemService(),
+        userDefaults: defaults,
+        showWhatsNew: { shown += 1 },
+        hotKeyServiceFactory: { StubHotKeyService() })
+      model.start()
+      model.shutdown()
+    }
+    launch()
+    XCTAssertEqual(shown, 0, "a new computer")
+    // 2.2.1 and older did not store their version.
+    defaults.removeObject(forKey: WhatsNew.preferenceKey)
+    launch()
+    launch()
+    XCTAssertEqual(shown, 1)
+    XCTAssertTrue(WhatsNew.isDue(seen: "2.2.99", isNewComputer: false))
+    XCTAssertFalse(WhatsNew.isDue(seen: WhatsNew.version, isNewComputer: false))
+    XCTAssertFalse(WhatsNew.isDue(seen: "2.10.0", isNewComputer: false))
+  }
+
   func testTheCaptureShortcutEndsARecording() async throws {
     let session = StubCaptureSession(flowResult: .recordingOptionsOpened)
     let model = makeModel(clipboard: StubClipboardService(), captureSession: session)

@@ -117,7 +117,7 @@ struct MenuBarContentView: View {
     VStack(spacing: SnapClipDesign.spaceS) {
       CaptureButton(
         title: tr("截取选区或窗口", "Capture Region or Window"),
-        subtitle: tr("按空格可切换窗口", "Press Space to pick a window"),
+        subtitle: tr("拖动框选，或点一下窗口", "Drag, or click a window"),
         systemImage: "rectangle.dashed",
         shortcut: model.interactiveShortcut.displayString,
         disabled: model.isCapturing

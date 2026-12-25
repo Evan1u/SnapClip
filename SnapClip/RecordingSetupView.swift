@@ -443,8 +443,8 @@ final class RecordingSetupView: NSView {
 
 // MARK: - Controls
 
-/// SwiftUI keeps all clicks on its views to itself, except those on AppKit
-/// views. This one, behind the controls, lets the panel be dragged.
+/// Behind the controls, to let the panel be dragged. This way it does not
+/// depend on which clicks SwiftUI hands on.
 private struct PanelBackground: NSViewRepresentable {
   final class Background: NSView {
     private var setup: RecordingSetupView? {

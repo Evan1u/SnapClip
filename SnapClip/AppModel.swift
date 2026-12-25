@@ -56,6 +56,9 @@ final class AppModel: ObservableObject {
   private let ocrGate: OCRExecutionGate
   private let userDefaults: UserDefaults
   private let hotKeyServiceFactory: @MainActor () throws -> any HotKeyServing
+  private let showWhatsNew: (@MainActor () -> Void)?
+  /// No settings were found, so nothing was updated either.
+  private let isNewComputer: Bool
   private var hotKeyService: (any HotKeyServing)?
   private var captureTask: Task<Void, Never>?
   private var ocrTask: Task<Void, Never>?
@@ -77,6 +80,10 @@ final class AppModel: ObservableObject {
     ocrGate: OCRExecutionGate? = nil,
     updater: AppUpdater? = nil,
     userDefaults: UserDefaults = .standard,
+    // Development builds and test hosts share the settings of the real app.
+    showWhatsNew: (@MainActor () -> Void)? =
+      AppUpdater.isInstalledCopy(Bundle.main.bundleURL)
+      ? { WhatsNewWindow.shared.show(activating: false) } : nil,
     hotKeyServiceFactory: @escaping @MainActor () throws -> any HotKeyServing = {
       try HotKeyService()
     }
@@ -93,6 +100,8 @@ final class AppModel: ObservableObject {
     self.updater = updater ?? AppUpdater(userDefaults: userDefaults)
     self.userDefaults = userDefaults
     self.hotKeyServiceFactory = hotKeyServiceFactory
+    self.showWhatsNew = showWhatsNew
+    isNewComputer = userDefaults.object(forKey: PreferenceKey.shortcutDefaultsVersion) == nil
 
     let storedInteractive = Self.loadShortcut(
       key: PreferenceKey.interactiveShortcut,
@@ -160,6 +169,7 @@ final class AppModel: ObservableObject {
     }
 
     refreshLoginItemStatus()
+    tellWhatsNew()
 
     do {
       let service = try hotKeyServiceFactory()
@@ -180,6 +190,14 @@ final class AppModel: ObservableObject {
     } catch {
       handleHotKeyError(error)
     }
+  }
+
+  /// Once after an update.
+  private func tellWhatsNew() {
+    guard let showWhatsNew else { return }
+    let seen = userDefaults.string(forKey: WhatsNew.preferenceKey)
+    userDefaults.set(updater.currentVersion, forKey: WhatsNew.preferenceKey)
+    if WhatsNew.isDue(seen: seen, isNewComputer: isNewComputer) { showWhatsNew() }
   }
 
   func capture(_ mode: CaptureMode) {

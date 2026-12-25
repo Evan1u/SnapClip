@@ -92,8 +92,8 @@ struct PreferencesView: View {
       ShortcutRow(
         title: tr("选区或窗口", "Region or Window"),
         subtitle: tr(
-          "进入选区模式，按空格可切换到窗口截图。",
-          "Drag to select a region, or press Space to pick a window."),
+          "拖动框选，或点一下鼠标下的窗口。",
+          "Drag to select a region, or click the window under the mouse."),
         shortcut: model.interactiveShortcut,
         hasError: model.shortcutError?.action == .interactiveCapture,
         onChange: { model.updateShortcut($0, for: .interactiveCapture) },
@@ -308,9 +308,13 @@ private struct UpdateSettingsSection: View {
         title: tr("当前版本 v\(updater.currentVersion)", "Current Version v\(updater.currentVersion)"),
         subtitle: updater.statusText
       ) {
-        updateButton
-          .buttonStyle(SettingsSecondaryButtonStyle())
-          .disabled(updater.isBusy)
+        HStack(spacing: SnapClipDesign.spaceS) {
+          Button(tr("更新内容", "What's New")) { WhatsNewWindow.shared.show(activating: true) }
+            .buttonStyle(SettingsLinkButtonStyle())
+          updateButton
+            .buttonStyle(SettingsSecondaryButtonStyle())
+            .disabled(updater.isBusy)
+        }
       }
     }
   }

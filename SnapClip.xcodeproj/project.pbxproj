@@ -50,6 +50,7 @@
 		F2A000000000000000000003 /* PinWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000003 /* PinWindowController.swift */; };
 		F2A000000000000000000002 /* LongCaptureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000002 /* LongCaptureController.swift */; };
 		F2C000000000000000000007 /* RecordingSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000007 /* RecordingSetupView.swift */; };
+		F2E000000000000000000001 /* WhatsNew.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E000000000000000000001 /* WhatsNew.swift */; };
 		F2C000000000000000000006 /* RecordingEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000006 /* RecordingEngine.swift */; };
 		F2C000000000000000000005 /* RecordingCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000005 /* RecordingCore.swift */; };
 		F2C000000000000000000004 /* RecordingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000004 /* RecordingController.swift */; };
@@ -130,6 +131,7 @@
 		F1A000000000000000000003 /* PinWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinWindowController.swift; sourceTree = "<group>"; };
 		F1A000000000000000000002 /* LongCaptureController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongCaptureController.swift; sourceTree = "<group>"; };
 		F1C000000000000000000007 /* RecordingSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingSetupView.swift; sourceTree = "<group>"; };
+		F1E000000000000000000001 /* WhatsNew.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNew.swift; sourceTree = "<group>"; };
 		F1C000000000000000000006 /* RecordingEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingEngine.swift; sourceTree = "<group>"; };
 		F1C000000000000000000005 /* RecordingCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCore.swift; sourceTree = "<group>"; };
 		F1C000000000000000000004 /* RecordingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingController.swift; sourceTree = "<group>"; };
@@ -225,6 +227,7 @@
 				F1A000000000000000000003 /* PinWindowController.swift */,
 				F1A000000000000000000002 /* LongCaptureController.swift */,
 				F1C000000000000000000007 /* RecordingSetupView.swift */,
+				F1E000000000000000000001 /* WhatsNew.swift */,
 				F1C000000000000000000006 /* RecordingEngine.swift */,
 				F1C000000000000000000005 /* RecordingCore.swift */,
 				F1C000000000000000000004 /* RecordingController.swift */,
@@ -420,6 +423,7 @@
 				F2A000000000000000000003 /* PinWindowController.swift in Sources */,
 				F2A000000000000000000002 /* LongCaptureController.swift in Sources */,
 				F2C000000000000000000007 /* RecordingSetupView.swift in Sources */,
+				F2E000000000000000000001 /* WhatsNew.swift in Sources */,
 				F2C000000000000000000006 /* RecordingEngine.swift in Sources */,
 				F2C000000000000000000005 /* RecordingCore.swift in Sources */,
 				F2C000000000000000000004 /* RecordingController.swift in Sources */,

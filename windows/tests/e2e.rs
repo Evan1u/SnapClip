@@ -382,11 +382,43 @@ fn prepare() -> (MutexGuard<'static, ()>, R, Shots) {
     println!("screen {screen:?} scale {}", mon.scale);
     assert_eq!(mon.scale, 1.0, "run at 100% scaling");
     assert!(screen.w >= 1000.0 && screen.h >= 700.0);
+    // What is new must not get in the way of the workflows.
+    sys::save_last_version(snapclip::win::update::VERSION);
     (turn, screen, Shots(dir, mon.rect))
 }
 
 fn is_wine() -> bool {
     unsafe { GetModuleHandleW(w!("ntdll.dll")).is_ok_and(|h| GetProcAddress(h, s!("wine_get_version")).is_some()) }
+}
+
+#[test]
+#[ignore = "takes over mouse, keyboard and clipboard"]
+fn news_after_an_update() {
+    let (_turn, _, shots) = prepare();
+    sys::Settings { lang: Lang::Chinese, ..Default::default() }.save();
+    let news = || unsafe { FindWindowW(None, w!("SnapClip 更新内容")) }.ok().filter(|h| unsafe { IsWindowVisible(*h) }.as_bool());
+    let start = || {
+        let app = App(Command::new(EXE).arg("--background").spawn().unwrap());
+        wait("tray window", || unsafe { FindWindowW(w!("SnapClipMain"), None) }.is_ok());
+        pump(1000);
+        app
+    };
+    sys::save_last_version("2.2.0");
+    let app = start();
+    wait("what is new", || news().is_some());
+    let hwnd = news().unwrap();
+    assert_ne!(unsafe { GetForegroundWindow() }, hwnd, "it must not take the keyboard");
+    shots.take("60-news");
+    let mut rc = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut rc) }.unwrap();
+    let mut at = POINT { x: rc.right - 80, y: rc.bottom - 40 };
+    let _ = unsafe { ClientToScreen(hwnd, &mut at) };
+    click(p(at.x as f32, at.y as f32));
+    wait("what is new to close", || news().is_none());
+    drop(app);
+    pump(500);
+    let _app = start();
+    assert!(news().is_none(), "told once");
 }
 
 /// The window with the buttons of a recording, known by its size.

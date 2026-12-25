@@ -127,11 +127,12 @@ final class RecordingTests: XCTestCase {
       contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = view
+    // A window that is not on screen drops mouse events.
+    window.orderFrontRegardless()
     defer { window.close() }
     view.layoutSubtreeIfNeeded()
     let panel = try XCTUnwrap(
       view.subviews.first { $0 is FirstMouseHostingView<RecordingSetupPanel> })
-    let before = panel.frame
     func send(_ type: NSEvent.EventType, _ point: CGPoint) throws {
       window.sendEvent(
         try XCTUnwrap(
@@ -141,10 +142,9 @@ final class RecordingTests: XCTestCase {
             pressure: 1)))
     }
     // The margin of the panel, then the name of the format row.
-    for start in [
-      CGPoint(x: before.minX + 5, y: before.midY), CGPoint(x: before.minX + 30, y: before.midY),
-    ] {
+    for inset in [CGFloat(5), 30] {
       let old = panel.frame
+      let start = CGPoint(x: old.minX + inset, y: old.midY)
       try send(.leftMouseDown, start)
       try send(.leftMouseDragged, CGPoint(x: start.x + 40, y: start.y - 30))
       try send(.leftMouseUp, CGPoint(x: start.x + 40, y: start.y - 30))
@@ -153,6 +153,11 @@ final class RecordingTests: XCTestCase {
       XCTAssertFalse(panel.isHidden)
     }
     XCTAssertEqual(view.area, area)
+    // The controls still get their clicks.
+    let gif = CGPoint(x: panel.frame.minX + 138, y: panel.frame.midY + 3.5)
+    try send(.leftMouseDown, gif)
+    try send(.leftMouseUp, gif)
+    XCTAssertEqual(view.model.options.format, .gif)
   }
 
   func testFilesNeverReplaceEachOther() throws {
@@ -358,6 +363,13 @@ final class RecordingTests: XCTestCase {
         try attach(snapshot: view, name: "recording-setup-\(format)-\(language)")
         XCTAssertTrue(view.closeMenu() == (format == .gif))
       }
+
+      for note in WhatsNew.notes {
+        XCTAssertNotNil(NSImage(systemSymbolName: note.symbol, accessibilityDescription: nil))
+      }
+      let news = NSHostingView(rootView: WhatsNewView {})
+      news.frame = CGRect(origin: .zero, size: news.fittingSize)
+      try attach(snapshot: news, name: "whats-new-\(language)")
 
       let model = RecordingControlModel()
       model.time = "1:23"

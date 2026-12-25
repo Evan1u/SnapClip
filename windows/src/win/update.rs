@@ -14,6 +14,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Shell::NIM_MODIFY;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -279,6 +280,7 @@ impl App {
                     None => u.status = message!("已是最新版本。", "SnapClip is up to date."),
                     Some(r) => u.status = message!("新版本 v{} 可用。", "Version {} is available.", r.version),
                 }
+                self.tray(NIM_MODIFY);
                 self.update_later(CHECK_EVERY);
                 if self.cx.update.staged.is_some() {
                     self.try_install();

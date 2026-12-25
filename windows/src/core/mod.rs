@@ -8,6 +8,7 @@ pub mod hotkey;
 pub mod image;
 pub mod lang;
 pub mod layout;
+pub mod news;
 pub mod ocr;
 pub mod qr;
 pub mod record;
