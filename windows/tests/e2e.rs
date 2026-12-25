@@ -493,6 +493,10 @@ fn recording_workflow() {
         assert!(!red, "the control bar is visible to the capture");
     }
     let button = |i: f32| p(stop - 36.0 * i, bar.y + 36.0);
+    // Another window that is always on top moves over the bar.
+    let over = || unsafe { WindowFromPoint(POINT { x: stop as i32, y: bar.y as i32 + 36 }) };
+    unsafe { SetWindowPos(stage, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }.unwrap();
+    wait("control bar to come back", || over() != stage);
     click(button(2.0));
     pump(800);
     shots.take("48-recording-paused");

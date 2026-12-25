@@ -173,6 +173,34 @@ impl Recorder {
         if self.label() != self.shown {
             self.redraw(cx);
         }
+        self.stay_on_top();
+    }
+
+    /// Other windows that are always on top cover ours once they are clicked.
+    fn stay_on_top(&self) {
+        let camera = self.bubble.as_ref().map(|b| b.hwnd);
+        let bar = (!self.keys_only).then_some(self.view.hwnd);
+        for hwnd in [camera, bar].into_iter().flatten() {
+            unsafe {
+                let mut rc = RECT::default();
+                if GetWindowRect(hwnd, &mut rc).is_err() {
+                    continue;
+                }
+                let mut middle = POINT { x: (rc.left + rc.right) / 2, y: (rc.top + rc.bottom) / 2 };
+                if hwnd == self.view.hwnd {
+                    let y = if self.above { SIZE.1 - PAD - BAR_H / 2.0 } else { PAD + BAR_H / 2.0 };
+                    middle.y = rc.top + (y * self.k) as i32;
+                }
+                let over = WindowFromPoint(middle);
+                let mut class = [0u16; 8];
+                let n = GetClassNameW(over, &mut class) as usize;
+                // Menus close by themselves.
+                let menu = String::from_utf16_lossy(&class[..n]) == "#32768";
+                if !menu && !self.is(over) {
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        }
     }
 
     /// Everything that changes by itself, to know when to paint.
