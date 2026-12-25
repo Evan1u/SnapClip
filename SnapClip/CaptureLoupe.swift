@@ -10,7 +10,7 @@ struct CaptureLoupe {
   static let gap: CGFloat = 20
   static let textHeight: CGFloat = 44
   /// Small enough for the longest color value.
-  static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+  static var font: NSFont { .monospacedDigitSystemFont(ofSize: 11, weight: .regular) }
   /// Where the color value starts, right of its swatch.
   static let labelInset: CGFloat = 25
   static let size = CGSize(
