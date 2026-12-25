@@ -248,7 +248,7 @@ final class RecordingSetupView: NSView {
   override func mouseDown(with event: NSEvent) {
     if closeMenu() { return }
     let point = convert(event.locationInWindow, from: nil)
-    // The panel hands on clicks between its controls.
+    // Clicks between its controls, handed on by the background.
     if let panel, panel.frame.contains(point) {
       drag = (.panel(panel.frame), point, area)
       NSCursor.closedHand.set()
@@ -443,6 +443,29 @@ final class RecordingSetupView: NSView {
 
 // MARK: - Controls
 
+/// SwiftUI keeps all clicks on its views to itself, except those on AppKit
+/// views. This one, behind the controls, lets the panel be dragged.
+private struct PanelBackground: NSViewRepresentable {
+  final class Background: NSView {
+    private var setup: RecordingSetupView? {
+      var view = superview
+      while let current = view {
+        if let setup = current as? RecordingSetupView { return setup }
+        view = current.superview
+      }
+      return nil
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { setup?.mouseDown(with: event) }
+    override func mouseDragged(with event: NSEvent) { setup?.mouseDragged(with: event) }
+    override func mouseUp(with event: NSEvent) { setup?.mouseUp(with: event) }
+  }
+
+  func makeNSView(context: Context) -> Background { Background() }
+  func updateNSView(_ view: Background, context: Context) {}
+}
+
 struct RecordingSetupPanel: View {
   private static let width: CGFloat = 336
   private static let padding: CGFloat = 12
@@ -480,6 +503,7 @@ struct RecordingSetupPanel: View {
       HStack(spacing: 18) {
         Text(tr("格式", "Format"))
           .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
+          .allowsHitTesting(false)
         ForEach(RecordingFormat.allCases, id: \.self) { format in
           formatButton(format)
         }
@@ -488,6 +512,7 @@ struct RecordingSetupPanel: View {
           Text(tr("没有声音", "No sound"))
             .font(.system(size: 11))
             .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
+            .allowsHitTesting(false)
         }
       }
       .font(.system(size: 13))
@@ -518,10 +543,12 @@ struct RecordingSetupPanel: View {
           .foregroundStyle(SnapClipDesign.recordingRed)
           .multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true)
+          .allowsHitTesting(false)
       }
     }
     .padding(Self.padding)
     .frame(width: Self.width)
+    .background(PanelBackground())
     .background {
       RoundedRectangle(cornerRadius: 14, style: .continuous)
         .fill(SnapClipDesign.surface(for: colorScheme))
