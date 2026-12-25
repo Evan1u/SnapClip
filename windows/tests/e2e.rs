@@ -358,6 +358,7 @@ fn whole_workflow() {
     println!("idle before use: {}", memory(&app.0));
 
     // 1. Select a region.
+    let live = sys::capture(shots.1).unwrap();
     let t = Instant::now();
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("selection overlay", || overlay().is_some());
@@ -369,7 +370,15 @@ fn whole_workflow() {
     mouse(MOUSEEVENTF_LEFTDOWN, p(sel.x, sel.y));
     mouse(MOUSE_EVENT_FLAGS(0), p(400.0, 300.0));
     mouse(MOUSE_EVENT_FLAGS(0), p(sel.right() - 1.0, sel.bottom() - 1.0));
-    shots.take("02-selecting");
+    // Between the edges of the window and of the selection.
+    let t = Instant::now();
+    wait("the drag to be shown", || sys::capture(shots.1).unwrap().pixel(75, 65) != live.pixel(75, 65));
+    println!("drag shown after {} ms", t.elapsed().as_millis());
+    let dragging = shots.take("02-selecting");
+    assert_eq!(dragging.pixel(200, 400), live.pixel(200, 400), "the selection is not darkened");
+    // The magnifier shows the last selected pixel.
+    let (x, y) = (sel.right() as u32 - 1, sel.bottom() as u32 - 1);
+    assert_eq!(dragging.pixel(x + 21 + 84, y + 21 + 60), live.pixel(x, y), "magnified pixel");
     mouse(MOUSEEVENTF_LEFTUP, p(sel.right() - 1.0, sel.bottom() - 1.0));
     let bar = layout::toolbar(sel, screen, 758.0, 52.0);
     hover(tool(bar, 7));
