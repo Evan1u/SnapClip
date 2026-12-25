@@ -523,6 +523,12 @@ struct EditorOutput: Equatable, Sendable {
 // MARK: - Geometry
 
 enum EditorGeometry {
+  /// Length of an arrow's head in image pixels, never below 20 points.
+  static func arrowHeadLength(for style: EditorStrokeStyle) -> CGFloat {
+    let pixelsPerPoint = style.renderedLineWidthInPixels / max(style.nominalLineWidth, 0.01)
+    return max(style.renderedLineWidthInPixels * 7, 20 * pixelsPerPoint)
+  }
+
   static func aspectFitRect(for pixelSize: CGSize, in bounds: CGRect) -> CGRect {
     guard pixelSize.width > 0, pixelSize.height > 0, bounds.width > 0, bounds.height > 0 else {
       return .zero

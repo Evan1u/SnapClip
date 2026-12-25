@@ -402,6 +402,111 @@ final class EditorModelsTests: XCTestCase {
     XCTAssertNil(match("c", 8, .command))
   }
 
+  func testArrowHeadHasTheSameSizeAtEveryScale() {
+    func head(_ width: CGFloat, scale: CGFloat) -> CGFloat {
+      EditorGeometry.arrowHeadLength(
+        for: EditorStrokeStyle(
+          nominalLineWidth: width, renderedLineWidthInPixels: width * scale, color: .coral))
+    }
+    XCTAssertEqual(head(2, scale: 1), 20)
+    XCTAssertEqual(head(2, scale: 2), 40)
+    XCTAssertEqual(head(4, scale: 2), 56)
+  }
+
+  /// A canvas of 400 x 300 points in a window, showing as many pixels.
+  private func makeCanvasInWindow() -> (EditorCanvasView, NSWindow) {
+    let size = CGSize(width: 400, height: 300)
+    let canvas = EditorCanvasView(
+      frame: CGRect(origin: .zero, size: size), sourcePixelSize: size,
+      styleStore: EditorToolStyleStore())
+    canvas.viewportEdgeInsets = NSEdgeInsets()
+    let window = NSWindow(
+      contentRect: canvas.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    canvas.setInteractionState(
+      EditorInteractionState(sourcePixelSize: size, pointsToImageScale: 1))
+    canvas.layoutSubtreeIfNeeded()
+    return (canvas, window)
+  }
+
+  private func mouse(
+    _ type: NSEvent.EventType, _ point: CGPoint, in window: NSWindow, clicks: Int = 1
+  ) throws -> NSEvent {
+    try XCTUnwrap(
+      NSEvent.mouseEvent(
+        with: type, location: CGPoint(x: point.x, y: 300 - point.y), modifierFlags: [],
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+        clickCount: clicks, pressure: 1))
+  }
+
+  private func texts(_ canvas: EditorCanvasView) -> [TextAnnotation] {
+    canvas.interactionState.annotations.compactMap {
+      if case .text(let value) = $0 { return value }
+      return nil
+    }
+  }
+
+  func testEditingAnExistingText() throws {
+    let (canvas, window) = makeCanvasInWindow()
+    defer { window.close() }
+    let style = EditorTextStyle(
+      fontDesign: .monospaced, nominalFontSize: 30, renderedFontSizeInPixels: 30,
+      rotationDegrees: 0, color: .blue)
+    var state = canvas.snapshotInteractionState()
+    state.commitNewText(
+      text: "first", frame: CGRect(x: 50, y: 50, width: 120, height: 40), style: style)
+    canvas.setInteractionState(state)
+    let id = try XCTUnwrap(texts(canvas).first?.id)
+
+    func edit(_ text: String) throws {
+      canvas.mouseDown(
+        with: try mouse(.leftMouseDown, CGPoint(x: 100, y: 70), in: window, clicks: 2))
+      let field = try XCTUnwrap(canvas.subviews.compactMap { $0 as? NSTextView }.first)
+      field.string = text
+      canvas.commitPendingInlineText()
+    }
+
+    // The toolbar is still set to another font and color.
+    try edit("second")
+    XCTAssertEqual(texts(canvas).map(\.text), ["second"])
+    XCTAssertEqual(texts(canvas).first?.style, style)
+
+    // Emptying it deletes it, and undo brings it back.
+    try edit("")
+    XCTAssertTrue(texts(canvas).isEmpty)
+    XCTAssertFalse(canvas.isInlineTextEditing)
+    canvas.undo()
+    XCTAssertEqual(texts(canvas).map(\.id), [id])
+
+    // The next text is a new one.
+    canvas.setActiveTool(.text)
+    canvas.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 200, y: 200), in: window))
+    try XCTUnwrap(canvas.subviews.compactMap { $0 as? NSTextView }.first).string = "third"
+    canvas.commitPendingInlineText()
+    XCTAssertEqual(texts(canvas).map(\.text), ["second", "third"])
+  }
+
+  func testLeftHandleChangesTheWidthOfAText() throws {
+    let (canvas, window) = makeCanvasInWindow()
+    defer { window.close() }
+    var state = canvas.snapshotInteractionState()
+    state.commitNewText(
+      text: "some words", frame: CGRect(x: 100, y: 100, width: 200, height: 60),
+      style: EditorTextStyle(
+        fontDesign: .system, nominalFontSize: 18, renderedFontSizeInPixels: 18,
+        rotationDegrees: 0, color: .coral))
+    canvas.setInteractionState(state)
+
+    canvas.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 100, y: 130), in: window))
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 140, y: 130), in: window))
+    canvas.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 140, y: 130), in: window))
+
+    let frame = try XCTUnwrap(texts(canvas).first).frame
+    XCTAssertEqual(frame.minX, 140, accuracy: 0.5)
+    XCTAssertEqual(frame.maxX, 300, accuracy: 0.5)
+  }
+
   func testUndoShortcutEventsDriveTheEditorSession() throws {
     let canvas = EditorCanvasView(
       frame: CGRect(x: 0, y: 0, width: 200, height: 200),
