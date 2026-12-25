@@ -453,6 +453,15 @@ fn recording_workflow() {
     // Move the area and put it back.
     drag(p(250.0, 230.0), p(300.0, 260.0));
     drag(p(300.0, 260.0), p(250.0, 230.0));
+    // Move the panel by its edge. GIF is chosen at the new place, MP4 again after it.
+    drag(panel(6.0, 90.0), panel(106.0, 60.0));
+    let seen = shots.take("42-recording-panel-moved");
+    let dot = |x: f32| {
+        let c = panel(100.0 + 112.0 + x + 5.0, 80.0 - 30.0);
+        seen.pixel(c.x as u32, c.y as u32)
+    };
+    assert_eq!(dot(0.0), [0x48, 0x65, 0xE9, 255], "MP4 is chosen at the new place");
+    drag(panel(106.0, 60.0), panel(6.0, 90.0));
     click(mode(60.0));
     chord(&[VK_RETURN]);
     wait("editor to close", || overlay().is_none());

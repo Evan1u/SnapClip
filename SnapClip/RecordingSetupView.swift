@@ -53,8 +53,12 @@ final class RecordingSetupView: NSView {
   private var observation: AnyCancellable?
   private var trackingAreaReference: NSTrackingArea?
 
+  /// Where the panel was dragged to, else it follows the area.
+  private var movedPanelOrigin: CGPoint?
+
   private enum Drag {
     case move
+    case panel(CGRect)
     case resize(RecordingGrip)
   }
 
@@ -120,9 +124,12 @@ final class RecordingSetupView: NSView {
     }
     guard let panel else { return }
     // Out of the way while the area changes.
-    panel.isHidden = drag != nil
+    switch drag?.kind {
+    case .move, .resize: panel.isHidden = true
+    case .panel, nil: panel.isHidden = false
+    }
     panel.frame = RecordingLayout.panelFrame(
-      size: panel.fittingSize, area: area, bounds: bounds)
+      size: panel.fittingSize, area: area, bounds: bounds, movedTo: movedPanelOrigin)
     layoutMenu(below: panel.frame)
   }
 
@@ -242,7 +249,11 @@ final class RecordingSetupView: NSView {
     if closeMenu() { return }
     let point = convert(event.locationInWindow, from: nil)
     // The panel hands on clicks between its controls.
-    if let panel, panel.frame.contains(point) { return }
+    if let panel, panel.frame.contains(point) {
+      drag = (.panel(panel.frame), point, area)
+      NSCursor.closedHand.set()
+      return
+    }
     if let grip = RecordingGrip.hit(area, at: point) {
       drag = (.resize(grip), point, area)
     } else if area.contains(point) {
@@ -262,14 +273,22 @@ final class RecordingSetupView: NSView {
       area.origin = CGPoint(
         x: min(max(drag.area.minX + delta.width, bounds.minX), bounds.maxX - area.width),
         y: min(max(drag.area.minY + delta.height, bounds.minY), bounds.maxY - area.height))
+    case .panel(let frame):
+      movedPanelOrigin = CGPoint(x: frame.minX + delta.width, y: frame.minY + delta.height)
+      needsLayout = true
+      return
     }
     needsLayout = true
     needsDisplay = true
   }
 
   override func mouseUp(with event: NSEvent) {
-    guard drag != nil else { return }
+    guard let ended = drag else { return }
     drag = nil
+    if case .panel = ended.kind {
+      needsLayout = true
+      return updateCursor(event)
+    }
     area = CaptureGeometry.displayRectAlignedToPixels(
       area, pointScale: displaySnapshot.image.pointScale
     ).intersection(bounds)

@@ -113,6 +113,46 @@ final class RecordingTests: XCTestCase {
     let outside = RecordingLayout.panelFrame(size: size, area: small, bounds: bounds)
     XCTAssertFalse(outside.intersects(small))
     XCTAssertTrue(bounds.contains(outside))
+    let moved = RecordingLayout.panelFrame(
+      size: size, area: large, bounds: bounds, movedTo: CGPoint(x: 2000, y: 50))
+    XCTAssertEqual(moved, CGRect(x: 1100, y: 50, width: 336, height: 170))
+  }
+
+  /// Sends real mouse events: the panel has to hand them on.
+  func testPanelCanBeDragged() throws {
+    let area = CGRect(x: 150, y: 80, width: 600, height: 400)
+    let view = RecordingSetupView(
+      displaySnapshot: try blankSnapshot(), area: area, options: RecordingOptions())
+    let window = NSWindow(
+      contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    defer { window.close() }
+    view.layoutSubtreeIfNeeded()
+    let panel = try XCTUnwrap(
+      view.subviews.first { $0 is FirstMouseHostingView<RecordingSetupPanel> })
+    let before = panel.frame
+    func send(_ type: NSEvent.EventType, _ point: CGPoint) throws {
+      window.sendEvent(
+        try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+            pressure: 1)))
+    }
+    // The margin of the panel, then the name of the format row.
+    for start in [
+      CGPoint(x: before.minX + 5, y: before.midY), CGPoint(x: before.minX + 30, y: before.midY),
+    ] {
+      let old = panel.frame
+      try send(.leftMouseDown, start)
+      try send(.leftMouseDragged, CGPoint(x: start.x + 40, y: start.y - 30))
+      try send(.leftMouseUp, CGPoint(x: start.x + 40, y: start.y - 30))
+      view.layoutSubtreeIfNeeded()
+      XCTAssertEqual(panel.frame, old.offsetBy(dx: 40, dy: -30))
+      XCTAssertFalse(panel.isHidden)
+    }
+    XCTAssertEqual(view.area, area)
   }
 
   func testFilesNeverReplaceEachOther() throws {
@@ -299,17 +339,7 @@ final class RecordingTests: XCTestCase {
     ] {
       XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
     }
-    let size = CGSize(width: 900, height: 600)
-    let context = try XCTUnwrap(
-      CGContext(
-        data: nil, width: 900, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    context.setFillColor(CGColor(red: 0.8, green: 0.9, blue: 0.85, alpha: 1))
-    context.fill(CGRect(origin: .zero, size: size))
-    let snapshot = FrozenDisplaySnapshot(
-      displayID: 1, frameInAppKitPoints: CGRect(origin: .zero, size: size),
-      image: try CaptureImage(cgImage: try XCTUnwrap(context.makeImage()), pointScale: 1))
+    let snapshot = try blankSnapshot()
 
     for language in [AppLanguage.chinese, .english] {
       AppLanguage.current = language
@@ -348,6 +378,20 @@ final class RecordingTests: XCTestCase {
       model.state = .saved(URL(fileURLWithPath: "/tmp/a.mp4"))
       try bar("bar-saved")
     }
+  }
+
+  private func blankSnapshot() throws -> FrozenDisplaySnapshot {
+    let size = CGSize(width: 900, height: 600)
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: 900, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(red: 0.8, green: 0.9, blue: 0.85, alpha: 1))
+    context.fill(CGRect(origin: .zero, size: size))
+    return FrozenDisplaySnapshot(
+      displayID: 1, frameInAppKitPoints: CGRect(origin: .zero, size: size),
+      image: try CaptureImage(cgImage: try XCTUnwrap(context.makeImage()), pointScale: 1))
   }
 
   private func attach(snapshot view: NSView, name: String) throws {

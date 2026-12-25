@@ -269,8 +269,17 @@ enum RecordingLayout {
     return CGRect(x: area.maxX - 16 - side, y: area.minY + 16, width: side, height: side)
   }
 
-  /// In the middle of the area if there is room, else next to it.
-  static func panelFrame(size: CGSize, area: CGRect, bounds: CGRect) -> CGRect {
+  /// In the middle of the area if there is room, else next to it. Stays where
+  /// it was dragged to, but on the screen.
+  static func panelFrame(
+    size: CGSize, area: CGRect, bounds: CGRect, movedTo origin: CGPoint? = nil
+  ) -> CGRect {
+    if let origin {
+      return CGRect(
+        x: min(max(origin.x, bounds.minX + 4), bounds.maxX - 4 - size.width).rounded(),
+        y: min(max(origin.y, bounds.minY + 4), bounds.maxY - 4 - size.height).rounded(),
+        width: size.width, height: size.height)
+    }
     let middle = CGRect(
       x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded(),
       width: size.width, height: size.height)

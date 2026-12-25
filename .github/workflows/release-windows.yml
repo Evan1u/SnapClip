@@ -8,6 +8,10 @@ on:
         description: "Version to publish, e.g. 2.2.0. Must match windows/Cargo.toml on main."
         required: true
         type: string
+      draft:
+        description: "Leave it as a draft, to add the Mac files before anyone sees it."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,10 +57,11 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
+          VISIBILITY: ${{ inputs.draft && '--draft' || '--latest' }}
         run: |
           file="dist/SnapClip-v$VERSION-windows-x64.exe"
           mv dist/SnapClip.exe "$file"
           sha256sum "$file"
           # Stays a draft until the file is uploaded.
-          gh release create "v$VERSION" "$file" --target "$GITHUB_SHA" --latest \
+          gh release create "v$VERSION" "$file" --target "$GITHUB_SHA" "$VISIBILITY" \
             --title "SnapClip v$VERSION" --notes-file "docs/releases/v$VERSION.md"
