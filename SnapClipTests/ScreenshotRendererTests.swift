@@ -26,6 +26,28 @@ final class ScreenshotRendererTests: XCTestCase {
     XCTAssertEqual(color?.blueComponent ?? 0, 0.8, accuracy: 0.1)
   }
 
+  /// The shaft must stop at the head, or it makes the tip blunt.
+  func testArrowIsPointed() async throws {
+    let output = try await ScreenshotRenderer().render(
+      sourcePNG: try makePNG(width: 200, height: 60, color: .init(red: 1, green: 1, blue: 1)),
+      cropRect: CGRect(x: 0, y: 0, width: 200, height: 60),
+      annotations: [
+        .arrow(
+          LineAnnotation(
+            id: UUID(), start: CGPoint(x: 20, y: 30), end: CGPoint(x: 150, y: 30),
+            style: EditorStrokeStyle(
+              nominalLineWidth: 10, renderedLineWidthInPixels: 10, color: .blue)))
+      ]
+    )
+    let bitmap = try makeBitmap(output)
+    func red(_ x: Int, _ y: Int) -> CGFloat {
+      bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0
+    }
+    XCTAssertGreaterThan(red(147, 26), 0.95, "beside the tip")
+    XCTAssertLessThan(red(60, 27), 0.3, "on the shaft")
+    XCTAssertLessThan(red(100, 30), 0.3, "in the head")
+  }
+
   func testCroppedRenderUsesCropPixelDimensions() async throws {
     let source = try makePNG(width: 4, height: 4, color: .init(red: 1, green: 1, blue: 1))
 

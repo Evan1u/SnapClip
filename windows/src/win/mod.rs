@@ -741,7 +741,12 @@ impl App {
             Cmd::PinClose(h) => self.pins.retain(|p| p.hwnd != h),
             Cmd::PinCloseAll => self.pins.clear(),
             Cmd::SaveEdit => {
+                // A second click would write the same picture again.
+                if self.saving {
+                    return;
+                }
                 if let Some((img, _, stamp)) = self.session.as_mut().and_then(|s| s.finish(&mut self.cx)) {
+                    self.saving = true;
                     self.edit_status(tr("正在保存…", "Saving…"), false);
                     std::thread::spawn(move || {
                         let result = img.to_png().and_then(|png| save_to_desktop(&png, stamp));

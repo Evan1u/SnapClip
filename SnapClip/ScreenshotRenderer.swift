@@ -324,17 +324,18 @@ struct ScreenshotRenderer: ScreenshotRendering {
     context.saveGState()
     context.setStrokeColor(cgColor(style.color))
     context.setLineWidth(style.renderedLineWidthInPixels)
-    context.setLineCap(arrow ? .butt : .round)
-    context.beginPath()
-    context.move(to: start)
-    context.addLine(to: end)
-    context.strokePath()
+    context.setLineCap(.round)
 
-    if arrow {
+    if !arrow {
+      context.beginPath()
+      context.move(to: start)
+      context.addLine(to: end)
+      context.strokePath()
+    } else {
       let length = hypot(end.x - start.x, end.y - start.y)
       if length > 0 {
         let angle = atan2(end.y - start.y, end.x - start.x)
-        let headLength = max(style.renderedLineWidthInPixels * 7, 20)
+        let headLength = EditorGeometry.arrowHeadLength(for: style)
         let base = CGPoint(
           x: end.x - headLength * cos(angle),
           y: end.y - headLength * sin(angle)

@@ -850,7 +850,8 @@ final class EditorCanvasView: NSView {
     let length = hypot(end.x - start.x, end.y - start.y)
     guard length > 0 else { return }
     let angle = atan2(end.y - start.y, end.x - start.x)
-    let headLength = max(lineWidth * 7, 20)
+    let headLength = viewport.displayLineWidth(
+      fromModelWidth: EditorGeometry.arrowHeadLength(for: line.style))
     let base = CGPoint(
       x: end.x - headLength * cos(angle),
       y: end.y - headLength * sin(angle)
@@ -1575,8 +1576,8 @@ final class EditorCanvasView: NSView {
     var newFrame = value.frame
     if left {
       let minX = min(max(local.x, bounds.minX), newFrame.maxX - 8)
-      newFrame.origin.x = minX
       newFrame.size.width = newFrame.maxX - minX
+      newFrame.origin.x = minX
     } else {
       let maxX = max(local.x, newFrame.minX + 8)
       newFrame.size.width = maxX - newFrame.minX
@@ -1882,12 +1883,24 @@ final class EditorCanvasView: NSView {
     let text = textView.string
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty {
-      textView.removeFromSuperview()
-      inlineEditor = nil
+      let emptiedID = inlineTextAnnotationID
+      endInlineText(commit: false)
+      if let emptiedID, interactionState.annotation(withID: emptiedID) != nil {
+        interactionState.selectedObjectID = emptiedID
+        interactionState.deleteSelection()
+        needsDisplay = true
+        onStateChanged?()
+      }
       return
     }
 
-    let style = styleStore.renderedTextStyle(scale: interactionState.pointsToImageScale)
+    // An existing text keeps its own look; the toolbar sets that of new ones.
+    var style = styleStore.renderedTextStyle(scale: interactionState.pointsToImageScale)
+    if let id = inlineTextAnnotationID,
+      case .text(let annotation)? = interactionState.annotation(withID: id)
+    {
+      style = annotation.style
+    }
     let viewRect = textView.frame
     let origin = pendingTextOrigin ?? viewport.modelPoint(fromView: viewRect.origin)
     let currentWidth = max(
