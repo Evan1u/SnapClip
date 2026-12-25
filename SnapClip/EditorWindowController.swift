@@ -6,10 +6,8 @@ import SwiftUI
 protocol ScreenshotEditing: AnyObject {
   var isPresenting: Bool { get }
   var sessionDelegate: EditorSessionDelegate? { get set }
-  func presentNewCapture(pngData: Data, capturedAt: Date) throws
   func presentHistoryItem(_ item: ScreenshotItem) throws
   func discardActiveSession()
-  func focus()
   func shutdown()
 }
 
@@ -131,15 +129,6 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
 
   // MARK: Presentation
 
-  func presentNewCapture(pngData: Data, capturedAt: Date) throws {
-    try present(
-      pngData: pngData,
-      capturedAt: capturedAt,
-      target: .newCapture(capturedAt: capturedAt),
-      sourceRevision: 0
-    )
-  }
-
   func presentHistoryItem(_ item: ScreenshotItem) throws {
     try present(
       pngData: item.pngData,
@@ -196,11 +185,6 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
     core?.discard()
   }
 
-  func focus() {
-    window?.makeKeyAndOrderFront(nil)
-    window?.makeFirstResponder(workspace?.canvas)
-  }
-
   func shutdown() {
     core?.shutdown()
     core = nil
@@ -243,43 +227,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
     }
     self.core = core
 
-    let toolbarView = EditorToolbarView(
-      viewModel: core.toolbarModel,
-      onSelectTool: { [weak core] tool in
-        core?.handleToolSelection(tool)
-      },
-      onUndo: { [weak core] in
-        core?.canvas.undo()
-      },
-      onLongCapture: { [weak core] in
-        core?.startLongCapture()
-      },
-      onPin: { [weak core] in
-        core?.pin()
-      },
-      onSaveToDesktop: { [weak core] in
-        core?.saveToDesktop()
-      },
-      onCancel: { [weak core] in
-        core?.cancelSession()
-      },
-      onConfirm: { [weak core] in
-        core?.confirm()
-      },
-      onStyleAction: { [weak core] action in
-        core?.handleStyleAction(action)
-      },
-      onPresentColorPanel: { [weak core] initialColor, preview, completion, cancel in
-        core?.presentColorPanel(
-          initialColor: initialColor,
-          onColor: completion,
-          onPreview: preview,
-          onCancel: cancel
-        )
-      }
-    )
-
-    let workspace = EditorWorkspaceView(canvas: canvas, toolbar: toolbarView)
+    let workspace = EditorWorkspaceView(canvas: canvas, toolbar: EditorToolbarView(core: core))
     self.workspace = workspace
 
     let createdWindow = NSWindow(

@@ -40,7 +40,8 @@ extension EditorSessionDelegate {
 @MainActor
 private struct EditorActiveSession {
   let id: UUID
-  let pngData: Data
+  /// A new capture is shown at once, while its PNG is still being written.
+  let png: Task<Data, any Error>
   let pixelSize: CGSize
   let capturedAt: Date
   let target: EditorTarget
@@ -148,14 +149,43 @@ final class EditorSessionCore {
     session != nil
   }
 
-  var isColorPanelPresenting: Bool {
-    colorPanelCoordinator.isPresenting
-  }
-
   // MARK: Session lifecycle
+
+  /// Opens a capture that exists only as a bitmap so far.
+  func begin(image: CaptureImage, capturedAt: Date, target: EditorTarget) throws {
+    try begin(
+      image: pixelSizedImage(from: NSBitmapImageRep(cgImage: image.cgImage)),
+      png: Self.encode(image),
+      pixelSize: CGSize(width: image.cgImage.width, height: image.cgImage.height),
+      capturedAt: capturedAt,
+      target: target,
+      sourceRevision: 0,
+      pointsToImageScale: image.pointScale
+    )
+  }
 
   func begin(
     pngData: Data,
+    pixelSize: CGSize,
+    capturedAt: Date,
+    target: EditorTarget,
+    sourceRevision: UInt64,
+    pointsToImageScale: CGFloat
+  ) throws {
+    try begin(
+      image: NSBitmapImageRep(data: pngData).map(pixelSizedImage),
+      png: Task { pngData },
+      pixelSize: pixelSize,
+      capturedAt: capturedAt,
+      target: target,
+      sourceRevision: sourceRevision,
+      pointsToImageScale: pointsToImageScale
+    )
+  }
+
+  private func begin(
+    image: NSImage?,
+    png: Task<Data, any Error>,
     pixelSize: CGSize,
     capturedAt: Date,
     target: EditorTarget,
@@ -172,13 +202,13 @@ final class EditorSessionCore {
     else {
       throw EditorPresentationError.invalidImage
     }
-    guard let image = pixelSizedImage(from: pngData) else {
+    guard let image else {
       throw EditorPresentationError.invalidImage
     }
 
     session = EditorActiveSession(
       id: UUID(),
-      pngData: pngData,
+      png: png,
       pixelSize: pixelSize,
       capturedAt: capturedAt,
       target: target,
@@ -483,7 +513,7 @@ final class EditorSessionCore {
       }
       do {
         let rendered = try await self.renderer.render(
-          sourcePNG: session.pngData,
+          sourcePNG: session.png.value,
           cropRect: state.crop.appliedCropRect,
           annotations: state.annotations
         )
@@ -523,12 +553,12 @@ final class EditorSessionCore {
       defer { self.ocrTask = nil }
       do {
         let data = try await self.renderer.render(
-          sourcePNG: session.pngData,
+          sourcePNG: session.png.value,
           cropRect: state.crop.appliedCropRect,
           annotations: state.annotations
         )
         guard !Task.isCancelled else { return }
-        let image = self.pixelSizedImage(from: data)
+        let image = NSBitmapImageRep(data: data).map(self.pixelSizedImage)
         self.canvas.showOCRSelection(image: image)
       } catch {
         self.showStatus(tr(
@@ -568,7 +598,7 @@ final class EditorSessionCore {
       guard let self else { return }
       do {
         let rendered = try await self.renderer.render(
-          sourcePNG: session.pngData,
+          sourcePNG: session.png.value,
           cropRect: effectiveCropRect,
           annotations: state.annotations
         )
@@ -701,7 +731,7 @@ final class EditorSessionCore {
       }
       do {
         let data = try await self.renderer.render(
-          sourcePNG: session.pngData,
+          sourcePNG: session.png.value,
           cropRect: state.crop.appliedCropRect,
           annotations: state.annotations
         )
@@ -779,7 +809,7 @@ final class EditorSessionCore {
       }
       do {
         let data = try await self.renderer.render(
-          sourcePNG: session.pngData,
+          sourcePNG: session.png.value,
           cropRect: state.crop.appliedCropRect,
           annotations: state.annotations
         )
@@ -832,31 +862,27 @@ final class EditorSessionCore {
   /// Replaces the source bitmap and re-bases annotations after an in-place
   /// crop adjustment. Keeps the same commit target and capturedAt.
   func replaceSource(
-    pngData: Data,
-    pixelSize: CGSize,
-    pointsToImageScale: CGFloat,
+    image: CaptureImage,
     annotations: [EditorAnnotation]
   ) throws {
     guard let current = session else {
       throw EditorPresentationError.invalidImage
     }
     invalidateQRCodeRequest()
-    guard let image = pixelSizedImage(from: pngData) else {
-      throw EditorPresentationError.invalidImage
-    }
+    let pixelSize = CGSize(width: image.cgImage.width, height: image.cgImage.height)
     session = EditorActiveSession(
       id: current.id,
-      pngData: pngData,
+      png: Self.encode(image),
       pixelSize: pixelSize,
       capturedAt: current.capturedAt,
       target: current.target,
       sourceRevision: current.sourceRevision
     )
-    canvas.setImage(image)
+    canvas.setImage(pixelSizedImage(from: NSBitmapImageRep(cgImage: image.cgImage)))
     canvas.setInteractionState(
       EditorInteractionState(
         sourcePixelSize: pixelSize,
-        pointsToImageScale: pointsToImageScale,
+        pointsToImageScale: image.pointScale,
         annotations: annotations
       )
     )
@@ -865,8 +891,11 @@ final class EditorSessionCore {
 
   // MARK: Helpers
 
-  private func pixelSizedImage(from data: Data) -> NSImage? {
-    guard let representation = NSBitmapImageRep(data: data) else { return nil }
+  private static func encode(_ image: CaptureImage) -> Task<Data, any Error> {
+    Task.detached(priority: .userInitiated) { try image.pngData() }
+  }
+
+  private func pixelSizedImage(from representation: NSBitmapImageRep) -> NSImage {
     let image = NSImage(
       size: NSSize(
         width: representation.pixelsWide,

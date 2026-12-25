@@ -66,6 +66,24 @@ private final class QRCodeURLOpenerSpy: ExternalURLOpening {
 }
 
 @MainActor
+private final class OutputSpy: EditorSessionDelegate {
+  private(set) var outputs: [EditorOutput] = []
+
+  func editorDidBeginSession() {}
+  func editorDidCancelSession() {}
+  func editorDidRequestCommit(_ output: EditorOutput) -> EditorCommitResult {
+    outputs.append(output)
+    return .accepted
+  }
+  func editorDidRequestPin(_ output: EditorOutput, frame: CGRect?) -> EditorCommitResult {
+    .accepted
+  }
+  func editorDidRequestWindow(pngData: Data, capturedAt: Date) -> EditorCommitResult {
+    .accepted
+  }
+}
+
+@MainActor
 final class EditorSessionCoreQRCodeTests: XCTestCase {
   override func setUp() async throws {
     AppLanguage.current = .chinese
@@ -194,6 +212,42 @@ final class EditorSessionCoreQRCodeTests: XCTestCase {
     XCTAssertEqual(status?.0, "无法打开链接。")
     XCTAssertEqual(status?.1, true)
     XCTAssertTrue(core.isPresenting)
+  }
+
+  /// A new capture opens before its PNG exists; finishing waits for it.
+  func testCaptureOpenedAsABitmapIsDelivered() async throws {
+    func capture(width: Int, height: Int) throws -> CaptureImage {
+      let png = try makeSolidPNG(width: width, height: height)
+      return try CaptureImage(
+        cgImage: XCTUnwrap(NSBitmapImageRep(data: png)?.cgImage), pointScale: 2)
+    }
+    for isCropped in [false, true] {
+      let core = EditorSessionCore(
+        canvas: EditorCanvasView(
+          frame: CGRect(x: 0, y: 0, width: 160, height: 160),
+          sourcePixelSize: CGSize(width: 40, height: 30),
+          styleStore: EditorToolStyleStore()
+        ))
+      let delegate = OutputSpy()
+      core.sessionDelegate = delegate
+      let date = Date(timeIntervalSince1970: 0)
+      try core.begin(
+        image: capture(width: 40, height: 30), capturedAt: date,
+        target: .newCapture(capturedAt: date))
+      if isCropped {
+        try core.replaceSource(image: capture(width: 20, height: 10), annotations: [])
+      }
+      core.confirm()
+      await waitUntil(timeout: .seconds(10)) { !delegate.outputs.isEmpty }
+
+      let output = try XCTUnwrap(delegate.outputs.first)
+      let bitmap = try XCTUnwrap(NSBitmapImageRep(data: output.pngData))
+      XCTAssertEqual(bitmap.pixelsWide, isCropped ? 20 : 40)
+      XCTAssertEqual(bitmap.pixelsHigh, isCropped ? 10 : 30)
+      let color = bitmap.colorAt(x: 5, y: 5)?.usingColorSpace(.sRGB)
+      XCTAssertEqual(try XCTUnwrap(color).redComponent, 1, accuracy: 0.02)
+      XCTAssertFalse(core.isPresenting)
+    }
   }
 
   private var successfulService: StubQRCodeService {

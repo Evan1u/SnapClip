@@ -21,8 +21,8 @@ final class HistoryStoreTests: XCTestCase {
     let older = store.insert(pngData: Data([1]))
     let newer = store.insert(pngData: Data([2]))
 
-    store.markRecognizing(id: older.id)
-    store.storeRecognizedText("hello", id: older.id)
+    store.markRecognizing(id: older.id, expectedImageRevision: 0)
+    store.storeRecognizedText("hello", id: older.id, expectedImageRevision: 0)
 
     XCTAssertEqual(store.items.map(\.id), [newer.id, older.id])
     XCTAssertEqual(store.item(id: older.id)?.recognizedText, "hello")

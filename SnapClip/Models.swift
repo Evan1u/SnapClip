@@ -67,25 +67,6 @@ final class HistoryStore: ObservableObject {
     items.first { $0.id == id }
   }
 
-  func markRecognizing(id: UUID) {
-    update(id: id) { item in
-      item.ocrState = .recognizing
-    }
-  }
-
-  func storeRecognizedText(_ text: String, id: UUID) {
-    update(id: id) { item in
-      item.recognizedText = text
-      item.ocrState = .completed
-    }
-  }
-
-  func markOCRFailed(_ message: String, id: UUID) {
-    update(id: id) { item in
-      item.ocrState = .failed(message)
-    }
-  }
-
   @discardableResult
   func commitEditorOutput(
     id: UUID,
@@ -171,13 +152,6 @@ final class HistoryStore: ObservableObject {
 
   func clear() {
     items.removeAll(keepingCapacity: false)
-  }
-
-  private func update(id: UUID, mutation: (inout ScreenshotItem) -> Void) {
-    guard let index = items.firstIndex(where: { $0.id == id }) else {
-      return
-    }
-    mutation(&items[index])
   }
 }
 
