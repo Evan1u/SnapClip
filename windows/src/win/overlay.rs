@@ -24,6 +24,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const MIN_SELECTION: f32 = 10.0;
 const CLICK: f32 = 6.0;
 const CARET_TIMER: usize = 1;
+/// Pixels across and down in the magnifier. Odd, so that one is in the middle.
+const LOUPE: (i32, i32) = (21, 15);
+/// Size of a magnified pixel, and of the text lines below.
+const LOUPE_CELL: f32 = 8.0;
+const LOUPE_TEXT: f32 = 44.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Origin {
@@ -56,7 +61,9 @@ impl Drop for Screen {
 }
 
 enum Phase {
-    Select { window_mode: bool, drag: Option<(usize, P, P)>, hover: Option<(usize, R)> },
+    /// All in pixels of the screen with that number: the drag in progress, what
+    /// a click would take, and the mouse.
+    Select { drag: Option<(usize, P, P)>, hover: Option<(usize, R)>, at: Option<(usize, P)> },
     Edit(Box<Edit>),
 }
 
@@ -130,6 +137,10 @@ struct Edit {
     code: Option<usize>,
 }
 
+fn is_click(a: P, b: P, scale: f32) -> bool {
+    (a.x - b.x).abs() <= CLICK * scale && (a.y - b.y).abs() <= CLICK * scale
+}
+
 fn pt(l: LPARAM) -> P {
     p((l.0 as i16) as f32, ((l.0 >> 16) as i16) as f32)
 }
@@ -167,7 +178,7 @@ impl Session {
         Some(Session {
             screens,
             windows,
-            phase: Phase::Select { window_mode: false, drag: None, hover: None },
+            phase: Phase::Select { drag: None, hover: None, at: None },
             stamp: sys::now(),
         })
     }
@@ -178,6 +189,12 @@ impl Session {
             let i = s.screens.iter().position(|m| m.mon.primary).unwrap_or(0);
             let f = &s.screens[i].frame;
             s.begin_edit(cx, i, r(0.0, 0.0, f.w as f32, f.h as f32));
+        } else {
+            let mut c = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut c) };
+            let i = s.screen_under_cursor();
+            let m = s.screens[i].mon.rect;
+            s.point_at(i, p((c.x - m.left) as f32, (c.y - m.top) as f32));
         }
         s.present(cx);
         Some(s)
@@ -390,49 +407,52 @@ impl Session {
     fn handle_select(&mut self, cx: &mut Ctx, i: usize, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let hwnd = self.screens[i].hwnd;
         let k = self.screens[i].mon.scale;
-        let Phase::Select { window_mode, drag, hover } = &mut self.phase else { return None };
+        let Phase::Select { drag, hover, .. } = &mut self.phase else { return None };
         match msg {
-            WM_SETCURSOR => set_cursor(Some(if *window_mode { IDC_HAND } else { IDC_CROSS })),
+            WM_SETCURSOR => set_cursor(Some(IDC_CROSS)),
             WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => cx.cmds.push(Cmd::EndSession),
-            WM_KEYDOWN if w.0 == VK_SPACE.0 as usize => {
-                if drag.is_none() {
-                    *window_mode = !*window_mode;
-                    *hover = None;
-                    let on = *window_mode;
-                    if on {
-                        self.hover_window();
-                    }
-                    set_cursor(Some(if on { IDC_HAND } else { IDC_CROSS }));
-                    self.redraw();
+            // Pixel by pixel, also while dragging. Windows reports the move.
+            WM_KEYDOWN => {
+                let step = if key_down(VK_SHIFT) { 10 } else { 1 };
+                let (dx, dy) = match VIRTUAL_KEY(w.0 as u16) {
+                    VK_LEFT => (-step, 0),
+                    VK_RIGHT => (step, 0),
+                    VK_UP => (0, -step),
+                    VK_DOWN => (0, step),
+                    _ => return None,
+                };
+                let mut c = POINT::default();
+                unsafe {
+                    let _ = GetCursorPos(&mut c);
+                    let _ = SetCursorPos(c.x + dx, c.y + dy);
                 }
             }
             WM_RBUTTONUP => cx.cmds.push(Cmd::EndSession),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 *drag = Some((i, pt(l), pt(l)));
                 unsafe { SetCapture(hwnd) };
+                self.point_at(i, pt(l));
             }
             WM_MOUSEMOVE => {
                 if let Some((_, _, cur)) = drag {
                     *cur = pt(l);
-                    invalidate(hwnd);
-                } else if *window_mode {
-                    self.hover_window();
                 }
+                self.point_at(i, pt(l));
             }
             WM_LBUTTONUP => {
                 unsafe {
                     let _ = ReleaseCapture();
                 }
                 let (_, a, b) = drag.take()?;
-                let click = (a.x - b.x).abs() <= CLICK * k && (a.y - b.y).abs() <= CLICK * k;
-                let sel = if click && *window_mode {
+                let click = is_click(a, b, k);
+                let sel = if click {
                     hover.filter(|h| h.0 == i).map(|h| h.1)
                 } else {
                     let f = &self.screens[i].frame;
-                    R::from_points(a, b).intersect(r(0.0, 0.0, f.w as f32, f.h as f32))
+                    R::spanning(a, b).intersect(r(0.0, 0.0, f.w as f32, f.h as f32))
                 };
                 match sel {
-                    Some(s) if !click && s.w >= MIN_SELECTION * k && s.h >= MIN_SELECTION * k || click && sel.is_some() => {
+                    Some(s) if click || s.w >= MIN_SELECTION * k && s.h >= MIN_SELECTION * k => {
                         self.begin_edit(cx, i, s);
                         set_cursor(Some(IDC_ARROW));
                     }
@@ -444,26 +464,22 @@ impl Session {
         Some(LRESULT(0))
     }
 
-    /// Highlights the frontmost window under the cursor, clipped to the screen.
-    fn hover_window(&mut self) {
-        let mut c = POINT::default();
-        let _ = unsafe { GetCursorPos(&mut c) };
-        let q = p(c.x as f32, c.y as f32);
-        let i = self.screen_under_cursor();
+    /// Follows the mouse with the magnifier, and marks the frontmost window
+    /// there, clipped to the screen. The bare desktop counts as one window.
+    fn point_at(&mut self, i: usize, q: P) {
         let m = sys::rect_of(self.screens[i].mon.rect);
-        let found = self
-            .windows
-            .iter()
-            .map(|w| sys::rect_of(*w))
-            .find(|w| w.contains(q))
-            .and_then(|w| w.intersect(m))
-            .map(|w| (i, w.offset(-m.x, -m.y)));
-        if let Phase::Select { hover, .. } = &mut self.phase {
-            if *hover != found {
-                *hover = found;
-                self.redraw();
-            }
+        let Phase::Select { drag, hover, at } = &mut self.phase else { return };
+        let before = at.replace((i, q));
+        // A drag keeps what was under its start, in case it ends as a click.
+        if drag.is_none_or(|(_, a, b)| a == b) {
+            let g = q.offset(m.x, m.y);
+            let window = self.windows.iter().map(|w| sys::rect_of(*w)).find(|w| w.contains(g));
+            *hover = window.unwrap_or(m).intersect(m).map(|w| (i, w.offset(-m.x, -m.y)));
         }
+        if let Some((old, _)) = before.filter(|b| b.0 != i) {
+            invalidate(self.screens[old].hwnd);
+        }
+        invalidate(self.screens[i].hwnd);
     }
 
     fn handle_edit(&mut self, cx: &mut Ctx, i: usize, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
@@ -590,13 +606,19 @@ impl Session {
         d.transform(scale_offset(1.0, 0.0, 0.0));
         d.tiles(&t.frame, screen, screen);
         match &mut self.phase {
-            Phase::Select { drag, hover, .. } => {
+            Phase::Select { drag, hover, at } => {
                 d.rect(screen, 0, 0.28);
-                let dragged = drag.filter(|(m, a, b)| *m == i && a != b).map(|(_, a, b)| R::from_points(a, b));
+                let dragged = drag.filter(|(m, a, b)| *m == i && !is_click(*a, *b, k)).map(|(_, a, b)| R::spanning(a, b));
                 let show = dragged.or(hover.filter(|h| h.0 == i).map(|h| h.1)).and_then(|b| b.intersect(screen));
                 if let Some(b) = show {
                     d.clip(b, || d.tiles(&t.frame, screen, screen));
-                    d.dashed(b, ACCENT, 0.9, (1.5 * k).round());
+                    if dragged.is_some() {
+                        d.dashed(b, ACCENT, 0.9, (1.5 * k).round());
+                    } else {
+                        // Inside, to be seen around maximized windows too.
+                        let line = (2.0 * k).round();
+                        d.frame(b.inset(line / 2.0), ACCENT, 1.0, line);
+                    }
                     let label = format!("{} × {}", b.w.round(), b.h.round());
                     let ty = ty(12.0 * k);
                     let (tw, th) = cx.gfx.measure(&label, ty, 1e4);
@@ -604,12 +626,63 @@ impl Session {
                     d.round(bg, 4.0 * k, 0, 0.62);
                     d.text(&label, bg, ty.center(), WHITE, 1.0);
                 }
+                if let Some((_, q)) = at.filter(|a| a.0 == i) {
+                    paint_loupe(&d, &sc.frame, q, screen, k);
+                }
             }
             Phase::Edit(e) if e.screen == i => e.paint(cx, &d, t, screen, k),
             Phase::Edit(_) => d.rect(screen, 0, 0.45),
         }
         unsafe { rt.EndDraw(None, None) }
     }
+}
+
+/// Magnified pixels around the mouse, with the position and color of the one in
+/// the middle.
+fn paint_loupe(d: &Painter, img: &Image, mouse: P, screen: R, k: f32) {
+    let last = p(screen.w - 1.0, screen.h - 1.0);
+    let mouse = p(mouse.x.clamp(0.0, last.x), mouse.y.clamp(0.0, last.y));
+    // Whole pixels, or the grid would blur.
+    let cell = (LOUPE_CELL * k).round();
+    let (cols, rows) = LOUPE;
+    let (w, h, text) = (cols as f32 * cell, rows as f32 * cell, (LOUPE_TEXT * k).round());
+    let line = k.round().max(1.0);
+    let b = layout::loupe(mouse, screen, w + 2.0 * line, h + text + 2.0 * line, (20.0 * k).round());
+    let b = r(b.x.round(), b.y.round(), b.w, b.h);
+    d.shadow(b, 0.0, 0.3);
+    d.rect(b, 0x1E1E1D, 1.0);
+    let view = r(b.x + line, b.y + line, w, h);
+    let (mx, my) = (mouse.x as i32, mouse.y as i32);
+    for row in 0..rows {
+        for col in 0..cols {
+            let (x, y) = (mx + col - cols / 2, my + row - rows / 2);
+            // Beyond the edge of the screen it stays dark.
+            if (0..img.w as i32).contains(&x) && (0..img.h as i32).contains(&y) {
+                let [blue, green, red, _] = img.pixel(x as u32, y as u32);
+                let at = r(view.x + col as f32 * cell, view.y + row as f32 * cell, cell, cell);
+                d.rect(at, u32::from_be_bytes([0, red, green, blue]), 1.0);
+            }
+        }
+    }
+    let mid = r(view.x + (cols / 2) as f32 * cell, view.y + (rows / 2) as f32 * cell, cell, cell);
+    d.rect(r(view.x, mid.y, mid.x - view.x, cell), ACCENT, 0.35);
+    d.rect(r(mid.right(), mid.y, view.right() - mid.right(), cell), ACCENT, 0.35);
+    d.rect(r(mid.x, view.y, cell, mid.y - view.y), ACCENT, 0.35);
+    d.rect(r(mid.x, mid.bottom(), cell, view.bottom() - mid.bottom()), ACCENT, 0.35);
+    d.frame(mid.inset(-line / 2.0), 0, 1.0, line);
+    d.frame(mid.inset(-line * 1.5), WHITE, 1.0, line);
+    d.frame(b.inset(line / 2.0), WHITE, 0.5, line);
+
+    let [blue, green, red, _] = img.pixel(mx as u32, my as u32);
+    let color = u32::from_be_bytes([0, red, green, blue]);
+    let row = |i: f32| r(view.x + 8.0 * k, view.bottom() + (4.0 + i * 18.0) * k, w - 16.0 * k, 18.0 * k);
+    let t = ty(12.0 * k);
+    d.text(&format!("X {mx}   Y {my}"), row(0.0), t, WHITE, 0.92);
+    let swatch = r(row(1.0).x, row(1.0).y + 4.0 * k, 10.0 * k, 10.0 * k);
+    d.rect(swatch, color, 1.0);
+    d.frame(swatch, WHITE, 0.6, line);
+    let value = R::from_edges(swatch.right() + 6.0 * k, row(1.0).y, view.right(), row(1.0).bottom());
+    d.text(&format!("#{color:06X}   {red}, {green}, {blue}"), value, t, WHITE, 0.92);
 }
 
 fn composition(hwnd: HWND) -> String {

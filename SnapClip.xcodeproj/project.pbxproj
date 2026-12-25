@@ -43,6 +43,7 @@
 		C10000000000000000000105 /* EditorSessionCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000005 /* EditorSessionCore.swift */; };
 		C10000000000000000000106 /* WindowHitTester.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000006 /* WindowHitTester.swift */; };
 		C10000000000000000000107 /* CaptureOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000007 /* CaptureOverlayView.swift */; };
+		C10000000000000000000199 /* CaptureLoupe.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000099 /* CaptureLoupe.swift */; };
 		C10000000000000000000108 /* InPlaceEditorOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000008 /* InPlaceEditorOverlayView.swift */; };
 		C10000000000000000000109 /* CaptureSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000009 /* CaptureSessionController.swift */; };
 		C1000000000000000000010A /* CropResizeOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000A /* CropResizeOverlayView.swift */; };
@@ -114,6 +115,7 @@
 		C10000000000000000000005 /* EditorSessionCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorSessionCore.swift; sourceTree = "<group>"; };
 		C10000000000000000000006 /* WindowHitTester.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowHitTester.swift; sourceTree = "<group>"; };
 		C10000000000000000000007 /* CaptureOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureOverlayView.swift; sourceTree = "<group>"; };
+		C10000000000000000000099 /* CaptureLoupe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureLoupe.swift; sourceTree = "<group>"; };
 		C10000000000000000000008 /* InPlaceEditorOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InPlaceEditorOverlayView.swift; sourceTree = "<group>"; };
 		C10000000000000000000009 /* CaptureSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSessionController.swift; sourceTree = "<group>"; };
 		C1000000000000000000000A /* CropResizeOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CropResizeOverlayView.swift; sourceTree = "<group>"; };
@@ -200,6 +202,7 @@
 				C10000000000000000000005 /* EditorSessionCore.swift */,
 				C10000000000000000000006 /* WindowHitTester.swift */,
 				C10000000000000000000007 /* CaptureOverlayView.swift */,
+				C10000000000000000000099 /* CaptureLoupe.swift */,
 				C10000000000000000000008 /* InPlaceEditorOverlayView.swift */,
 				C10000000000000000000009 /* CaptureSessionController.swift */,
 				C1000000000000000000000A /* CropResizeOverlayView.swift */,
@@ -386,6 +389,7 @@
 				C10000000000000000000105 /* EditorSessionCore.swift in Sources */,
 				C10000000000000000000106 /* WindowHitTester.swift in Sources */,
 				C10000000000000000000107 /* CaptureOverlayView.swift in Sources */,
+				C10000000000000000000199 /* CaptureLoupe.swift in Sources */,
 				C10000000000000000000108 /* InPlaceEditorOverlayView.swift in Sources */,
 				C10000000000000000000109 /* CaptureSessionController.swift in Sources */,
 				C1000000000000000000010A /* CropResizeOverlayView.swift in Sources */,

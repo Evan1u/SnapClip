@@ -13,6 +13,7 @@ use crate::core::lang::Text;
 use crate::core::layout;
 use crate::core::stitch::{Step, Stitcher};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -51,6 +52,8 @@ pub struct Long {
     frame: HWND,
     view: View,
     stitch: Stitcher,
+    /// The latest capture.
+    seen: Image,
     pub stamp: Stamp,
     /// Shown above the preview while there is something to say.
     msg: Option<(Text, bool)>,
@@ -109,7 +112,7 @@ impl Long {
             return None;
         };
         let mut long = Long {
-            area, k, height: b.h / k, hangs: b.y >= area.bottom as f32, frame, view: View::new(bar), stitch, stamp, msg: HINT,
+            area, k, height: b.h / k, hangs: b.y >= area.bottom as f32, frame, view: View::new(bar), stitch, seen: first, stamp, msg: HINT,
             preview: Image::new(1, 1), keys_only: false, auto: None, full: false,
         };
         long.update_preview();
@@ -134,7 +137,7 @@ impl Long {
     /// Takes in what is on screen now, removes the windows, returns the picture.
     pub fn finish(mut self) -> (Image, Stamp) {
         if !self.full {
-            if let Some(img) = sys::capture(self.area) {
+            if let Some(img) = self.look() {
                 self.stitch.push(&img);
             }
         }
@@ -151,11 +154,32 @@ impl Long {
         self.preview = self.stitch.slice(start, (start + rows).min(self.stitch.rows())).thumbnail(w as u32, h as u32);
     }
 
+    /// Captures the area. A window in the middle of repainting shows new content
+    /// above old, which would be joined in the wrong place. So once something
+    /// changes, wait for the next screen refresh until it holds still, but not
+    /// for long: smooth scrolling and videos never do.
+    fn look(&mut self) -> Option<Image> {
+        let mut img = sys::capture(self.area)?;
+        if img != self.seen {
+            for _ in 0..3 {
+                let _ = unsafe { DwmFlush() };
+                let next = sys::capture(self.area)?;
+                let still = next == img;
+                img = next;
+                if still {
+                    break;
+                }
+            }
+            self.seen = img.clone();
+        }
+        Some(img)
+    }
+
     fn tick(&mut self, cx: &Ctx) {
         if self.full {
             return;
         }
-        let Some(img) = sys::capture(self.area) else { return };
+        let Some(img) = self.look() else { return };
         let step = self.stitch.push(&img);
         let old = self.msg;
         match step {

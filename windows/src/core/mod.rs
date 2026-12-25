@@ -1,5 +1,6 @@
 //! Platform-independent logic. Everything in here is unit tested on any OS.
 pub mod editor;
+pub mod game;
 pub mod geom;
 pub mod history;
 pub mod hotkey;

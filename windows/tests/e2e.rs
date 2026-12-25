@@ -25,6 +25,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::ProcessStatus::*;
+use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -80,7 +81,15 @@ unsafe extern "system" fn page_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 let _ = GetClientRect(h, &mut rc);
                 PICTURE.with(|p| {
                     if let Some(img) = &*p.borrow() {
-                        for (y0, y1, from) in [(0, HEADER, 0), (HEADER, rc.bottom, SCROLL.get() + HEADER)] {
+                        // Slowly, in two halves: captures must not use a page
+                        // that is only partly up to date.
+                        let half = rc.bottom * 2 / 3;
+                        let body = |y0, y1| (y0, y1, SCROLL.get() + y0);
+                        for (y0, y1, from) in [(0, HEADER, 0), body(HEADER, half), body(half, rc.bottom)] {
+                            if y0 == half {
+                                let _ = GdiFlush();
+                                std::thread::sleep(Duration::from_millis(12));
+                            }
                             let part = img.crop(0, from as u32, img.w, (y1 - y0) as u32);
                             let dib = sys::to_dib(&part);
                             SetDIBitsToDevice(
@@ -199,6 +208,11 @@ fn drag(a: P, b: P) {
     pump(100);
 }
 
+/// Drags over exactly these pixels. The last one belongs to the selection.
+fn select(b: R) {
+    drag(p(b.x, b.y), p(b.right() - 1.0, b.bottom() - 1.0));
+}
+
 fn overlay() -> Option<(HWND, RECT)> {
     let h = unsafe { FindWindowW(OVERLAY, None) }.ok()?;
     let mut rc = RECT::default();
@@ -315,6 +329,42 @@ fn stage_picture(g: &Gfx, w: u32, h: u32) -> Image {
     g.export(&img, r(0.0, 0.0, w as f32, h as f32), &notes).unwrap()
 }
 
+/// Not a test: a copy of this executable runs it to play a full-screen program.
+#[test]
+#[ignore = "helper of whole_workflow"]
+fn fullscreen_program() {
+    if std::env::var_os("SNAPCLIP_FULLSCREEN").is_none() {
+        return;
+    }
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let inst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+        let wc = WNDCLASSW { lpfnWndProc: Some(stage_proc), hInstance: inst, lpszClassName: w!("Fullscreen"), ..Default::default() };
+        RegisterClassW(&wc);
+        let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0), w!("Fullscreen"), w!("Fullscreen"), WS_POPUP | WS_VISIBLE, 0, 0, w, h, None, None, Some(inst), None,
+        )
+        .unwrap();
+        // Windows only lets the program with the latest input come to the front.
+        send(INPUT { r#type: INPUT_MOUSE, ..Default::default() });
+        let _ = SetForegroundWindow(hwnd);
+    }
+    pump(60_000);
+}
+
+/// Runs the helper as `folder\\program.exe` and waits until it is in front.
+fn fullscreen(folder: &std::path::Path) -> App {
+    std::fs::create_dir_all(folder).unwrap();
+    let exe = folder.join("program.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    let child = Command::new(exe).args(["--ignored", "--exact", "fullscreen_program"]).env("SNAPCLIP_FULLSCREEN", "1").spawn().unwrap();
+    wait("full-screen program", || unsafe {
+        FindWindowW(w!("Fullscreen"), None).is_ok_and(|h| h == GetForegroundWindow())
+    });
+    App(child)
+}
+
 #[test]
 #[ignore = "takes over mouse, keyboard and clipboard"]
 fn whole_workflow() {
@@ -353,6 +403,7 @@ fn whole_workflow() {
     println!("idle before use: {}", memory(&app.0));
 
     // 1. Select a region.
+    let live = sys::capture(shots.1).unwrap();
     let t = Instant::now();
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("selection overlay", || overlay().is_some());
@@ -363,9 +414,17 @@ fn whole_workflow() {
     hover(p(sel.x, sel.y));
     mouse(MOUSEEVENTF_LEFTDOWN, p(sel.x, sel.y));
     mouse(MOUSE_EVENT_FLAGS(0), p(400.0, 300.0));
-    mouse(MOUSE_EVENT_FLAGS(0), p(sel.right(), sel.bottom()));
-    shots.take("02-selecting");
-    mouse(MOUSEEVENTF_LEFTUP, p(sel.right(), sel.bottom()));
+    mouse(MOUSE_EVENT_FLAGS(0), p(sel.right() - 1.0, sel.bottom() - 1.0));
+    // Between the edges of the window and of the selection.
+    let t = Instant::now();
+    wait("the drag to be shown", || sys::capture(shots.1).unwrap().pixel(75, 65) != live.pixel(75, 65));
+    println!("drag shown after {} ms", t.elapsed().as_millis());
+    let dragging = shots.take("02-selecting");
+    assert_eq!(dragging.pixel(200, 400), live.pixel(200, 400), "the selection is not darkened");
+    // The magnifier shows the last selected pixel.
+    let (x, y) = (sel.right() as u32 - 1, sel.bottom() as u32 - 1);
+    assert_eq!(dragging.pixel(x + 21 + 84, y + 21 + 60), live.pixel(x, y), "magnified pixel");
+    mouse(MOUSEEVENTF_LEFTUP, p(sel.right() - 1.0, sel.bottom() - 1.0));
     let bar = layout::toolbar(sel, screen, 758.0, 52.0);
     hover(tool(bar, 7));
     shots.take("03-editor");
@@ -422,16 +481,34 @@ fn whole_workflow() {
     assert_eq!(at(200.0, 330.0), [0x48, 0x65, 0xE9, 255]);
     std::fs::write(shots.0.join("10-result.png"), out.to_png().unwrap()).unwrap();
 
-    // 7. Window mode.
+    // 7. The window under the mouse is marked right away, and a click takes it.
+    hover(p(480.0, 300.0));
+    let live = sys::capture(shots.1).unwrap();
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
-    pump(300);
-    chord(&[VK_SPACE]);
-    hover(p(480.0, 300.0));
-    shots.take("11-window-mode");
+    let outline = |i: &Image| i.pixel(sx as u32, 300) == [0x48, 0x65, 0xE9, 255];
+    wait("outline of the window", || outline(&sys::capture(shots.1).unwrap()));
+    let marked = shots.take("11-window");
+    assert_eq!(marked.pixel(200, 400), live.pixel(200, 400), "the window is not darkened");
+    // The magnifier: 21 x 15 pixels, 8 times as large, 20 away from the mouse.
+    let mid = |img: &Image| img.pixel(480 + 21 + 10 * 8 + 4, 300 + 21 + 7 * 8 + 4);
+    assert_eq!(mid(&marked), live.pixel(480, 300), "magnified pixel");
+    let corner = marked.pixel(480 + 21 + 4, 300 + 21 + 4);
+    assert_eq!(corner, live.pixel(470, 293), "first magnified pixel");
+    // Arrow keys move by one pixel, with Shift by ten.
+    chord(&[VK_RIGHT]);
+    chord(&[VK_SHIFT, VK_DOWN]);
+    let mut c = POINT::default();
+    unsafe { GetCursorPos(&mut c).unwrap() };
+    assert_eq!((c.x, c.y), (481, 310));
+    // At the lower right corner the magnifier moves to the other side.
+    hover(p(screen.w - 2.0, screen.h - 2.0));
+    shots.take("11-magnifier-corner");
     click(p(480.0, 300.0));
     chord(&[VK_RETURN]);
     wait("window shot", || clipboard_image().is_some_and(|i| (i.w, i.h) == (sw, sh)));
+    let shot = clipboard_image().unwrap();
+    assert!(shot == live.crop(sx as u32, sy as u32, sw, sh), "window shot differs from the window");
 
     // 8. Full screen, then cancel.
     chord(&[VK_MENU, VK_SHIFT, VK_A]);
@@ -528,7 +605,7 @@ fn whole_workflow() {
     let begin = || {
         chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
         wait("overlay", || overlay().is_some());
-        drag(p(sel.x, sel.y), p(sel.right(), sel.bottom()));
+        select(sel);
         chord(&[VK_L]);
         wait("long bar", || overlay().is_some_and(|o| sys::rect_of(o.1) != screen));
         pump(300);
@@ -590,8 +667,8 @@ fn whole_workflow() {
     // Full width: the preview moves above or below the area.
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
-    let band = r(0.0, 50.0, screen.w - 1.0, 420.0);
-    drag(p(band.x, band.y), p(band.right(), band.bottom()));
+    let band = r(0.0, 50.0, screen.w, 420.0);
+    select(band);
     chord(&[VK_L]);
     let t = Instant::now();
     wait("long preview", || overlay().is_some_and(|o| sys::rect_of(o.1) != screen));
@@ -607,7 +684,7 @@ fn whole_workflow() {
     // hide windows from captures, so there it stays away like on old Windows.
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
-    drag(p(0.0, 0.0), p(screen.w - 1.0, screen.h - 1.0));
+    select(screen);
     chord(&[VK_L]);
     wait("editor to close", || overlay().is_none_or(|o| sys::rect_of(o.1) != screen));
     pump(3000);
@@ -629,7 +706,7 @@ fn whole_workflow() {
     // 12. Pin a region: same place, same pixels, clipboard untouched.
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
-    drag(p(100.0, 100.0), p(400.0, 300.0));
+    select(r(100.0, 100.0, 300.0, 200.0));
     chord(&[VK_P]);
     wait("pin", || pin().is_some());
     let shown = sys::capture(RECT { left: 100, top: 100, right: 400, bottom: 300 }).unwrap();
@@ -680,7 +757,7 @@ fn whole_workflow() {
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
     pump(300);
-    drag(p(100.0, 100.0), p(400.0, 300.0));
+    select(r(100.0, 100.0, 300.0, 200.0));
     chord(&[VK_P]);
     wait("pin", || pin().is_some());
     pump(300);
@@ -705,6 +782,10 @@ fn whole_workflow() {
     shots.take("16-settings-recording");
     chord(&[VK_CONTROL, VK_SHIFT, VK_8]);
     shots.take("17-settings-shortcuts");
+    for on in [false, true] {
+        click(at(640.0, 303.0));
+        assert_eq!(sys::Settings::load().0.pause_in_games, on);
+    }
     click(at(80.0, 137.0));
     shots.take("18-settings-general");
     click(at(80.0, 175.0));
@@ -734,6 +815,53 @@ fn whole_workflow() {
     pump(300);
     chord(&[VK_ESCAPE]);
     wait("cancel", || overlay().is_none());
+
+    // Shortcuts pause for full-screen games, not for other full-screen programs.
+    let own = |on: bool| unsafe {
+        let ok = RegisterHotKey(None, 1, MOD_CONTROL | MOD_SHIFT, VK_A.0 as u32).is_ok();
+        if ok {
+            let _ = UnregisterHotKey(None, 1);
+        }
+        ok == on
+    };
+    let base = std::env::temp_dir().join("snapclip-e2e");
+    let (plain, steam) = (base.join("Player"), base.join("steamapps\\common\\Game"));
+    let entry = w!("System\\GameConfigStore\\Children\\snapclip-e2e");
+    for (folder, listed, game) in [(&plain, false, false), (&plain, true, true), (&steam, false, true)] {
+        if listed {
+            let path = sys::wide(folder.join("program.exe").to_str().unwrap());
+            let r = unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER, entry, w!("MatchedExeFullPath"), REG_SZ.0, Some(path.as_ptr() as *const _), path.len() as u32 * 2,
+                )
+            };
+            assert!(r.is_ok());
+        }
+        let program = fullscreen(folder);
+        if game {
+            wait("shortcut to be released", || own(true));
+        } else {
+            pump(6000);
+            assert!(own(false), "still registered");
+        }
+        chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+        pump(1500);
+        assert_eq!(overlay().is_some(), !game, "{folder:?} listed: {listed}");
+        if !game {
+            chord(&[VK_ESCAPE]);
+            wait("cancel", || overlay().is_none());
+        }
+        drop(program);
+        let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, entry) };
+        // Trying to register it here could get in the way of the app.
+        pump(6000);
+        chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+        wait("shortcut after the program", || overlay().is_some());
+        pump(300);
+        chord(&[VK_ESCAPE]);
+        wait("cancel", || overlay().is_none());
+    }
+    let _ = std::fs::remove_dir_all(&base);
     pump(1000);
     println!("idle after use: {}", memory(&app.0));
     let before = cpu(&app.0);

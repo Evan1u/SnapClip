@@ -238,13 +238,6 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       view.onDecision = { [weak self] decision in
         self?.finishSelection(decision)
       }
-      view.onRequestToggleMode = { [weak view, weak self] in
-        guard let self, let view else { return }
-        let next: CaptureSelectionMode = view.currentMode() == .region ? .window : .region
-        for panelView in self.panelViews {
-          panelView.setMode(next)
-        }
-      }
       view.onRequestCancel = { [weak self] reason in
         self?.finishSelection(.cancelled(reason))
       }
@@ -266,6 +259,8 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       let panel = panels[anchorIndex]
       panel.makeKeyAndOrderFront(nil)
       panel.makeFirstResponder(panel.contentView)
+      panelViews[anchorIndex].trackMouse(
+        at: CGPoint(x: mouse.x - panel.frame.minX, y: mouse.y - panel.frame.minY))
     }
   }
 
@@ -326,13 +321,6 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       switch self.phase {
       case .selecting:
         switch event.keyCode {
-        case 49:
-          let next: CaptureSelectionMode =
-            self.panelViews.first?.currentMode() == .window ? .region : .window
-          for view in self.panelViews {
-            view.setMode(next)
-          }
-          return nil
         case 53:
           self.finishSelection(.cancelled(.escape))
           return nil

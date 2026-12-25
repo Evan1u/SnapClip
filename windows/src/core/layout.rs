@@ -51,6 +51,14 @@ pub fn beside(area: R, screen: R, w: f32, h: f32, min_h: f32, gap: f32) -> (R, b
     (r(b.x.round(), b.y.round(), b.w.floor(), b.h.floor()), inside)
 }
 
+/// The magnifier: below and right of the mouse, or on the other side where the
+/// screen ends.
+pub fn loupe(mouse: P, screen: R, w: f32, h: f32, gap: f32) -> R {
+    let place = |at: f32, size: f32, end: f32| if at + gap + size <= end { at + gap } else { at - gap - size };
+    let area = screen.inset(4.0);
+    r(place(mouse.x, w, area.right()), place(mouse.y, h, area.bottom()), w, h).shifted_into(area)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +83,19 @@ mod tests {
         assert_eq!(at(r(0.0, 300.0, 1920.0, 700.0)), (r(1720.0, 0.0, 200.0, 290.0), false));
         assert_eq!(at(r(0.0, 100.0, 1920.0, 300.0)), (r(1720.0, 410.0, 200.0, 400.0), false));
         assert_eq!(at(S), (r(1710.0, 680.0, 200.0, 400.0), true));
+    }
+
+    #[test]
+    fn loupe_never_covers_the_mouse() {
+        assert_eq!(loupe(p(100.0, 100.0), S, 170.0, 160.0, 20.0), r(120.0, 120.0, 170.0, 160.0));
+        assert_eq!(loupe(p(1900.0, 1000.0), S, 170.0, 160.0, 20.0), r(1710.0, 820.0, 170.0, 160.0));
+        for x in 0..192 {
+            for y in 0..108 {
+                let q = p(x as f32 * 10.0, y as f32 * 10.0);
+                let b = loupe(q, S, 170.0, 160.0, 20.0);
+                assert!(S.contains_rect(b) && !b.contains(q), "{q:?} {b:?}");
+            }
+        }
     }
 
     #[test]
