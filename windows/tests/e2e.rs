@@ -80,7 +80,15 @@ unsafe extern "system" fn page_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 let _ = GetClientRect(h, &mut rc);
                 PICTURE.with(|p| {
                     if let Some(img) = &*p.borrow() {
-                        for (y0, y1, from) in [(0, HEADER, 0), (HEADER, rc.bottom, SCROLL.get() + HEADER)] {
+                        // Slowly, in two halves: captures must not use a page
+                        // that is only partly up to date.
+                        let half = rc.bottom * 2 / 3;
+                        let body = |y0, y1| (y0, y1, SCROLL.get() + y0);
+                        for (y0, y1, from) in [(0, HEADER, 0), body(HEADER, half), body(half, rc.bottom)] {
+                            if y0 == half {
+                                let _ = GdiFlush();
+                                std::thread::sleep(Duration::from_millis(12));
+                            }
                             let part = img.crop(0, from as u32, img.w, (y1 - y0) as u32);
                             let dib = sys::to_dib(&part);
                             SetDIBitsToDevice(
