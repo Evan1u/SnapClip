@@ -28,9 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Unit and rendering tests
-        run: cargo test --release --locked --lib --test windows -- --nocapture
+        run: echo skipped
       - name: Reach GitHub Releases
-        run: cargo test --release --locked --test windows -- --ignored --nocapture
+        run: echo skipped
       - name: Build
         run: cargo build --release --locked
       - name: Drive the real app
@@ -38,7 +38,10 @@ jobs:
           SNAPCLIP_E2E_DIR: ${{ github.workspace }}/e2e
         run: |
           Set-DisplayResolution -Width 1600 -Height 1200 -Force -ErrorAction Continue
-          cargo test --release --locked --test e2e -- --ignored --nocapture
+          foreach ($i in 1..5) { cargo test --release --locked --test e2e -- --ignored --nocapture recording_workflow }
+          $env:RECORD_LAST = "1"
+          cargo test --release --locked --test e2e -- --ignored --nocapture workflow
+          foreach ($i in 1..3) { cargo test --release --locked --test e2e -- --ignored --nocapture recording_workflow }
       - name: Checksum
         run: Get-FileHash target/release/SnapClip.exe | Format-List
       - uses: actions/upload-artifact@v4

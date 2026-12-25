@@ -413,6 +413,9 @@ fn recordings() -> Vec<PathBuf> {
 #[test]
 #[ignore = "takes over mouse, keyboard and clipboard"]
 fn recording_workflow() {
+    if std::env::var("RECORD_LAST").is_ok() {
+        std::thread::sleep(Duration::from_secs(3));
+    }
     let (_turn, _, shots) = prepare();
     // Chinese characters are as wide as high, so the buttons can be found.
     sys::Settings { lang: Lang::Chinese, ..Default::default() }.save();
@@ -499,6 +502,22 @@ fn recording_workflow() {
     click(button(2.0));
     pump(400);
     click(button(0.0));
+    let started = Instant::now();
+    while saved(&old).is_none() {
+        if started.elapsed() > Duration::from_secs(8) {
+            let mut at = POINT::default();
+            let mut name = [0u16; 64];
+            let n = unsafe {
+                let _ = GetCursorPos(&mut at);
+                GetClassNameW(WindowFromPoint(at), &mut name)
+            };
+            let left: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|f| f.path())
+                .filter(|f| f.to_string_lossy().contains("SnapClip-")).collect();
+            println!("DEBUG bar {:?} stop {stop} cursor {at:?} over {} temporary {left:?}", control_bar(), String::from_utf16_lossy(&name[..n as usize]));
+            break;
+        }
+        pump(30);
+    }
     wait("the file", || saved(&old).is_some());
     pump(300);
     shots.take("49-recording-saved");
