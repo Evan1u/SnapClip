@@ -8,20 +8,15 @@ final class CaptureOverlayView: NSView {
   let displaySnapshot: FrozenDisplaySnapshot
 
   var onDecision: ((CaptureSelectionDecision) -> Void)?
-  var onRequestToggleMode: (() -> Void)?
   var onRequestCancel: ((UserCancelReason) -> Void)?
 
-  private var mode: CaptureSelectionMode = .region {
-    didSet {
-      window?.invalidateCursorRects(for: self)
-      needsDisplay = true
-    }
-  }
-
   private var drag: CaptureDragState?
+  /// What a click would take: the window under the mouse, or without one the
+  /// whole display.
   private var hoverWindow: WindowHitTestResult?
   private var highlightRect: CGRect?
-  private var lastMousePoint: CGPoint = .zero
+  /// Nil while the mouse is on another display.
+  private var mousePoint: CGPoint?
   private var trackingAreaReference: NSTrackingArea?
   private var isInteractionPaused = false
 
@@ -35,22 +30,9 @@ final class CaptureOverlayView: NSView {
     fatalError("init(coder:) is not supported")
   }
 
-  func setMode(_ newMode: CaptureSelectionMode) {
-    guard mode != newMode else { return }
-    mode = newMode
-    if newMode == .region {
-      hoverWindow = nil
-      highlightRect = nil
-    }
-    needsDisplay = true
-  }
-
-  func currentMode() -> CaptureSelectionMode {
-    mode
-  }
-
   func pauseInteraction() {
     isInteractionPaused = true
+    mousePoint = nil
     drag = nil
     hoverWindow = nil
     highlightRect = nil
@@ -76,7 +58,9 @@ final class CaptureOverlayView: NSView {
     if let trackingAreaReference {
       removeTrackingArea(trackingAreaReference)
     }
-    let options: NSTrackingArea.Options = [.mouseMoved, .activeAlways, .inVisibleRect]
+    let options: NSTrackingArea.Options = [
+      .mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect,
+    ]
     let area = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
     addTrackingArea(area)
     trackingAreaReference = area
@@ -84,15 +68,17 @@ final class CaptureOverlayView: NSView {
 
   override func resetCursorRects() {
     super.resetCursorRects()
-    addCursorRect(bounds, cursor: mode == .region ? .crosshair : .arrow)
+    addCursorRect(bounds, cursor: .crosshair)
   }
 
   // MARK: Keyboard
 
   override func keyDown(with event: NSEvent) {
     switch event.keyCode {
-    case 49: // Space
-      onRequestToggleMode?()
+    case 123: moveMouse(dx: -1, dy: 0, event: event)
+    case 124: moveMouse(dx: 1, dy: 0, event: event)
+    case 125: moveMouse(dx: 0, dy: -1, event: event)
+    case 126: moveMouse(dx: 0, dy: 1, event: event)
     case 53: // Escape
       onRequestCancel?(.escape)
     default:
@@ -103,34 +89,58 @@ final class CaptureOverlayView: NSView {
   // MARK: Mouse
 
   override func mouseMoved(with event: NSEvent) {
-    lastMousePoint = localPoint(from: event)
-    guard drag == nil, mode == .window else {
-      if mode != .window { clearHighlight() }
+    trackMouse(at: localPoint(from: event))
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    guard drag == nil, mousePoint != nil else { return }
+    mousePoint = nil
+    clearHighlight()
+  }
+
+  /// Also called when the overlay appears, before the mouse has moved.
+  func trackMouse(at point: CGPoint) {
+    guard !isInteractionPaused else { return }
+    let old = mousePoint
+    mousePoint = point
+    if var drag {
+      drag.currentPoint = point
+      self.drag = drag
+      needsDisplay = true
       return
     }
-    refreshWindowHover()
+    refreshWindowHover(at: point)
+    // Most moves stay within one window and only carry the magnifier along.
+    if let old { setNeedsDisplay(loupeArea(at: old)) }
+    setNeedsDisplay(loupeArea(at: point))
+  }
+
+  /// One pixel, or ten with Shift. Works while dragging too.
+  private func moveMouse(dx: CGFloat, dy: CGFloat, event: NSEvent) {
+    guard !isInteractionPaused, let mousePoint else { return }
+    let step = (event.modifierFlags.contains(.shift) ? 10 : 1) / displaySnapshot.image.pointScale
+    let point = CGPoint(
+      x: max(0, min(mousePoint.x + dx * step, bounds.maxX - step)),
+      y: max(step, min(mousePoint.y + dy * step, bounds.maxY))
+    )
+    let global = appKitPoint(for: point)
+    // Moving the pointer this way sends no event.
+    CGWarpMouseCursorPosition(
+      CGPoint(x: global.x, y: CGDisplayBounds(CGMainDisplayID()).height - global.y))
+    CGAssociateMouseAndMouseCursorPosition(1)
+    trackMouse(at: point)
   }
 
   override func mouseDown(with event: NSEvent) {
     guard !isInteractionPaused else { return }
-    lastMousePoint = localPoint(from: event)
-    drag = CaptureDragState(startPoint: lastMousePoint)
-    if mode == .window {
-      refreshWindowHover()
-    }
-    needsDisplay = true
+    let point = localPoint(from: event)
+    trackMouse(at: point)
+    drag = CaptureDragState(startPoint: point)
   }
 
   override func mouseDragged(with event: NSEvent) {
-    guard !isInteractionPaused else { return }
-    guard var drag else { return }
-    drag.currentPoint = localPoint(from: event)
-    self.drag = drag
-    if !drag.isClick {
-      hoverWindow = nil
-      highlightRect = nil
-    }
-    needsDisplay = true
+    guard drag != nil else { return }
+    trackMouse(at: localPoint(from: event))
   }
 
   override func mouseUp(with event: NSEvent) {
@@ -142,7 +152,7 @@ final class CaptureOverlayView: NSView {
     self.drag = nil
 
     if drag.isClick {
-      if mode == .window, let hoverWindow {
+      if let hoverWindow {
         onDecision?(
           .window(
             CaptureWindowDescriptor(
@@ -153,18 +163,15 @@ final class CaptureOverlayView: NSView {
             )
           )
         )
-        return
+      } else {
+        onDecision?(
+          .region(displayID: displaySnapshot.displayID, rectInDisplayPoints: bounds)
+        )
       }
-      resetInteraction()
-      onDecision?(.cancelled(.tooSmall))
       return
     }
 
-    if let rect = CaptureSelectionMath.validSelectionRect(
-      start: drag.startPoint,
-      end: drag.currentPoint,
-      bounds: bounds
-    ) {
+    if let rect = selectionRect(for: drag) {
       onDecision?(
         .region(displayID: displaySnapshot.displayID, rectInDisplayPoints: rect)
       )
@@ -191,44 +198,53 @@ final class CaptureOverlayView: NSView {
     NSColor.black.withAlphaComponent(0.28).setFill()
     bounds.fill()
 
-    var revealRect: CGRect?
-    if let drag, drag.startPoint != drag.currentPoint {
-      revealRect = CaptureSelectionMath.normalizedRect(
-        start: drag.startPoint,
-        end: drag.currentPoint
-      )
-    } else if let highlightRect {
-      revealRect = highlightRect
-    }
-
-    guard let revealRect else { return }
-    if revealRect.width > 0, revealRect.height > 0 {
+    let selecting = drag.map { !$0.isClick } ?? false
+    let revealRect = selecting ? drag.flatMap(draggedRect) : highlightRect
+    if let revealRect, revealRect.width > 0, revealRect.height > 0 {
       context.saveGState()
       context.clip(to: revealRect)
       context.draw(displaySnapshot.image.cgImage, in: bounds)
       context.restoreGState()
-    }
 
-    let borderColor = NSColor(
-      srgbRed: 0xE9 / 255,
-      green: 0x65 / 255,
-      blue: 0x48 / 255,
-      alpha: 0.72
-    )
-    borderColor.setStroke()
-    let path = NSBezierPath(rect: revealRect)
-    path.lineWidth = 1.5
-    path.setLineDash([6, 4], count: 2, phase: 0)
-    path.stroke()
-
-    if let drag, drag.startPoint != drag.currentPoint {
+      if selecting {
+        Self.accent.withAlphaComponent(0.72).setStroke()
+        let path = NSBezierPath(rect: revealRect)
+        path.lineWidth = 1.5
+        path.setLineDash([6, 4], count: 2, phase: 0)
+        path.stroke()
+      } else {
+        // Inside, to be seen around windows that fill the screen too.
+        Self.accent.setStroke()
+        let path = NSBezierPath(rect: revealRect.insetBy(dx: 1, dy: 1))
+        path.lineWidth = 2
+        path.stroke()
+      }
+      // In pixels, like the saved image and the magnifier.
+      let scale = displaySnapshot.image.pointScale
       drawSizeLabel(
-        width: revealRect.width,
-        height: revealRect.height,
+        width: revealRect.width * scale,
+        height: revealRect.height * scale,
         near: revealRect
       )
     }
+
+    guard let mousePoint else { return }
+    let image = displaySnapshot.image
+    let at = CaptureSelectionMath.pixel(
+      at: mousePoint, height: bounds.height, pointScale: image.pointScale)
+    CaptureLoupe(
+      image: image.cgImage,
+      x: max(0, min(at.x, image.cgImage.width - 1)),
+      y: max(0, min(at.y, image.cgImage.height - 1))
+    )?.draw(
+      in: CaptureLoupe.frame(mouse: clamped(mousePoint), bounds: bounds),
+      context: context,
+      accent: Self.accent
+    )
   }
+
+  private static let accent = NSColor(
+    srgbRed: 0xE9 / 255, green: 0x65 / 255, blue: 0x48 / 255, alpha: 1)
 
   private func drawSizeLabel(
     width: CGFloat,
@@ -269,26 +285,50 @@ final class CaptureOverlayView: NSView {
     )
   }
 
-  private func refreshWindowHover() {
-    let appKitPoint = appKitPoint(for: lastMousePoint)
-    guard
-      let hit = WindowHitTester.hitTest(
-        appKitPoint: appKitPoint,
-        skipSelfWindows: true
-      )
-    else {
-      hoverWindow = nil
-      highlightRect = nil
-      needsDisplay = true
-      return
-    }
-    let local = CaptureGeometry.localRect(
-      fromGlobalRect: hit.frameInAppKitPoints,
-      screenFrame: displaySnapshot.frameInAppKitPoints
+  private func clamped(_ point: CGPoint) -> CGPoint {
+    CGPoint(
+      x: max(bounds.minX, min(point.x, bounds.maxX)),
+      y: max(bounds.minY, min(point.y, bounds.maxY))
     )
-    hoverWindow = hit
-    highlightRect = local.intersection(bounds)
-    needsDisplay = true
+  }
+
+  private func loupeArea(at point: CGPoint) -> CGRect {
+    CaptureLoupe.frame(mouse: clamped(point), bounds: bounds).insetBy(dx: -2, dy: -2)
+  }
+
+  private func selectionRect(for drag: CaptureDragState) -> CGRect? {
+    CaptureSelectionMath.pixelSelectionRect(
+      start: drag.startPoint,
+      end: drag.currentPoint,
+      bounds: bounds,
+      pointScale: displaySnapshot.image.pointScale
+    )
+  }
+
+  /// What the drag covers, even while that is still too small to be taken.
+  private func draggedRect(_ drag: CaptureDragState) -> CGRect? {
+    selectionRect(for: drag)
+      ?? CaptureSelectionMath.normalizedRect(
+        start: drag.startPoint, end: drag.currentPoint
+      ).intersection(bounds)
+  }
+
+  private func refreshWindowHover(at point: CGPoint) {
+    hoverWindow = WindowHitTester.hitTest(
+      appKitPoint: appKitPoint(for: point),
+      skipSelfWindows: true
+    )
+    let rect =
+      hoverWindow.map {
+        CaptureGeometry.localRect(
+          fromGlobalRect: $0.frameInAppKitPoints,
+          screenFrame: displaySnapshot.frameInAppKitPoints
+        ).intersection(bounds)
+      } ?? bounds
+    if rect != highlightRect {
+      highlightRect = rect
+      needsDisplay = true
+    }
   }
 
   private func clearHighlight() {

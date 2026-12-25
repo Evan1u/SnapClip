@@ -199,6 +199,11 @@ fn drag(a: P, b: P) {
     pump(100);
 }
 
+/// Drags over exactly these pixels. The last one belongs to the selection.
+fn select(b: R) {
+    drag(p(b.x, b.y), p(b.right() - 1.0, b.bottom() - 1.0));
+}
+
 fn overlay() -> Option<(HWND, RECT)> {
     let h = unsafe { FindWindowW(OVERLAY, None) }.ok()?;
     let mut rc = RECT::default();
@@ -363,9 +368,9 @@ fn whole_workflow() {
     hover(p(sel.x, sel.y));
     mouse(MOUSEEVENTF_LEFTDOWN, p(sel.x, sel.y));
     mouse(MOUSE_EVENT_FLAGS(0), p(400.0, 300.0));
-    mouse(MOUSE_EVENT_FLAGS(0), p(sel.right(), sel.bottom()));
+    mouse(MOUSE_EVENT_FLAGS(0), p(sel.right() - 1.0, sel.bottom() - 1.0));
     shots.take("02-selecting");
-    mouse(MOUSEEVENTF_LEFTUP, p(sel.right(), sel.bottom()));
+    mouse(MOUSEEVENTF_LEFTUP, p(sel.right() - 1.0, sel.bottom() - 1.0));
     let bar = layout::toolbar(sel, screen, 758.0, 52.0);
     hover(tool(bar, 7));
     shots.take("03-editor");
@@ -422,16 +427,33 @@ fn whole_workflow() {
     assert_eq!(at(200.0, 330.0), [0x48, 0x65, 0xE9, 255]);
     std::fs::write(shots.0.join("10-result.png"), out.to_png().unwrap()).unwrap();
 
-    // 7. Window mode.
+    // 7. The window under the mouse is marked right away, and a click takes it.
+    hover(p(480.0, 300.0));
+    let live = sys::capture(shots.1).unwrap();
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
-    pump(300);
-    chord(&[VK_SPACE]);
-    hover(p(480.0, 300.0));
-    shots.take("11-window-mode");
+    let marked = shots.take("11-window");
+    assert_eq!(marked.pixel(sx as u32, 300), [0x48, 0x65, 0xE9, 255], "outline of the window");
+    assert_eq!(marked.pixel(200, 400), live.pixel(200, 400), "the window is not darkened");
+    // The magnifier: 21 x 15 pixels, 8 times as large, 20 away from the mouse.
+    let mid = |img: &Image| img.pixel(480 + 21 + 10 * 8 + 4, 300 + 21 + 7 * 8 + 4);
+    assert_eq!(mid(&marked), live.pixel(480, 300), "magnified pixel");
+    let corner = marked.pixel(480 + 21 + 4, 300 + 21 + 4);
+    assert_eq!(corner, live.pixel(470, 293), "first magnified pixel");
+    // Arrow keys move by one pixel, with Shift by ten.
+    chord(&[VK_RIGHT]);
+    chord(&[VK_SHIFT, VK_DOWN]);
+    let mut c = POINT::default();
+    unsafe { GetCursorPos(&mut c).unwrap() };
+    assert_eq!((c.x, c.y), (481, 310));
+    // At the lower right corner the magnifier moves to the other side.
+    hover(p(screen.w - 2.0, screen.h - 2.0));
+    shots.take("11-magnifier-corner");
     click(p(480.0, 300.0));
     chord(&[VK_RETURN]);
     wait("window shot", || clipboard_image().is_some_and(|i| (i.w, i.h) == (sw, sh)));
+    let shot = clipboard_image().unwrap();
+    assert!(shot == live.crop(sx as u32, sy as u32, sw, sh), "window shot differs from the window");
 
     // 8. Full screen, then cancel.
     chord(&[VK_MENU, VK_SHIFT, VK_A]);
@@ -528,7 +550,7 @@ fn whole_workflow() {
     let begin = || {
         chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
         wait("overlay", || overlay().is_some());
-        drag(p(sel.x, sel.y), p(sel.right(), sel.bottom()));
+        select(sel);
         chord(&[VK_L]);
         wait("long bar", || overlay().is_some_and(|o| sys::rect_of(o.1) != screen));
         pump(300);
@@ -590,8 +612,8 @@ fn whole_workflow() {
     // Full width: the preview moves above or below the area.
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
-    let band = r(0.0, 50.0, screen.w - 1.0, 420.0);
-    drag(p(band.x, band.y), p(band.right(), band.bottom()));
+    let band = r(0.0, 50.0, screen.w, 420.0);
+    select(band);
     chord(&[VK_L]);
     let t = Instant::now();
     wait("long preview", || overlay().is_some_and(|o| sys::rect_of(o.1) != screen));
@@ -607,7 +629,7 @@ fn whole_workflow() {
     // hide windows from captures, so there it stays away like on old Windows.
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
-    drag(p(0.0, 0.0), p(screen.w - 1.0, screen.h - 1.0));
+    select(screen);
     chord(&[VK_L]);
     wait("editor to close", || overlay().is_none_or(|o| sys::rect_of(o.1) != screen));
     pump(3000);
@@ -629,7 +651,7 @@ fn whole_workflow() {
     // 12. Pin a region: same place, same pixels, clipboard untouched.
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
-    drag(p(100.0, 100.0), p(400.0, 300.0));
+    select(r(100.0, 100.0, 300.0, 200.0));
     chord(&[VK_P]);
     wait("pin", || pin().is_some());
     let shown = sys::capture(RECT { left: 100, top: 100, right: 400, bottom: 300 }).unwrap();
@@ -680,7 +702,7 @@ fn whole_workflow() {
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("overlay", || overlay().is_some());
     pump(300);
-    drag(p(100.0, 100.0), p(400.0, 300.0));
+    select(r(100.0, 100.0, 300.0, 200.0));
     chord(&[VK_P]);
     wait("pin", || pin().is_some());
     pump(300);

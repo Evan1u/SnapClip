@@ -59,6 +59,12 @@ impl R {
         r(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs())
     }
 
+    /// Every pixel from `a` to `b`, both included.
+    pub fn spanning(a: P, b: P) -> R {
+        let c = R::from_points(a, b);
+        r(c.x, c.y, c.w + 1.0, c.h + 1.0)
+    }
+
     pub fn from_edges(x0: f32, y0: f32, x1: f32, y1: f32) -> R {
         r(x0, y0, x1 - x0, y1 - y0)
     }
@@ -165,6 +171,7 @@ mod tests {
     fn rect_basics() {
         let a = R::from_points(p(10.0, 20.0), p(4.0, 5.0));
         assert_eq!(a, r(4.0, 5.0, 6.0, 15.0));
+        assert_eq!(R::spanning(p(9.0, 4.0), p(4.0, 4.0)), r(4.0, 4.0, 6.0, 1.0));
         assert_eq!(a.intersect(r(100.0, 0.0, 5.0, 5.0)), None);
         assert_eq!(r(95.0, -5.0, 20.0, 20.0).shifted_into(r(0.0, 0.0, 100.0, 100.0)), r(80.0, 0.0, 20.0, 20.0));
     }

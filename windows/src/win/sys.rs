@@ -129,6 +129,15 @@ pub fn windows_front_to_back() -> Vec<RECT> {
             if ex & WS_EX_TRANSPARENT.0 != 0 {
                 return true.into();
             }
+            // Invisible helpers would hide the windows below them.
+            let (mut alpha, mut how) = (255u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+            if ex & WS_EX_LAYERED.0 != 0
+                && GetLayeredWindowAttributes(h, None, Some(&mut alpha), Some(&mut how)).is_ok()
+                && how.contains(LWA_ALPHA)
+                && alpha == 0
+            {
+                return true.into();
+            }
             let mut cloaked = 0u32;
             let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
             if cloaked != 0 {
