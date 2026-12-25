@@ -139,8 +139,8 @@ final class RecordingSetupView: NSView {
       case .mouse: 3
       }
     let center = panel.minX + RecordingSetupPanel.columnCenter(column)
-    // Over the lower edge of the panel, or above the switches without room.
-    var y = panel.minY + 16 - size.height
+    // Under the names of the switches, or above the switches without room.
+    var y = panel.minY + 8 - size.height
     if y < bounds.minY + 4 { y = panel.minY + 72 }
     view.frame = CGRect(
       x: min(max(center - 20, bounds.minX + 4), bounds.maxX - 4 - size.width),
