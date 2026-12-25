@@ -83,7 +83,7 @@ final class AppModel: ObservableObject {
     // Development builds and test hosts share the settings of the real app.
     showWhatsNew: (@MainActor () -> Void)? =
       AppUpdater.isInstalledCopy(Bundle.main.bundleURL)
-      ? { WhatsNewWindow.shared.show(activating: false) } : nil,
+      ? { @MainActor in WhatsNewWindow.shared.show(activating: false) } : nil,
     hotKeyServiceFactory: @escaping @MainActor () throws -> any HotKeyServing = {
       try HotKeyService()
     }
