@@ -70,23 +70,23 @@ Copy, edit, save or pin a recent screenshot again at any time. History lives onl
 </tr>
 </table>
 
-<p align="center"><sub>These pictures are illustrations. The app's interface is currently in Chinese.</sub></p>
+<p align="center"><sub>These pictures are illustrations. The app may look slightly different.</sub></p>
 
 ## Download
 
 <!-- downloads:start -->
 | Platform | Download | Requirements |
 |---|---|---|
-| **macOS** | [**SnapClip-v2.0.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.0.0/SnapClip-v2.0.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.0.0/SnapClip-v2.0.0-arm64.zip) | Apple silicon, macOS 14 or later |
-| **Windows** | [**SnapClip-v2.0.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.0.0/SnapClip-v2.0.0-windows-x64.exe) | x64, Windows 10 1809 or later |
+| **macOS** | [**SnapClip-v2.1.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-arm64.zip) | Apple silicon, macOS 14 or later |
+| **Windows** | [**SnapClip-v2.1.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.1.0/SnapClip-v2.1.0-windows-x64.exe) | x64, Windows 10 1809 or later |
 
 <details>
 <summary>SHA-256 checksums</summary>
 
 ```text
-82f07abae71b84e3fa7ad8c8284ab2158e225fed588fc5828cefca8c01715bfb  SnapClip-v2.0.0-arm64.dmg
-0e03a2d49819f94f98f44594ce092d72bc15f802fd6074db169f749e2298a9d9  SnapClip-v2.0.0-arm64.zip
-9047a2dd0f7bb3861c0f0708eb0ff526f19bca221f465af798dbc1b3248659e5  SnapClip-v2.0.0-windows-x64.exe
+6f78074bd4637c5bab4c4b57a5ab236d143265e19a4077e2cad1d9619869a312  SnapClip-v2.1.0-arm64.dmg
+a387f8f33c9ad056f3824e659f4cd3add5af29209e5c11e23eb76591b2428d98  SnapClip-v2.1.0-arm64.zip
+c6b916dad0f35b09ff4ca5693599dc289490ef4e1022732cb1aa4bfc243c8596  SnapClip-v2.1.0-windows-x64.exe
 ```
 
 </details>
@@ -121,6 +121,8 @@ Versions 1.5.1 and earlier have no automatic updates, so you need to install a n
 | Cancel | <kbd>Esc</kbd> or right-click | <kbd>Esc</kbd> or right-click |
 
 Both capture shortcuts can be changed in Settings.
+
+The interface is available in English and Simplified Chinese. It follows your system language, and you can change it in **Settings → General → Language**.
 
 <details>
 <summary>Working with pinned screenshots</summary>
