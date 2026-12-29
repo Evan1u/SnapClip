@@ -259,6 +259,13 @@ enum CropAnnotationMath {
           y: value.end.y + offset.height
         )
         return .arrow(value)
+      case .step(var value):
+        value.center = CGPoint(
+          x: value.center.x + offset.width, y: value.center.y + offset.height)
+        value.tip = value.tip.map {
+          CGPoint(x: $0.x + offset.width, y: $0.y + offset.height)
+        }
+        return .step(value)
       case .text(var value):
         value.frame = value.frame.offsetBy(dx: offset.width, dy: offset.height)
         return .text(value)

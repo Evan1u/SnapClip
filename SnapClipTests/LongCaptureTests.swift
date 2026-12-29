@@ -319,6 +319,34 @@ final class LongCaptureTests: XCTestCase {
       })
     XCTAssertEqual(canvas.interactionState.activeTool, .brush)
     XCTAssertEqual(canvas.interactionState.annotations.count, 3)
+
+    // Numbers, with N, a drag for an arrow and a typed number.
+    func press(_ characters: String, keyCode: UInt16 = 0) throws {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: characters,
+          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+      XCTAssertTrue(core.handleToolbarShortcut(event))
+    }
+    try press("n")
+    XCTAssertEqual(canvas.interactionState.activeTool, .step)
+    try drag([CGPoint(x: 320, y: 40)])
+    try drag([CGPoint(x: 370, y: 40), CGPoint(x: 400, y: 60), CGPoint(x: 460, y: 80)])
+    let first = try XCTUnwrap(
+      canvas.interactionState.step(at: canvas.interactionState.annotations[3].stepCenter))
+    canvas.setInteractionState({
+      var state = canvas.interactionState
+      state.beginStepNumberEdit(id: first.id)
+      return state
+    }())
+    try press("1")
+    try press("2")
+    try press("p")
+    try press("\r", keyCode: 36)
+    XCTAssertNil(canvas.interactionState.stepNumberEdit)
+    XCTAssertEqual(canvas.interactionState.annotations.count, 5)
+    XCTAssertEqual(canvas.interactionState.nextStepNumber, 14)
     try attach(try snapshot(canvas), name: "editor-canvas")
 
     let state = canvas.interactionState
@@ -387,5 +415,12 @@ final class LongCaptureTests: XCTestCase {
     if let directory = ProcessInfo.processInfo.environment["SNAPCLIP_SHOT_DIR"] {
       try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
     }
+  }
+}
+
+extension EditorAnnotation {
+  fileprivate var stepCenter: CGPoint {
+    if case .step(let value) = self { return value.center }
+    return .zero
   }
 }

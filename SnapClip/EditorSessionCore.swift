@@ -292,7 +292,7 @@ final class EditorSessionCore {
     return canvas.performUndoShortcut(shortcut)
   }
 
-  /// Single-letter shortcuts for the toolbar: L long capture, P pin.
+  /// Single-letter shortcuts for the toolbar: L long capture, N number, P pin.
   func handleToolbarShortcut(_ event: NSEvent) -> Bool {
     guard
       session != nil,
@@ -301,9 +301,12 @@ final class EditorSessionCore {
     else {
       return false
     }
+    if canvas.handleStepNumberKey(event) { return true }
     switch event.charactersIgnoringModifiers?.lowercased() {
     case "l" where onLongCaptureStart != nil:
       startLongCapture()
+    case "n" where renderTask == nil && !toolbarModel.model.isFrozen:
+      handleToolSelection(.step)
     case "p":
       pin()
     default:
@@ -463,6 +466,9 @@ final class EditorSessionCore {
   }
 
   func handleToolSelection(_ tool: EditorTool) {
+    if tool == .crop {
+      canvas.commitPendingInlineText()
+    }
     if tool == .crop, let onCropStart, onCropStart() {
       return
     }
@@ -474,7 +480,7 @@ final class EditorSessionCore {
     case .selection:
       toolbarModel.styleMenuPresentedTool =
         canvas.snapshotInteractionState().selectedObjectID != nil ? .selection : nil
-    case .rectangle, .ellipse, .line, .arrow, .brush, .text, .mosaic, .highlight, .ocr:
+    case .rectangle, .ellipse, .line, .arrow, .step, .brush, .text, .mosaic, .highlight, .ocr:
       toolbarModel.styleMenuPresentedTool = tool
     case .crop, .qrCode:
       toolbarModel.styleMenuPresentedTool = nil

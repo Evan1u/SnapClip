@@ -325,9 +325,38 @@ final class EditorCanvasView: NSView {
   }
 
   func commitPendingInlineText() {
+    endStepNumberEdit(keep: true)
     if inlineEditor != nil {
       commitInlineText()
     }
+  }
+
+  /// Keys while a step's number is being typed. Returns false when none is.
+  func handleStepNumberKey(_ event: NSEvent) -> Bool {
+    guard interactionState.stepNumberEdit != nil else { return false }
+    switch event.keyCode {
+    case 53:
+      endStepNumberEdit(keep: false)
+    case 36, 76:
+      endStepNumberEdit(keep: true)
+    case 51, 117:
+      interactionState.typeStepDigit(nil)
+    default:
+      guard let digit = event.charactersIgnoringModifiers.flatMap({ Int($0) }),
+        (0...9).contains(digit)
+      else { return true }
+      interactionState.typeStepDigit(digit)
+    }
+    needsDisplay = true
+    onStateChanged?()
+    return true
+  }
+
+  private func endStepNumberEdit(keep: Bool) {
+    guard interactionState.stepNumberEdit != nil else { return }
+    interactionState.endStepNumberEdit(keep: keep)
+    needsDisplay = true
+    onStateChanged?()
   }
 
   func snapshotInteractionState() -> EditorInteractionState {
@@ -723,6 +752,9 @@ final class EditorCanvasView: NSView {
     if case .brush(let points, let style)? = interactionState.creationDraft {
       drawBrush(BrushAnnotation(id: UUID(), points: points, style: style))
     }
+    if case .step(let value)? = interactionState.creationDraft {
+      drawStep(value, selected: false)
+    }
   }
 
   private func drawHighlightMask() {
@@ -770,6 +802,37 @@ final class EditorCanvasView: NSView {
     )
   }
 
+  private func drawStep(_ step: StepAnnotation, selected: Bool) {
+    guard let context = NSGraphicsContext.current?.cgContext else { return }
+    let center = viewport.viewPoint(fromModel: step.center)
+    let tip = step.tip.map { viewport.viewPoint(fromModel: $0) }
+    StepGeometry.draw(
+      number: step.number,
+      center: center,
+      tip: tip,
+      radius: viewport.displayLineWidth(fromModelWidth: step.radius),
+      lineWidth: viewport.lineWidth(fromModel: step.style.renderedLineWidthInPixels),
+      color: step.style.color,
+      isFlipped: true,
+      in: context
+    )
+    guard selected else { return }
+    let isTyping = interactionState.stepNumberEdit?.id == step.id
+    let ring = NSBezierPath(
+      ovalIn: viewport.viewRect(fromModel: step.circle).insetBy(dx: -3, dy: -3))
+    ring.lineWidth = isTyping ? 2.5 : 1.5
+    // Unlike white, visible on light and on dark pictures.
+    RGBAColor.coral.nsColor.setStroke()
+    ring.stroke()
+    if let tip {
+      let handle = NSBezierPath(rect: NSRect(x: tip.x - 3.5, y: tip.y - 3.5, width: 7, height: 7))
+      NSColor.white.setFill()
+      handle.fill()
+      handle.lineWidth = 1.5
+      handle.stroke()
+    }
+  }
+
   private func drawAnnotation(_ annotation: EditorAnnotation, selected: Bool) {
     switch annotation {
     case .rectangle(let value):
@@ -794,6 +857,8 @@ final class EditorCanvasView: NSView {
     case .arrow(let value):
       drawLine(value, arrow: true)
       if selected { drawLineSelection(value) }
+    case .step(let value):
+      drawStep(value, selected: selected)
     case .text(let value):
       drawText(value, selected: selected)
     case .brush(let value):
@@ -1066,13 +1131,17 @@ final class EditorCanvasView: NSView {
       commitInlineText()
     }
 
+    endStepNumberEdit(keep: true)
+
     let modelPoint = viewport.modelPoint(fromView: viewPoint)
     let metrics = EditorPointerMetrics(
       modelPixelsPerPoint: 1 / viewport.viewPointsPerModelPixel
     )
     let snapshot = styleStore.styleSnapshot(scale: interactionState.pointsToImageScale)
 
-    if event.clickCount == 1, interactionState.activeTool == .selection,
+    // The next step may start right after another, so clicks are not counted.
+    if interactionState.activeTool == .step
+      || event.clickCount == 1 && interactionState.activeTool == .selection,
       let hit = resizeHandle(at: viewPoint)
     {
       interactionState.selectedObjectID = hit.annotation.id
@@ -1097,6 +1166,9 @@ final class EditorCanvasView: NSView {
     {
       if case .text(let value) = hit {
         beginInlineTextEditing(value)
+      } else if case .step(let value) = hit {
+        interactionState.beginStepNumberEdit(id: value.id)
+        needsDisplay = true
       } else {
         onCanvasDoubleClick?()
       }
@@ -1105,6 +1177,14 @@ final class EditorCanvasView: NSView {
 
     if event.clickCount == 2, interactionState.activeTool == .selection {
       onCanvasDoubleClick?()
+      return
+    }
+
+    if event.clickCount == 2, interactionState.activeTool == .step,
+      let step = interactionState.step(at: modelPoint)
+    {
+      interactionState.beginStepNumberEdit(id: step.id)
+      needsDisplay = true
       return
     }
 
@@ -1186,7 +1266,7 @@ final class EditorCanvasView: NSView {
           interactionState.setActiveTool(.selection)
           createdHighlight = true
         }
-      case .brush, .mosaic, .selection, .text, .crop, .ocr, .qrCode:
+      case .step, .brush, .mosaic, .selection, .text, .crop, .ocr, .qrCode:
         break
       }
     }
@@ -1281,6 +1361,12 @@ final class EditorCanvasView: NSView {
           return (annotation, .shapeRotation)
         }
       }
+    case .step(let value):
+      guard let tip = value.tip.map({ viewport.viewPoint(fromModel: $0) }),
+        hypot(tip.x - point.x, tip.y - point.y) <= tolerance,
+        !value.contains(viewport.modelPoint(fromView: point))
+      else { return nil }
+      return (annotation, .lineEnd)
     case .text(let value):
       let center = CGPoint(x: value.frame.midX, y: value.frame.midY)
       let cornerPoints = [
@@ -1469,6 +1555,9 @@ final class EditorCanvasView: NSView {
         newValue.end = newEnd
         updated = .arrow(newValue)
       }
+    case (.step(var value), .lineEnd):
+      value.point(to: EditorGeometry.clamp(point, to: bounds))
+      updated = .step(value)
     case (.text(let value), .textCorner(let index)):
       updated = resizedText(
         value,

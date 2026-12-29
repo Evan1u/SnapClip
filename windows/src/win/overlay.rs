@@ -910,6 +910,7 @@ const GROUPS: [&[Item]; 3] = [
         (Btn::Tool(Tool::Ellipse), icons::ELLIPSE, Text("椭圆（Shift 正圆）", "Ellipse (Shift: circle)")),
         (Btn::Tool(Tool::Line), icons::LINE, Text("直线（Shift 对齐 45°）", "Line (Shift: 45° steps)")),
         (Btn::Tool(Tool::Arrow), icons::ARROW, Text("箭头（Shift 对齐 45°）", "Arrow (Shift: 45° steps)")),
+        (Btn::Tool(Tool::Step), icons::STEP, Text("序号（N），拖动带箭头，双击改数字", "Number (N). Drag for an arrow, double-click to change")),
         (Btn::Tool(Tool::Pen), icons::PEN, Text("画笔", "Brush")),
         (Btn::Tool(Tool::Text), icons::TEXT, Text("文字", "Text")),
         (Btn::Tool(Tool::Mosaic), icons::MOSAIC, Text("涂黑 / 马赛克", "Blackout / Mosaic")),
@@ -936,7 +937,7 @@ const SPLIT: f32 = 13.0;
 const BAR_PAD: f32 = 8.0;
 /// Radius of the slider knob.
 const KNOB: f32 = 8.0;
-const BAR_W: f32 = 2.0 * BAR_PAD + 18.0 * (BUTTON + GAP) - GAP + 2.0 * SPLIT;
+const BAR_W: f32 = 2.0 * BAR_PAD + 19.0 * (BUTTON + GAP) - GAP + 2.0 * SPLIT;
 const BAR_H: f32 = BUTTON + 2.0 * BAR_PAD;
 
 const NO_LONG: Text = Text("长截图要在标注之前开始，历史图片不支持", "A long screenshot has to start before you annotate, and not from Recent");
@@ -1071,6 +1072,7 @@ impl Edit {
         match self.ed.tool {
             Tool::Select if self.ed.hit(q).is_some() => Some(IDC_SIZEALL),
             Tool::Select => Some(IDC_ARROW),
+            Tool::Step if self.ed.step_at(q).is_some() => Some(IDC_SIZEALL),
             // The brush outline is drawn at its true size instead.
             Tool::Mosaic => None,
             Tool::Ocr | Tool::Text => Some(IDC_IBEAM),
@@ -1197,9 +1199,14 @@ impl Edit {
             }
             Tool::Select => match self.ed.hit(q).cloned() {
                 Some(a) if matches!(a.kind, Kind::Text { .. }) => self.edit_text(hwnd, &a),
+                Some(a) if matches!(a.kind, Kind::Step { .. }) => self.ed.begin_number(a.id),
                 _ if self.ed.crop.contains(q) => cx.cmds.push(Cmd::Confirm),
                 _ => {}
             },
+            Tool::Step if self.ed.step_at(q).is_some() => {
+                let id = self.ed.step_at(q).unwrap().id;
+                self.ed.begin_number(id);
+            }
             _ => self.pressed(cx, hwnd, k, false),
         }
     }
@@ -1434,6 +1441,7 @@ impl Edit {
     }
 
     fn commit_text(&mut self, cx: &Ctx, hwnd: HWND) {
+        self.ed.end_number(true);
         let Some(t) = self.stop_typing(hwnd) else { return };
         let text = t.buf.text();
         let (w, h) = cx.gfx.measure_note(&text, t.font, t.size);
@@ -1563,6 +1571,18 @@ impl Edit {
             self.caret_on = true;
             return;
         }
+        if self.ed.typing().is_some() {
+            return match vk {
+                VK_ESCAPE => self.ed.end_number(false),
+                VK_RETURN => self.ed.end_number(true),
+                VK_BACK | VK_DELETE => self.ed.type_number(None),
+                _ => {
+                    if let 0x30..=0x39 | 0x60..=0x69 = vk.0 {
+                        self.ed.type_number(Some(vk.0 as u32 & 0xF));
+                    }
+                }
+            };
+        }
         match vk {
             VK_ESCAPE => {
                 if self.code.take().is_some() {
@@ -1579,6 +1599,7 @@ impl Edit {
             VK_RETURN if self.ed.crop_draft.is_some() => self.ed.set_tool(Tool::Select),
             VK_RETURN => cx.cmds.push(Cmd::Confirm),
             VK_DELETE | VK_BACK => self.ed.delete_selected(),
+            VK_N if !ctrl => self.switch(cx, hwnd, Tool::Step),
             VK_P if !ctrl => cx.cmds.push(Cmd::Pin),
             VK_L if !ctrl => {
                 if self.can_go_long() {
@@ -1692,6 +1713,10 @@ impl Edit {
         }
         if let Some(Annotation { kind: Kind::Pen(points), width, .. }) = self.ed.selection() {
             d.dashed(self.view_rect(bounds_of(points).inset(-width / 2.0)).inset(-4.0 * k), ACCENT, 0.9, k);
+        }
+        if let Some(Annotation { id, kind: Kind::Step { at, radius, .. }, .. }) = self.ed.selection() {
+            let typing = self.ed.typing() == Some(*id);
+            d.ring(self.view(*at), radius * self.zoom + 3.0 * k, ACCENT, 0.9, if typing { 2.5 * k } else { k });
         }
         for (_, h) in &handles {
             self.knob(d, self.view(*h), k);
@@ -1822,7 +1847,7 @@ impl Edit {
         match self.ed.tool {
             _ if self.text_mode() => Some((316.0 + 4.0 * font_step(), 44.0)),
             _ if self.spot_mode() => Some((300.0 + dim_label(), 44.0)),
-            Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Arrow | Tool::Pen => Some((324.0, 44.0)),
+            Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Arrow | Tool::Step | Tool::Pen => Some((324.0, 44.0)),
             Tool::Select if self.ed.selection().is_some_and(shape) => Some((324.0, 44.0)),
             Tool::Mosaic => Some((192.0 + mode_width(), 56.0)),
             Tool::Ocr if !self.words.is_empty() => Some(match &self.sheet {

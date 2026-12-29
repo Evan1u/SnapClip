@@ -21,6 +21,7 @@ enum EditorTool: Equatable, Sendable {
   case ellipse
   case line
   case arrow
+  case step
   case brush
   case text
   case mosaic
@@ -472,11 +473,61 @@ struct HighlightAnnotation: Identifiable, Equatable, Sendable {
   var style: HighlightStyle
 }
 
+/// A number in a circle, with an arrow to `tip` if there is one.
+struct StepAnnotation: Identifiable, Equatable, Sendable {
+  static let maximumNumber = 999
+
+  let id: UUID
+  /// 0 is an emptied number that is being typed.
+  var number: Int
+  var center: CGPoint
+  var tip: CGPoint?
+  var style: EditorStrokeStyle
+
+  /// The stroke width doubles as the size, so steps need no controls of
+  /// their own.
+  var radius: CGFloat {
+    let pixelsPerPoint = style.renderedLineWidthInPixels / max(style.nominalLineWidth, 0.01)
+    return 9 * pixelsPerPoint + 1.5 * style.renderedLineWidthInPixels
+  }
+
+  var circle: CGRect {
+    CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+  }
+
+  /// Everything the step covers: the circle and the end of the arrow.
+  var frame: CGRect {
+    guard let tip else { return circle }
+    return circle.union(CGRect(origin: tip, size: .zero))
+  }
+
+  func contains(_ point: CGPoint) -> Bool {
+    EditorGeometry.distance(point, center) <= radius
+  }
+
+  /// No arrow until it is long enough to be seen next to the circle.
+  mutating func point(to target: CGPoint) {
+    let pixelsPerPoint = style.renderedLineWidthInPixels / max(style.nominalLineWidth, 0.01)
+    let isLongEnough = EditorGeometry.distance(center, target) > radius + 8 * pixelsPerPoint
+    tip = isLongEnough ? target : nil
+  }
+
+  /// Moves the step in one piece, so that it lies inside `bounds` if it fits.
+  mutating func move(by delta: CGPoint = .zero, inside bounds: CGRect) {
+    let old = frame
+    let x = max(min(old.minX + delta.x, bounds.maxX - old.width), bounds.minX) - old.minX
+    let y = max(min(old.minY + delta.y, bounds.maxY - old.height), bounds.minY) - old.minY
+    center = CGPoint(x: center.x + x, y: center.y + y)
+    tip = tip.map { CGPoint(x: $0.x + x, y: $0.y + y) }
+  }
+}
+
 enum EditorAnnotation: Identifiable, Equatable, Sendable {
   case rectangle(ShapeAnnotation)
   case ellipse(ShapeAnnotation)
   case line(LineAnnotation)
   case arrow(LineAnnotation)
+  case step(StepAnnotation)
   case text(TextAnnotation)
   case mosaic(MosaicAnnotation)
   case brush(BrushAnnotation)
@@ -487,6 +538,8 @@ enum EditorAnnotation: Identifiable, Equatable, Sendable {
     case .rectangle(let value), .ellipse(let value):
       return value.id
     case .line(let value), .arrow(let value):
+      return value.id
+    case .step(let value):
       return value.id
     case .text(let value):
       return value.id
@@ -647,6 +700,7 @@ enum EditorCreationDraft: Equatable, Sendable {
   case shape(kind: EditorShapeKind, start: CGPoint, current: CGPoint, style: EditorStrokeStyle)
   case mosaic(points: [CGPoint], style: MosaicStyle)
   case brush(points: [CGPoint], style: EditorStrokeStyle)
+  case step(StepAnnotation)
   case highlight(start: CGPoint, current: CGPoint, style: HighlightStyle)
   case selectionMove(original: EditorAnnotation, startPoint: CGPoint, hasChanged: Bool)
 }
@@ -655,6 +709,14 @@ struct EditorUndoRecord: Equatable, Sendable {
   var appliedCropRect: CGRect
   var annotations: [EditorAnnotation]
   var selectedObjectID: UUID?
+}
+
+/// Typing a new number into a step.
+struct StepNumberEdit: Equatable, Sendable {
+  let id: UUID
+  let before: EditorUndoRecord
+  /// The first digit replaces the old number.
+  var isFresh = true
 }
 
 // MARK: - Pure interaction state
@@ -672,6 +734,7 @@ struct EditorInteractionState: Equatable, Sendable {
   var pendingTextRotationOriginalDegrees: Double?
   var pendingResizeUndo: EditorUndoRecord?
   private var pendingHighlightUndo: EditorUndoRecord?
+  private(set) var stepNumberEdit: StepNumberEdit?
   private(set) var undoStack: [EditorUndoRecord]
   private(set) var redoStack: [EditorUndoRecord]
   private(set) var contentRevision: UInt64
@@ -733,6 +796,7 @@ struct EditorInteractionState: Equatable, Sendable {
   }
 
   mutating func undo() {
+    endStepNumberEdit(keep: true)
     if isCropModeActive {
       crop.draftCropRect = nil
       return
@@ -743,6 +807,7 @@ struct EditorInteractionState: Equatable, Sendable {
   }
 
   mutating func redo() {
+    endStepNumberEdit(keep: true)
     guard canRedo, let record = redoStack.popLast() else { return }
     undoStack.append(currentRecord)
     restore(record)
@@ -802,6 +867,7 @@ struct EditorInteractionState: Equatable, Sendable {
   // MARK: Tool and selection
 
   mutating func setActiveTool(_ tool: EditorTool) {
+    endStepNumberEdit(keep: true)
     if isCropModeActive, tool != .crop {
       applyCropDraft()
     }
@@ -814,9 +880,12 @@ struct EditorInteractionState: Equatable, Sendable {
   }
 
   mutating func deleteSelection() {
-    guard let id = selectedObjectID else { return }
+    endStepNumberEdit(keep: true)
+    guard let index = annotations.firstIndex(where: { $0.id == selectedObjectID }) else { return }
     pushUndoSnapshot()
-    annotations.removeAll { $0.id == id }
+    if case .step(let removed) = annotations.remove(at: index) {
+      renumberSteps(from: index, startingAt: removed.number + 1, as: removed.number)
+    }
     selectedObjectID = nil
     contentRevision &+= 1
   }
@@ -826,6 +895,7 @@ struct EditorInteractionState: Equatable, Sendable {
     nominalLineWidth: CGFloat? = nil,
     color: RGBAColor? = nil
   ) -> Bool {
+    endStepNumberEdit(keep: true)
     guard let id = selectedObjectID,
       let index = annotations.firstIndex(where: { $0.id == id })
     else {
@@ -858,6 +928,12 @@ struct EditorInteractionState: Equatable, Sendable {
       changed = mutateStroke(&value.style, nominalLineWidth: nominalLineWidth, color: color)
       if changed {
         annotations[index] = .brush(value)
+      }
+    case .step(var value):
+      changed = mutateStroke(&value.style, nominalLineWidth: nominalLineWidth, color: color)
+      if changed {
+        value.move(inside: crop.appliedCropRect)
+        annotations[index] = .step(value)
       }
     case .text, .mosaic, .highlight:
       return false
@@ -894,6 +970,9 @@ struct EditorInteractionState: Equatable, Sendable {
     case .brush(var value):
       _ = mutateStroke(&value.style, nominalLineWidth: nominalLineWidth, color: color)
       annotations[index] = .brush(value)
+    case .step(var value):
+      _ = mutateStroke(&value.style, nominalLineWidth: nominalLineWidth, color: color)
+      annotations[index] = .step(value)
     case .text, .mosaic, .highlight:
       return false
     }
@@ -916,6 +995,79 @@ struct EditorInteractionState: Equatable, Sendable {
       changed = true
     }
     return changed
+  }
+
+  // MARK: Steps
+
+  /// The step whose circle is at `point`.
+  func step(at point: CGPoint) -> StepAnnotation? {
+    for case .step(let value) in annotations.reversed() where value.contains(point) {
+      return value
+    }
+    return nil
+  }
+
+  /// Goes on from the step placed last.
+  var nextStepNumber: Int {
+    for case .step(let value) in annotations.reversed() {
+      return min(value.number + 1, StepAnnotation.maximumNumber)
+    }
+    return 1
+  }
+
+  /// Moves the run `old, old + 1, ...` from `index` on to start at `new`.
+  /// Steps after a jump were numbered on purpose and stay as they are.
+  private mutating func renumberSteps(from index: Int, startingAt old: Int, as new: Int) {
+    var offset = 0
+    for position in annotations.indices.dropFirst(index) {
+      guard case .step(var value) = annotations[position] else { continue }
+      guard value.number == old + offset else { return }
+      value.number = min(new + offset, StepAnnotation.maximumNumber)
+      annotations[position] = .step(value)
+      offset += 1
+    }
+  }
+
+  mutating func beginStepNumberEdit(id: UUID) {
+    endStepNumberEdit(keep: true)
+    guard case .step? = annotation(withID: id) else { return }
+    creationDraft = nil
+    activePointerMetrics = nil
+    selectedObjectID = id
+    stepNumberEdit = StepNumberEdit(id: id, before: currentRecord)
+  }
+
+  /// Types a digit, or erases the last one.
+  mutating func typeStepDigit(_ digit: Int?) {
+    guard let edit = stepNumberEdit,
+      let index = annotations.firstIndex(where: { $0.id == edit.id }),
+      case .step(var value) = annotations[index]
+    else { return }
+    stepNumberEdit?.isFresh = false
+    let next: Int
+    if let digit {
+      next = edit.isFresh ? digit : value.number * 10 + digit
+    } else {
+      next = value.number / 10
+    }
+    guard next <= StepAnnotation.maximumNumber else { return }
+    value.number = next
+    annotations[index] = .step(value)
+  }
+
+  /// Ends typing. The steps that counted on from this one follow it.
+  mutating func endStepNumberEdit(keep: Bool) {
+    guard let edit = stepNumberEdit else { return }
+    stepNumberEdit = nil
+    let typed = annotation(withID: edit.id)
+    annotations = edit.before.annotations
+    guard keep, case .step(let new)? = typed, new.number > 0,
+      let index = annotations.firstIndex(where: { $0.id == edit.id }),
+      case .step(let old) = annotations[index], old.number != new.number
+    else { return }
+    renumberSteps(from: index, startingAt: old.number, as: new.number)
+    recordUndo(edit.before)
+    contentRevision &+= 1
   }
 
   // MARK: Highlights
@@ -1125,6 +1277,10 @@ struct EditorInteractionState: Equatable, Sendable {
     case .line(let value), .arrow(let value):
       return EditorGeometry.distance(from: point, toSegment: value.start, end: value.end)
         <= tolerance
+    case .step(let value):
+      guard !value.contains(point) else { return true }
+      guard let tip = value.tip else { return false }
+      return EditorGeometry.distance(from: point, toSegment: value.center, end: tip) <= tolerance
     case .text(let value):
       return EditorGeometry.containsRotatedFrame(
         value.frame,
@@ -1167,6 +1323,7 @@ struct EditorInteractionState: Equatable, Sendable {
     metrics: EditorPointerMetrics,
     styleSnapshot: EditorStyleSnapshot
   ) {
+    endStepNumberEdit(keep: true)
     activePointerMetrics = metrics
     creationDraft = nil
 
@@ -1216,6 +1373,20 @@ struct EditorInteractionState: Equatable, Sendable {
         current: point,
         style: styleSnapshot.stroke
       )
+    case .step:
+      // A click on a number picks it instead of covering it with another.
+      if let hit = step(at: point) {
+        selectedObjectID = hit.id
+        creationDraft = .selectionMove(
+          original: .step(hit), startPoint: point, hasChanged: false)
+        return
+      }
+      guard crop.appliedCropRect.contains(point) else { return }
+      selectedObjectID = nil
+      var created = StepAnnotation(
+        id: UUID(), number: nextStepNumber, center: point, style: styleSnapshot.stroke)
+      created.move(inside: crop.appliedCropRect)
+      creationDraft = .step(created)
     case .mosaic:
       guard crop.appliedCropRect.contains(point) else { return }
       creationDraft = .mosaic(
@@ -1269,6 +1440,9 @@ struct EditorInteractionState: Equatable, Sendable {
         points.append(current)
         creationDraft = .brush(points: points, style: style)
       }
+    case .step(var step):
+      step.point(to: EditorGeometry.clamp(point, to: bounds))
+      creationDraft = .step(step)
     case .highlight(let start, _, let style):
       var current = EditorGeometry.clamp(point, to: bounds)
       if keepsSquare {
@@ -1321,6 +1495,11 @@ struct EditorInteractionState: Equatable, Sendable {
       commitMosaic(points: points, style: style)
     case .brush(let points, let style):
       commitBrush(points: points, style: style)
+    case .step(let step):
+      pushUndoSnapshot()
+      annotations.append(.step(step))
+      selectedObjectID = step.id
+      contentRevision &+= 1
     case .highlight(let start, let current, let style):
       commitHighlight(from: start, to: current, style: style)
     }
@@ -1459,6 +1638,9 @@ struct EditorInteractionState: Equatable, Sendable {
       } else {
         annotations[index] = .arrow(value)
       }
+    case .step(var value):
+      value.move(by: delta, inside: bounds)
+      annotations[index] = .step(value)
     case .text(var value):
       let frame = value.frame.offsetBy(dx: delta.x, dy: delta.y)
       let center = CGPoint(x: frame.midX, y: frame.midY)
@@ -1483,6 +1665,7 @@ struct EditorInteractionState: Equatable, Sendable {
   // MARK: Crop reducer
 
   mutating func enterCropMode() {
+    endStepNumberEdit(keep: true)
     activeTool = .crop
     creationDraft = nil
     selectedObjectID = nil
