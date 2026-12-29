@@ -103,6 +103,21 @@ enum TableSearchState: Equatable {
   case found(RecognizedTable)
 }
 
+/// System buttons lose their color in a window without the keyboard.
+private struct MainButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(.white)
+      .padding(.vertical, 3)
+      .background(
+        Color(red: 0xE9 / 255, green: 0x65 / 255, blue: 0x48 / 255)
+          .opacity(configuration.isPressed ? 0.75 : 1),
+        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+      )
+      .contentShape(Rectangle())
+  }
+}
+
 struct TablePreview: View {
   let table: RecognizedTable
   let onCopyTable: () -> Void
@@ -153,7 +168,7 @@ struct TablePreview: View {
         Button(action: onCopyTable) {
           Text(tr("复制到 Excel", "Copy for Excel")).frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(MainButtonStyle())
         Button(action: onCopyMarkdown) {
           Text(tr("复制 Markdown", "Copy Markdown")).frame(maxWidth: .infinity)
         }

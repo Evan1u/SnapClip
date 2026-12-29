@@ -546,6 +546,7 @@ final class CaptureSessionController: InPlaceCapturePresenting {
       toolbarHost: NSHostingView(rootView: EditorToolbarView(core: core))
     )
 
+    core.toolbarFrameProvider = { [weak host] in host?.toolbarFrameOnScreen ?? .zero }
     core.onRequestClose = { [weak self] in
       self?.finishEditing()
     }

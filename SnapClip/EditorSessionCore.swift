@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 enum EditorPresentationError: LocalizedError, Equatable {
@@ -68,7 +69,12 @@ final class EditorSessionCore {
   private var isOCRWorking = false
   private var isQRCodeWorking = false
   private var qrRequestGeneration: UInt64 = 0
-  private var session: EditorActiveSession?
+  private let recognitionPanel = RecognitionPanelController()
+  private var session: EditorActiveSession? {
+    didSet {
+      if session == nil { recognitionPanel.close() }
+    }
+  }
   private var renderTask: Task<Void, Never>?
   private var ocrTask: Task<Void, Never>?
   private var qrTask: Task<Void, Never>?
@@ -98,6 +104,8 @@ final class EditorSessionCore {
   var onLongCaptureStart: (() -> Void)?
   /// Where the edited image sits on screen, for pinning it in place.
   var pinFrameProvider: (() -> CGRect)?
+  /// The toolbar on screen, which the recognition panel must not cover.
+  var toolbarFrameProvider: (() -> CGRect)?
 
   init(
     canvas: EditorCanvasView,
@@ -350,6 +358,9 @@ final class EditorSessionCore {
     if state.activeTool != .ocr || state.contentRevision != tableRevision {
       invalidateTable()
     }
+    if state.activeTool != .ocr {
+      recognitionPanel.close()
+    }
     var selectedIsText = false
     var selectedIsHighlight = false
     var highlight = styleStore.highlightDefaults
@@ -470,6 +481,7 @@ final class EditorSessionCore {
       canvas.commitPendingInlineText()
     }
     if tool == .crop, let onCropStart, onCropStart() {
+      recognitionPanel.close()
       return
     }
     if tool != .qrCode {
@@ -480,15 +492,16 @@ final class EditorSessionCore {
     case .selection:
       toolbarModel.styleMenuPresentedTool =
         canvas.snapshotInteractionState().selectedObjectID != nil ? .selection : nil
-    case .rectangle, .ellipse, .line, .arrow, .step, .brush, .text, .mosaic, .highlight, .ocr:
+    case .rectangle, .ellipse, .line, .arrow, .step, .brush, .text, .mosaic, .highlight:
       toolbarModel.styleMenuPresentedTool = tool
-    case .crop, .qrCode:
+    case .crop, .ocr, .qrCode:
       toolbarModel.styleMenuPresentedTool = nil
     }
     if tool == .mosaic {
       canvas.refreshMosaicCursor()
     }
     if tool == .ocr {
+      showRecognitionPanel()
       prepareOCRSelection()
     }
     if tool == .qrCode {
@@ -512,6 +525,32 @@ final class EditorSessionCore {
   }
 
   // MARK: OCR
+
+  var recognitionPanelFrame: CGRect? { recognitionPanel.frame }
+
+  private func showRecognitionPanel() {
+    guard session != nil, let window = canvas.window else { return }
+    let changes = toolbarModel.$tableSearch.map { _ in () }
+      .merge(with: toolbarModel.$model.map(\.isOCRWorking).removeDuplicates().map { _ in () })
+    recognitionPanel.show(
+      RecognitionPanelView(
+        viewModel: toolbarModel,
+        onAction: { [weak self] in self?.handleStyleAction($0) },
+        onClose: { [weak self] in self?.recognitionPanel.close() }
+      ),
+      updatingWith: changes.eraseToAnyPublisher(),
+      above: window,
+      places: { [weak self, weak window] in
+        guard let self, let window else { return (.zero, .zero, .zero) }
+        return (
+          canvas.pictureFrameOnScreen,
+          toolbarFrameProvider?() ?? .zero,
+          // An overlay covers the menu bar, a window doesn't.
+          forcesPanelOnTop ? window.frame : (window.screen ?? .main)?.visibleFrame ?? window.frame
+        )
+      }
+    )
+  }
 
   private func copyAllOCRText() {
     guard session != nil, !isOCRWorking else { return }

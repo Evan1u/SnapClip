@@ -108,6 +108,8 @@ enum Btn {
     QrOpen,
     /// Swallows clicks on the bar background.
     Bar,
+    /// The background of the OCR panel, which moves it.
+    Panel,
 }
 
 struct TextBox {
@@ -142,6 +144,10 @@ struct Edit {
     word_sel: Option<(usize, usize)>,
     word_drag: bool,
     sheet: Option<Sheet>,
+    /// Upper left corner of the OCR panel after it was dragged.
+    panel_at: Option<P>,
+    /// From the corner of the OCR panel to the mouse, while it is dragged.
+    panel_grab: P,
     codes: Vec<qr::Code>,
     code: Option<usize>,
 }
@@ -977,6 +983,8 @@ impl Edit {
             word_sel: None,
             word_drag: false,
             sheet: None,
+            panel_at: None,
+            panel_grab: P::default(),
             codes: Vec::new(),
             code: None,
         }
@@ -1033,6 +1041,9 @@ impl Edit {
     }
 
     fn cursor(&self, k: f32) -> Option<PCWSTR> {
+        if self.down == Some(Btn::Panel) || self.down.is_none() && self.hover == Some(Btn::Panel) {
+            return Some(IDC_SIZEALL);
+        }
         if self.down == Some(Btn::Dim) || self.button_at(self.mouse).is_some() && self.ed.gesture.is_none() {
             return Some(IDC_ARROW);
         }
@@ -1094,6 +1105,8 @@ impl Edit {
             self.text.as_mut().unwrap().buf.set_caret(at, true);
         } else if self.down == Some(Btn::Dim) {
             self.slide(cx, k);
+        } else if self.down == Some(Btn::Panel) {
+            self.panel_at = Some(p(self.mouse.x / k - self.panel_grab.x, self.mouse.y / k - self.panel_grab.y));
         } else {
             self.ed.pointer_drag(q, shift);
         }
@@ -1114,6 +1127,11 @@ impl Edit {
         if self.down == Some(Btn::Dim) {
             self.ed.begin_dim();
             self.slide(cx, k);
+        }
+        if self.down == Some(Btn::Panel) {
+            if let Some((b, _)) = self.hits.iter().find(|h| h.1 == Btn::Panel) {
+                self.panel_grab = p((self.mouse.x - b.x) / k, (self.mouse.y - b.y) / k);
+            }
         }
         if self.down.is_some() {
             return;
@@ -1237,6 +1255,7 @@ impl Edit {
         self.words.clear();
         self.word_sel = None;
         self.sheet = None;
+        self.panel_at = None;
         self.codes.clear();
         self.code = None;
         self.status = None;
@@ -1317,7 +1336,7 @@ impl Edit {
                     cx.cmds.push(if b == Btn::QrOpen { Cmd::OpenLink(t) } else { Cmd::CopyText(t) });
                 }
             }
-            Btn::Bar | Btn::Dim => {}
+            Btn::Bar | Btn::Panel | Btn::Dim => {}
         }
     }
 
@@ -1814,14 +1833,22 @@ impl Edit {
         if let Some((w, h)) = self.style_size(cx) {
             // Next to the toolbar, on whichever side has room.
             let y = if bar.bottom() + 6.0 + h <= screen.bottom() - 6.0 { bar.bottom() + 6.0 } else { bar.y - 6.0 - h };
-            let b = r(bar.center().x - w / 2.0, y, w, h).shifted_into(screen.inset(6.0));
+            let ocr = self.ed.tool == Tool::Ocr;
+            let b = match self.panel_at {
+                Some(at) if ocr => r(at.x, at.y, w, h).shifted_into(screen.inset(6.0)),
+                _ if ocr => layout::panel(area, bar, screen, w, h),
+                _ => r(bar.center().x - w / 2.0, y, w, h).shifted_into(screen.inset(6.0)),
+            };
             plate(b);
-            self.hits.push((b, Btn::Bar));
+            self.hits.push((b, if ocr { Btn::Panel } else { Btn::Bar }));
             self.paint_style(cx, d, b, fg);
             if let Some(s) = self.sheet.as_mut().filter(|_| self.ed.tool == Tool::Ocr) {
                 s.paint(d, r(b.x + 12.0, b.y + 8.0, b.w - 24.0, s.size().1), fg, k);
             }
-            if b.y > bar.y {
+            // Messages keep clear of a panel that touches the toolbar.
+            if ocr && (b.y - bar.bottom() - 6.0).abs() > 1.0 && (bar.y - 6.0 - b.bottom()).abs() > 1.0 {
+                anchor = bar;
+            } else if b.y > bar.y {
                 anchor = R::from_edges(bar.x, bar.y, bar.right(), b.bottom());
             } else {
                 anchor = R::from_edges(bar.x, b.y, bar.right(), bar.bottom());

@@ -60,6 +60,7 @@
 		F2C000000000000000000001 /* CameraBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C000000000000000000001 /* CameraBubble.swift */; };
 		F2A000000000000000000001 /* LongCaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000001 /* LongCaptureEngine.swift */; };
 		FB7000000000000000000003 /* TableRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7000000000000000000003 /* TableRecognition.swift */; };
+		FB7000000000000000000005 /* RecognitionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7000000000000000000005 /* RecognitionPanel.swift */; };
 		FB7000000000000000000002 /* TableExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7000000000000000000002 /* TableExport.swift */; };
 		FB7000000000000000000001 /* TableExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7000000000000000000001 /* TableExtractor.swift */; };
 		F2A000000000000000000000 /* LongScreenshotStitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A000000000000000000000 /* LongScreenshotStitcher.swift */; };
@@ -145,6 +146,7 @@
 		F1C000000000000000000001 /* CameraBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraBubble.swift; sourceTree = "<group>"; };
 		F1A000000000000000000001 /* LongCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongCaptureEngine.swift; sourceTree = "<group>"; };
 		FA7000000000000000000003 /* TableRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableRecognition.swift; sourceTree = "<group>"; };
+		FA7000000000000000000005 /* RecognitionPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecognitionPanel.swift; sourceTree = "<group>"; };
 		FA7000000000000000000002 /* TableExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableExport.swift; sourceTree = "<group>"; };
 		FA7000000000000000000001 /* TableExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableExtractor.swift; sourceTree = "<group>"; };
 		F1A000000000000000000000 /* LongScreenshotStitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongScreenshotStitcher.swift; sourceTree = "<group>"; };
@@ -244,6 +246,7 @@
 				F1C000000000000000000001 /* CameraBubble.swift */,
 				F1A000000000000000000001 /* LongCaptureEngine.swift */,
 				FA7000000000000000000003 /* TableRecognition.swift */,
+				FA7000000000000000000005 /* RecognitionPanel.swift */,
 				FA7000000000000000000002 /* TableExport.swift */,
 				FA7000000000000000000001 /* TableExtractor.swift */,
 				F1A000000000000000000000 /* LongScreenshotStitcher.swift */,
@@ -444,6 +447,7 @@
 				F2C000000000000000000001 /* CameraBubble.swift in Sources */,
 				F2A000000000000000000001 /* LongCaptureEngine.swift in Sources */,
 				FB7000000000000000000003 /* TableRecognition.swift in Sources */,
+				FB7000000000000000000005 /* RecognitionPanel.swift in Sources */,
 				FB7000000000000000000002 /* TableExport.swift in Sources */,
 				FB7000000000000000000001 /* TableExtractor.swift in Sources */,
 				F2A000000000000000000000 /* LongScreenshotStitcher.swift in Sources */,

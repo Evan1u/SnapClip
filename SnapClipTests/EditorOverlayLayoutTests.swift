@@ -38,6 +38,31 @@ final class EditorOverlayLayoutTests: XCTestCase {
     XCTAssertLessThanOrEqual(toolbar.width, screen.width - 24)
   }
 
+  func testRecognitionPanelLeavesThePictureVisible() {
+    let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let size = CGSize(width: 500, height: 330)
+    func panel(_ picture: CGRect) -> CGRect {
+      let toolbar = EditorOverlayLayout.toolbarFrame(
+        relativeTo: picture, screenBounds: screen, toolbarSize: CGSize(width: 760, height: 56))
+      let frame = EditorOverlayLayout.panelFrame(
+        picture: picture, toolbar: toolbar, screenBounds: screen, panelSize: size)
+      XCTAssertTrue(screen.contains(frame))
+      XCTAssertFalse(frame.intersects(toolbar), "\(picture)")
+      return frame
+    }
+    // Below the toolbar, right, left and above.
+    for picture in [
+      CGRect(x: 500, y: 550, width: 500, height: 300),
+      CGRect(x: 40, y: 100, width: 900, height: 800),
+      CGRect(x: 560, y: 100, width: 900, height: 800),
+      CGRect(x: 40, y: 80, width: 1430, height: 540),
+    ] {
+      XCTAssertFalse(panel(picture).intersects(picture), "\(picture)")
+    }
+    // Nowhere is free: a corner, and never the toolbar.
+    XCTAssertEqual(panel(screen).maxX, screen.maxX - 12)
+  }
+
   func testStatusStaysVisible() {
     let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
     let toolbar = CGRect(x: 200, y: 100, width: 600, height: 56)

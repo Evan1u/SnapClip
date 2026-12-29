@@ -58,6 +58,29 @@ pub fn beside(area: R, screen: R, w: f32, h: f32, min_h: f32, gap: f32) -> (R, b
     (r(b.x.round(), b.y.round(), b.w.floor(), b.h.floor()), inside)
 }
 
+/// The panel of the text recognition, which must not cover the picture: next to
+/// the toolbar, beside the picture, or on its other side. Where nothing is free,
+/// the place that covers least of the picture.
+pub fn panel(picture: R, bar: R, screen: R, w: f32, h: f32) -> R {
+    let area = screen.inset(6.0);
+    let under = bar.center().y >= picture.center().y;
+    let (above, below) = (bar.y - 6.0 - h, bar.bottom() + 6.0);
+    let center = |y: f32| r(bar.center().x - w / 2.0, y, w, h);
+    let mut places = vec![center(if under { below } else { above })];
+    for x in [picture.right() + MARGIN, picture.x - MARGIN - w] {
+        places.extend([picture.y, above, below].map(|y| r(x, y, w, h)));
+    }
+    places.push(center(if under { picture.y - MARGIN - h } else { picture.bottom() + MARGIN }));
+    for x in [area.right() - w, area.x] {
+        places.extend([area.bottom() - h, above, below, area.y].map(|y| r(x, y, w, h)));
+    }
+    let covered = |a: R, b: R| a.intersect(b).map_or(0.0, |c| c.w * c.h);
+    // The buttons matter more than the picture. The first of equal places wins.
+    let cost = |b: &R| covered(*b, picture) + covered(*b, bar) * 100.0;
+    let places = places.into_iter().map(|b| b.shifted_into(area));
+    places.min_by(|a, b| cost(a).total_cmp(&cost(b))).unwrap()
+}
+
 /// The magnifier: below and right of the mouse, or on the other side where the
 /// screen ends.
 pub fn loupe(mouse: P, screen: R, w: f32, h: f32, gap: f32) -> R {
@@ -97,6 +120,36 @@ mod tests {
         assert_eq!(at(r(0.0, 300.0, 1920.0, 700.0)), (r(1720.0, 0.0, 200.0, 290.0), false));
         assert_eq!(at(r(0.0, 100.0, 1920.0, 300.0)), (r(1720.0, 410.0, 200.0, 400.0), false));
         assert_eq!(at(S), (r(1710.0, 680.0, 200.0, 400.0), true));
+    }
+
+    #[test]
+    fn panel_leaves_the_picture_visible() {
+        let at = |a: R| {
+            let bar = toolbar(a, S, 798.0, 52.0);
+            let b = panel(a, bar, S, 500.0, 220.0);
+            assert!(S.contains_rect(b));
+            assert!(b.right() <= bar.x || b.x >= bar.right() || b.bottom() <= bar.y || b.y >= bar.bottom());
+            b
+        };
+        let free = |a: R| {
+            let b = at(a);
+            assert!(b.right() <= a.x || b.x >= a.right() || b.bottom() <= a.y || b.y >= a.bottom(), "{a:?} {b:?}");
+            b
+        };
+        // Below the toolbar, else beside the picture, else on its other side.
+        assert_eq!(free(r(800.0, 200.0, 300.0, 200.0)), r(700.0, 470.0, 500.0, 220.0));
+        assert_eq!(free(r(100.0, 100.0, 900.0, 800.0)), r(1012.0, 100.0, 500.0, 220.0));
+        assert_eq!(free(r(900.0, 100.0, 900.0, 800.0)), r(388.0, 100.0, 500.0, 220.0));
+        assert_eq!(free(r(100.0, 300.0, 1720.0, 650.0)).bottom(), 288.0);
+        // Above, where the toolbar is above.
+        assert_eq!(free(r(800.0, 700.0, 300.0, 370.0)).bottom(), 630.0);
+        for x in 0..10 {
+            for y in 0..8 {
+                free(r(x as f32 * 130.0, y as f32 * 80.0, 700.0, 480.0));
+            }
+        }
+        at(S);
+        at(r(20.0, 20.0, 1880.0, 1040.0));
     }
 
     #[test]

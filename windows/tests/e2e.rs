@@ -476,9 +476,12 @@ fn copies_a_table() {
     shots.take("70-table");
 
     let (w, h) = (sheet.size().0 + 24.0, sheet.size().1 + 54.0);
-    let below = bar.bottom() + 6.0 + h <= screen.bottom() - 6.0;
-    let top = if below { bar.bottom() + 6.0 } else { bar.y - 6.0 - h };
-    let panel = r(bar.center().x - w / 2.0, top, w, h).shifted_into(screen.inset(6.0));
+    let panel = layout::panel(area, bar, screen, w, h);
+    // The panel moves with the mouse, and its buttons with it.
+    let grab = p(panel.x + 4.0, panel.y + 4.0);
+    drag(grab, grab.offset(-40.0, -30.0));
+    shots.take("70-table-moved");
+    let panel = panel.offset(-40.0, -30.0).shifted_into(screen.inset(6.0));
     let button = |from_right: f32| p(panel.right() - from_right, panel.bottom() - 22.0);
     click(button(64.0));
     pump(300);

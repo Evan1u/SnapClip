@@ -187,16 +187,68 @@ final class TableTests: XCTestCase {
       pasteboard.string(forType: .html), "<meta charset=\"utf-8\"><table></table>")
   }
 
+  func testPanelStaysOffThePictureAndWhereItIsDragged() async throws {
+    let rows = [["编号", "数量"], ["007", "3"], ["008", "4"]]
+    let canvas = EditorCanvasView(
+      frame: CGRect(x: 0, y: 0, width: 300, height: 200),
+      sourcePixelSize: CGSize(width: 464, height: 318), styleStore: EditorToolStyleStore())
+    let screen = try XCTUnwrap(NSScreen.main).frame
+    let window = NSWindow(
+      contentRect: CGRect(x: screen.midX - 150, y: screen.midY, width: 300, height: 200),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    let core = EditorSessionCore(
+      canvas: canvas,
+      renderer: StubRenderer(),
+      tableService: StubTableService(table: RecognizedTable(rows: rows, isUncertain: false)),
+      clipboardService: TableClipboardSpy())
+    let data = try Data(contentsOf: Self.folder.appendingPathComponent("list.png"))
+    try core.begin(
+      pngData: data, pixelSize: CGSize(width: 464, height: 318), capturedAt: Date(),
+      target: .newCapture(capturedAt: Date()), sourceRevision: 0, pointsToImageScale: 2)
+
+    core.handleToolSelection(.ocr)
+    XCTAssertNil(core.toolbarModel.styleMenuPresentedTool)
+    let first = try XCTUnwrap(core.recognitionPanelFrame)
+    XCTAssertFalse(first.intersects(window.frame))
+    for _ in 0..<200 where core.recognitionPanelFrame?.width != 500 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let found = try XCTUnwrap(core.recognitionPanelFrame)
+    XCTAssertEqual(found.width, 500)
+    XCTAssertFalse(found.intersects(window.frame))
+
+    // After a drag it only changes its size.
+    let panel = try XCTUnwrap(window.childWindows?.first)
+    panel.setFrameOrigin(CGPoint(x: found.minX + 30, y: found.minY + 20))
+    core.toolbarModel.tableSearch = .none
+    for _ in 0..<200 where core.recognitionPanelFrame?.width == 500 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let moved = try XCTUnwrap(core.recognitionPanelFrame)
+    XCTAssertEqual(moved.minX, found.minX + 30)
+    XCTAssertEqual(moved.maxY, found.maxY + 20)
+
+    core.handleToolSelection(.rectangle)
+    XCTAssertNil(core.recognitionPanelFrame)
+    XCTAssertEqual(window.childWindows?.count ?? 0, 0)
+    core.handleToolSelection(.ocr)
+    XCTAssertNotNil(core.recognitionPanelFrame)
+    core.shutdown()
+    XCTAssertNil(core.recognitionPanelFrame)
+  }
+
   func testPanelFitsTheTable() throws {
     let rows = try XCTUnwrap(json("expected")["codes"] as? [[String]])
-    let panel = EditorToolStylePanel(
+    let model = EditorToolbarViewModel(
       model: EditorToolbarModel(
-        tool: .ocr, canUndo: false, isFrozen: false, isSaving: false, hasCropDraft: false),
-      tool: .ocr,
-      tableSearch: .found(RecognizedTable(rows: rows, isUncertain: false)),
-      onAction: { _ in }, onDismiss: {}, onPalette: {}
-    )
-    let host = NSHostingView(rootView: panel.background(Color(nsColor: .windowBackgroundColor)))
+        tool: .ocr, canUndo: false, isFrozen: false, isSaving: false, hasCropDraft: false))
+    model.tableSearch = .found(RecognizedTable(rows: rows, isUncertain: false))
+    let host = NSHostingView(
+      rootView: RecognitionPanelView(viewModel: model, onAction: { _ in }, onClose: {}))
     host.frame = CGRect(origin: .zero, size: host.fittingSize)
     XCTAssertEqual(host.frame.width, 500)
     XCTAssertGreaterThan(host.frame.height, 200)

@@ -229,6 +229,10 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
 
     let workspace = EditorWorkspaceView(canvas: canvas, toolbar: EditorToolbarView(core: core))
     self.workspace = workspace
+    core.toolbarFrameProvider = { [weak workspace] in
+      guard let workspace, let window = workspace.window else { return .zero }
+      return window.convertToScreen(workspace.convert(workspace.toolbarHost.frame, to: nil))
+    }
 
     let createdWindow = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),

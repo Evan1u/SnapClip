@@ -367,6 +367,12 @@ final class EditorCanvasView: NSView {
     inlineEditor != nil
   }
 
+  /// The visible part of the picture.
+  var pictureFrameOnScreen: CGRect {
+    guard let window else { return .zero }
+    return window.convertToScreen(convert(viewport.displayRect.intersection(bounds), to: nil))
+  }
+
   func showOCRSelection(image: NSImage?) {
     guard interactionState.activeTool == .ocr else {
       ocrSelectionView.isHidden = true

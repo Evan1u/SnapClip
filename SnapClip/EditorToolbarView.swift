@@ -515,8 +515,6 @@ struct EditorToolStylePanel: View {
 
   private var ocrMenu: some View {
     VStack(spacing: 10) {
-      Text(tr("整图文字识别", "Recognize All Text"))
-        .font(.headline)
       Button {
         onAction(.copyAllOCRText)
       } label: {
