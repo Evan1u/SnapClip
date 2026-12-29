@@ -130,7 +130,11 @@ final class TableTests: XCTestCase {
       rows: [["编号", "公式"], ["007", "=1+1"]], isUncertain: false)
     let clipboard = TableClipboardSpy()
     let core = EditorSessionCore(
-      canvas: EditorCanvasView(frame: CGRect(x: 0, y: 0, width: 400, height: 300)),
+      canvas: EditorCanvasView(
+        frame: CGRect(x: 0, y: 0, width: 400, height: 300),
+        sourcePixelSize: CGSize(width: 464, height: 318),
+        styleStore: EditorToolStyleStore()
+      ),
       renderer: StubRenderer(),
       tableService: StubTableService(table: table),
       clipboardService: clipboard
@@ -140,7 +144,7 @@ final class TableTests: XCTestCase {
     let data = try Data(contentsOf: Self.folder.appendingPathComponent("list.png"))
     try core.begin(
       pngData: data, pixelSize: CGSize(width: 464, height: 318), capturedAt: Date(),
-      target: .newCapture, sourceRevision: 0, pointsToImageScale: 2)
+      target: .newCapture(capturedAt: Date()), sourceRevision: 0, pointsToImageScale: 2)
     core.handleToolSelection(.ocr)
     for _ in 0..<200 where core.toolbarModel.tableSearch != .found(table) {
       try await Task.sleep(for: .milliseconds(10))
