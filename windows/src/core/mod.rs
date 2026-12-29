@@ -13,5 +13,7 @@ pub mod ocr;
 pub mod qr;
 pub mod record;
 pub mod stitch;
+pub mod table;
+pub mod table_export;
 pub mod text_edit;
 pub mod update;

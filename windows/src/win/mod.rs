@@ -17,6 +17,7 @@ mod panel;
 mod pin;
 mod record;
 mod setup;
+pub mod sheet;
 pub mod sound;
 pub mod sys;
 pub mod tape;
@@ -135,6 +136,8 @@ enum Cmd {
     EditOcr,
     EditQr,
     CopyText(String),
+    /// A table as HTML and plain text, or as plain text alone.
+    CopyTable { html: Option<String>, text: String, done: String },
     OpenLink(String),
     Item(u64, ItemCmd),
     ClearHistory,
@@ -777,6 +780,16 @@ impl App {
                     Err(_) => self.edit_status(tr("无法把文字写入剪贴板。", "Couldn't copy the text to the clipboard."), true),
                 }
             }
+            Cmd::CopyTable { html, text, done } => {
+                let copied = match &html {
+                    Some(html) => sys::copy_table(self.cx.main, html, &text),
+                    None => sys::copy_text(self.cx.main, &text),
+                };
+                match copied {
+                    Ok(()) => self.edit_status(&done, false),
+                    Err(_) => self.edit_status(tr("无法把表格写入剪贴板。", "Couldn't copy the table to the clipboard."), true),
+                }
+            }
             Cmd::OpenLink(url) => {
                 if qr::link_host(&url).is_some() && sys::open_url(url.trim()) {
                     self.end_session();
@@ -1117,7 +1130,7 @@ impl App {
             }
             Event::EditOcr { gen, result } if gen == self.cx.gen => {
                 if let Some(s) = &mut self.session {
-                    s.show_ocr(result);
+                    s.show_ocr(&self.cx, result);
                 }
             }
             Event::EditQr { gen, codes } if gen == self.cx.gen => {

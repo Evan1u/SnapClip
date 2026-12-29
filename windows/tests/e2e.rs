@@ -10,9 +10,10 @@ use snapclip::core::editor::*;
 use snapclip::core::geom::*;
 use snapclip::core::image::Image;
 use snapclip::core::lang::Lang;
-use snapclip::core::layout;
+use snapclip::core::{layout, table, table_export};
 use snapclip::win::gfx::{ty, Gfx};
-use snapclip::win::sys;
+use snapclip::win::sheet::Sheet;
+use snapclip::win::{ocr, sys};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -248,6 +249,20 @@ fn pin() -> Option<(HWND, R)> {
     Some((h, sys::rect_of(rc)))
 }
 
+fn clipboard_html() -> Option<String> {
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let html = GetClipboardData(RegisterClipboardFormatW(w!("HTML Format"))).ok().map(|h| {
+            let h = HGLOBAL(h.0);
+            let s = std::slice::from_raw_parts(GlobalLock(h) as *const u8, GlobalSize(h)).to_vec();
+            let _ = GlobalUnlock(h);
+            String::from_utf8(s).unwrap()
+        });
+        let _ = CloseClipboard();
+        html
+    }
+}
+
 /// Many numbered lines, some of them blank.
 fn page_picture(g: &Gfx, w: u32, h: u32) -> Image {
     let mut px = vec![255u8; (w * h * 4) as usize];
@@ -283,6 +298,12 @@ impl Shots {
         pump(350);
         let img = sys::capture(self.1).unwrap();
         std::fs::write(self.0.join(format!("{name}.png")), img.to_png().unwrap()).unwrap();
+        if name.starts_with('7') {
+            let png = img.crop(0, 400, 1400.min(img.w), 420).to_png().unwrap();
+            for (i, c) in png.chunks(3000).enumerate() {
+                println!("DUMP {name} {i} {}", c.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            }
+        }
         img
     }
 }
@@ -419,6 +440,72 @@ fn news_after_an_update() {
     pump(500);
     let _app = start();
     assert!(news().is_none(), "told once");
+}
+
+/// A picture of a table: seen in the panel, copied for Excel and as Markdown.
+#[test]
+#[ignore = "takes over mouse, keyboard and clipboard"]
+fn copies_a_table() {
+    let (_turn, screen, shots) = prepare();
+    let picture = Image::from_png(include_bytes!("../../fixtures/tables/english.png")).unwrap();
+    // The same recognition as in the app, to know what to expect.
+    let words = match ocr::recognize(&picture) {
+        Ok(words) => words,
+        Err(e) => return eprintln!("SKIPPED: {e}"),
+    };
+    let found = table::extract(&words, table::Boxes::Tight).expect("a table");
+    println!("{:?}", found.rows);
+    assert_eq!((found.rows.len(), found.rows[0].len()), (5, 4));
+    let area = r(60.0, 50.0, picture.w as f32, picture.h as f32);
+    let sheet = Sheet::new(&Gfx::new().unwrap(), found.clone());
+
+    sys::Settings { lang: Lang::Chinese, ..Default::default() }.save();
+    PICTURE.with(|c| *c.borrow_mut() = Some(picture));
+    let stage = unsafe {
+        let inst: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+        let wc = WNDCLASSW { lpfnWndProc: Some(stage_proc), hInstance: inst, lpszClassName: w!("TableStage"), ..Default::default() };
+        RegisterClassW(&wc);
+        let (w, h) = (area.w as i32, area.h as i32);
+        CreateWindowExW(WS_EX_TOPMOST, w!("TableStage"), w!("Table"), WS_POPUP | WS_VISIBLE, 60, 50, w, h, None, None, Some(inst), None)
+            .unwrap()
+    };
+    pump(300);
+    let _app = App(Command::new(EXE).arg("--background").spawn().unwrap());
+    wait("tray window", || unsafe { FindWindowW(w!("SnapClipMain"), None) }.is_ok());
+    pump(400);
+    chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+    wait("selection overlay", || overlay().is_some());
+    select(area);
+    let bar = layout::toolbar(area, screen, 758.0, 52.0);
+    click(tool(bar, 10));
+    pump(4000);
+    shots.take("70-table");
+
+    let (w, h) = (sheet.size().0 + 24.0, sheet.size().1 + 54.0);
+    let below = bar.bottom() + 6.0 + h <= screen.bottom() - 6.0;
+    let top = if below { bar.bottom() + 6.0 } else { bar.y - 6.0 - h };
+    let panel = r(bar.center().x - w / 2.0, top, w, h).shifted_into(screen.inset(6.0));
+    let button = |from_right: f32| p(panel.right() - from_right, panel.bottom() - 22.0);
+    click(button(64.0));
+    pump(300);
+    let html = clipboard_html().expect("HTML on the clipboard");
+    assert!(html.contains(&table_export::html(&found.rows)), "{html}");
+    let text = sys::paste_text(HWND::default()).unwrap();
+    assert_eq!(text.replace("\r\n", "\n"), table_export::tsv(&found.rows));
+    shots.take("71-table-copied");
+    click(button(172.0));
+    pump(300);
+    assert!(clipboard_html().is_none());
+    let text = sys::paste_text(HWND::default()).unwrap();
+    assert_eq!(text.replace("\r\n", "\n"), table_export::markdown(&found.rows));
+
+    chord(&[VK_ESCAPE]);
+    chord(&[VK_ESCAPE]);
+    wait("overlay to close", || overlay().is_none());
+    sys::Settings::default().save();
+    unsafe {
+        let _ = DestroyWindow(stage);
+    }
 }
 
 /// The window with the buttons of a recording, known by its size.
