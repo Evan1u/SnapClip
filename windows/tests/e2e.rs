@@ -470,8 +470,8 @@ fn copies_a_table() {
     chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
     wait("selection overlay", || overlay().is_some());
     select(area);
-    let bar = layout::toolbar(area, screen, 758.0, 52.0);
-    click(tool(bar, 10));
+    let bar = layout::toolbar(area, screen, 798.0, 52.0);
+    click(tool(bar, 11));
     pump(4000);
     shots.take("70-table");
 
