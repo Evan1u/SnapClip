@@ -140,6 +140,37 @@ fn overlapping_highlights_are_one_bright_area() {
 }
 
 #[test]
+fn steps_have_a_centred_number_and_an_arrow() {
+    let white = Image::from_vec(400, 200, vec![255; 400 * 200 * 4]);
+    let at = |i: u32| p(50.0 + 100.0 * i as f32, 60.0);
+    let step = |i: u32, number: u32, tip: Option<P>| {
+        note(Kind::Step { number, at: at(i), radius: 30.0, tip }, 0xE96548, 4.0)
+    };
+    let notes = [step(0, 1, None), step(1, 8, None), step(2, 28, Some(p(250.0, 180.0))), step(3, 888, None)];
+    // Exported from a crop, so that positions have to be shifted.
+    let out = gfx().export(&white, r(10.0, 20.0, 380.0, 180.0), &notes).unwrap();
+    if let Ok(dir) = std::env::var("SNAPCLIP_SHOTS") {
+        std::fs::write(std::path::Path::new(&dir).join("steps.png"), out.to_png().unwrap()).unwrap();
+    }
+    let coral = [0x48, 0x65, 0xE9, 255];
+    for i in 0..4 {
+        let c = at(i).offset(-10.0, -20.0);
+        assert_eq!(out.pixel(c.x as u32, c.y as u32 - 27), coral, "disc {i}");
+        assert_eq!(out.pixel(c.x as u32, c.y as u32 - 33), [255; 4], "outside {i}");
+        // The number is white, stays well inside and is in the middle.
+        let ink = |x: i32, y: i32| out.pixel((c.x as i32 + x) as u32, (c.y as i32 + y) as u32)[0] > 200;
+        let dots: Vec<(i32, i32)> =
+            (-29..29).flat_map(|y| (-29..29).map(move |x| (x, y))).filter(|(x, y)| x * x + y * y < 28 * 28 && ink(*x, *y)).collect();
+        let span = |v: Vec<i32>| (*v.iter().min().unwrap(), *v.iter().max().unwrap());
+        for (lo, hi) in [span(dots.iter().map(|d| d.0).collect()), span(dots.iter().map(|d| d.1).collect())] {
+            assert!((lo + hi + 1).abs() <= 3 && hi < 26, "number {i}: {lo}..{hi}");
+        }
+    }
+    assert_eq!(out.pixel(240, 110), coral, "arrow");
+    assert_eq!(out.pixel(240, 150), coral, "arrow head");
+}
+
+#[test]
 fn text_is_drawn_inside_its_measured_box() {
     let g = gfx();
     let white = Image::from_vec(400, 200, vec![255; 400 * 200 * 4]);
