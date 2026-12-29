@@ -54,5 +54,3 @@ jobs:
         with:
           name: mac-screenshots
           path: ${{ runner.temp }}/shots
-      - if: always()
-        run: xxd -p -c 1500 "$RUNNER_TEMP/shots/table-panel.png" | sed 's/^/DUMP /'
