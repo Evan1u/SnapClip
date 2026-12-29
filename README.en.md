@@ -36,7 +36,7 @@ Press the shortcut and the screen freezes. Drag out a region, mark it up right w
 <td width="50%" valign="top">
 <img src="docs/assets/readme/en/annotate.webp" alt="A screenshot with a box, an arrow, text and a blacked-out phone number">
 <h3>Annotate in place</h3>
-Rectangles, ellipses, lines, arrows, a brush and text, in the color and thickness you want. Brush over sensitive details to black them out, or switch to pixelation.
+Rectangles, ellipses, lines, arrows, a brush and text, in the color and thickness you want. For step-by-step pictures, click to place 1, 2, 3; delete one and the rest renumber. Brush over sensitive details to black them out, or switch to pixelation.
 </td>
 <td width="50%" valign="top">
 <img src="docs/assets/readme/en/highlight.webp" alt="Three cards, with only the middle one bright">
@@ -69,7 +69,11 @@ Copy, edit, save or pin a recent screenshot again at any time. History lives onl
 </td>
 </tr>
 <tr>
-<td colspan="2" valign="top">
+<td width="50%" valign="top">
+<h3>Copy tables</h3>
+When a picture shows a table, text recognition lists its rows and columns. Copy it for Excel or as Markdown with one click. Cells that are easily misread are marked orange so you can check them. All of it runs on your device.
+</td>
+<td width="50%" valign="top">
 <h3>Screen Recording</h3>
 Record any area as an MP4 or a GIF, with the computer's sound, your microphone and your camera if you like. Mouse clicks can be highlighted. Pause at any time; the finished file lands on your desktop, ready to paste.
 </td>
@@ -122,6 +126,7 @@ Versions 1.5.1 and earlier have no automatic updates, so you need to install a n
 | Capture a window | Click the window | Click the window |
 | Move the mouse pixel by pixel | Arrow keys, with <kbd>Shift</kbd> 10 pixels | Arrow keys, with <kbd>Shift</kbd> 10 pixels |
 | Finish and copy | Double-click the image or click ✓ | Double-click the image, <kbd>Enter</kbd> or click ✓ |
+| Numbered steps | <kbd>N</kbd> | <kbd>N</kbd> |
 | Long Screenshot | <kbd>L</kbd> | <kbd>L</kbd> |
 | Pin | <kbd>P</kbd> | <kbd>P</kbd> |
 | Record the screen | Click Record at the top of the screen while capturing | Click Record at the top of the screen while capturing |
