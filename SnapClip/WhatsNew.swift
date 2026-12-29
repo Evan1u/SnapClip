@@ -11,39 +11,25 @@ enum WhatsNew {
   }
 
   /// The version these notes are about. Later ones without notes stay quiet.
-  static let version = "2.3.0"
+  static let version = "2.4.0"
   /// The version that ran last. Versions before 2.3.0 did not store it.
   static let preferenceKey = "lastVersion"
 
   static var notes: [Note] {
     [
       Note(
-        symbol: "video",
-        title: tr("录屏", "Screen Recording"),
+        symbol: "1.circle",
+        title: tr("序号标注", "Numbered Steps"),
         text: tr(
-          "按截图快捷键，点屏幕上方的“录屏”，框选区域就能录。可以存成 MP4 或 GIF，也能录下电脑声音、麦克风和摄像头。",
-          "Press the capture shortcut, click Record at the top of the screen and choose an area. Save an MP4 or a GIF, with sound, microphone and camera."
+          "点工具栏的 ① 或按 N，单击依次放上 1、2、3。按住拖动会带出箭头，双击可以改数字，删掉一个后面的自动补上。",
+          "Click ① in the toolbar or press N, then click to place 1, 2, 3. Drag to add an arrow, double-click to change a number, and delete one to renumber the rest."
         )),
       Note(
-        symbol: "rectangle.topthird.inset.filled",
-        title: tr("屏幕上方的工具条", "A Bar at the Top of the Screen"),
+        symbol: "tablecells",
+        title: tr("复制表格", "Copy Tables"),
         text: tr(
-          "截图时直接切换到长截图、录屏或提取文字。挡住内容时，可以拖到别处。",
-          "Switch to a long screenshot, a recording or copying text while you capture. Drag the bar if it is in the way."
-        )),
-      Note(
-        symbol: "macwindow",
-        title: tr("自动框出窗口", "Windows Are Outlined"),
-        text: tr(
-          "鼠标下的窗口会自动框出来，点一下就截好，不用再按空格。按住拖动仍是自由框选。",
-          "The window under the mouse is outlined. Click to capture it, without pressing Space, or drag for any region."
-        )),
-      Note(
-        symbol: "plus.magnifyingglass",
-        title: tr("放大镜", "Magnifier"),
-        text: tr(
-          "选择时显示放大的像素、坐标和颜色值。方向键每次移动 1 个像素，加 Shift 是 10 个。",
-          "See enlarged pixels, position and color while you select. Arrow keys move by 1 pixel, with Shift by 10."
+          "截图里有表格时，点工具栏的“OCR”，会列出行和列，可以复制到 Excel，或复制成 Markdown。容易认错的格子标成橙色。",
+          "When a picture shows a table, OCR in the toolbar lists its rows and columns. Copy it for Excel or as Markdown. Cells that are easily misread are marked orange."
         )),
     ]
   }
