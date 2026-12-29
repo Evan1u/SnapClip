@@ -245,6 +245,138 @@ final class EditorModelsTests: XCTestCase {
     XCTAssertEqual(stroke.style.nominalLineWidth, 8)
   }
 
+  // MARK: Steps
+
+  private func steps(in state: EditorInteractionState) -> [StepAnnotation] {
+    state.annotations.compactMap {
+      if case .step(let value) = $0 { return value }
+      return nil
+    }
+  }
+
+  private func numbers(_ state: EditorInteractionState) -> [Int] {
+    steps(in: state).map(\.number)
+  }
+
+  private func click(_ state: inout EditorInteractionState, _ x: CGFloat, _ y: CGFloat) {
+    let point = CGPoint(x: x, y: y)
+    state.pointerDown(at: point, metrics: metrics(1), styleSnapshot: snapshot(1))
+    state.pointerUp(at: point)
+  }
+
+  /// Steps at (50, 100), (100, 100) and so on, each 15 pixels in radius.
+  private func makeSteps(_ count: Int) -> EditorInteractionState {
+    var state = makeState(size: CGSize(width: 400, height: 300), scale: 1, tool: .step)
+    for index in 1...count {
+      click(&state, 50 * CGFloat(index), 100)
+    }
+    return state
+  }
+
+  private func type(_ digits: [Int], into index: Int, of state: inout EditorInteractionState) {
+    state.beginStepNumberEdit(id: steps(in: state)[index].id)
+    digits.forEach { state.typeStepDigit($0) }
+    state.endStepNumberEdit(keep: true)
+  }
+
+  func testStepsCountOnAndCloseTheGap() {
+    var state = makeSteps(3)
+    XCTAssertEqual(numbers(state), [1, 2, 3])
+    XCTAssertEqual(state.activeTool, .step)
+    let ids = steps(in: state).map(\.id)
+
+    // A click on a number selects it, even with the step tool.
+    click(&state, 105, 100)
+    XCTAssertEqual(numbers(state), [1, 2, 3])
+    XCTAssertEqual(state.selectedObjectID, ids[1])
+
+    state.deleteSelection()
+    XCTAssertEqual(numbers(state), [1, 2])
+    state.undo()
+    XCTAssertEqual(numbers(state), [1, 2, 3])
+    XCTAssertEqual(steps(in: state).map(\.id), ids)
+    state.redo()
+    click(&state, 300, 200)
+    XCTAssertEqual(numbers(state), [1, 2, 3])
+  }
+
+  func testLaterStepsFollowATypedNumber() {
+    var state = makeSteps(4)
+    type([2, 0], into: 2, of: &state)
+    XCTAssertEqual(numbers(state), [1, 2, 20, 21])
+    XCTAssertEqual(state.nextStepNumber, 22)
+
+    // The jump to 20 was made on purpose and stays.
+    state.selectedObjectID = steps(in: state)[0].id
+    state.deleteSelection()
+    XCTAssertEqual(numbers(state), [1, 20, 21])
+    state.undo()
+    state.undo()
+    XCTAssertEqual(numbers(state), [1, 2, 3, 4], "typing is one step")
+    type([4], into: 0, of: &state)
+    XCTAssertEqual(numbers(state), [4, 5, 6, 7])
+  }
+
+  func testTypingANumberCanBeCancelledAndNeverLeavesABlank() {
+    var state = makeSteps(2)
+    let undoCount = state.undoStack.count
+    let first = steps(in: state)[0].id
+    state.beginStepNumberEdit(id: first)
+    for digit in [1, 2, 3, 4] { state.typeStepDigit(digit) }
+    XCTAssertEqual(numbers(state), [123, 2])
+    state.typeStepDigit(nil)
+    XCTAssertEqual(numbers(state), [12, 2])
+    state.endStepNumberEdit(keep: false)
+    XCTAssertEqual(numbers(state), [1, 2])
+
+    state.beginStepNumberEdit(id: first)
+    state.typeStepDigit(nil)
+    XCTAssertEqual(numbers(state), [0, 2])
+    click(&state, 50, 100)
+    XCTAssertEqual(numbers(state), [1, 2])
+    XCTAssertEqual(state.undoStack.count, undoCount)
+  }
+
+  func testStepsWithArrowsStayInOnePiece() {
+    var state = makeState(size: CGSize(width: 400, height: 300), scale: 1, tool: .step)
+    func drag(from start: CGPoint, to end: CGPoint) {
+      state.pointerDown(at: start, metrics: metrics(1), styleSnapshot: snapshot(1))
+      state.pointerDragged(to: end)
+      state.pointerUp(at: end)
+    }
+    drag(from: CGPoint(x: 2, y: 100), to: CGPoint(x: 100, y: 100))
+    XCTAssertEqual(steps(in: state)[0].center, CGPoint(x: 15, y: 100), "whole circle inside")
+    XCTAssertEqual(steps(in: state)[0].tip, CGPoint(x: 100, y: 100))
+
+    drag(from: CGPoint(x: 15, y: 100), to: CGPoint(x: 900, y: 120))
+    XCTAssertEqual(steps(in: state)[0].center, CGPoint(x: 315, y: 120), "stops at the edge")
+    XCTAssertEqual(steps(in: state)[0].tip, CGPoint(x: 400, y: 120))
+
+    XCTAssertTrue(state.updateSelectedShapeStroke(nominalLineWidth: 8))
+    XCTAssertEqual(steps(in: state)[0].radius, 21)
+
+    // A tiny drag is a click.
+    drag(from: CGPoint(x: 200, y: 200), to: CGPoint(x: 206, y: 200))
+    XCTAssertEqual(numbers(state), [1, 2])
+    XCTAssertNil(steps(in: state)[1].tip)
+  }
+
+  func testRecroppingMovesStepsInOnePiece() {
+    let step = StepAnnotation(
+      id: UUID(), number: 20, center: CGPoint(x: 50, y: 60), tip: CGPoint(x: 90, y: 100),
+      style: snapshot(1).stroke)
+    let moved = CropAnnotationMath.offsetAnnotations(
+      [.step(step)], offset: CGSize(width: -10, height: 5))
+    guard case .step(let value)? = moved.first else { return XCTFail("Expected step") }
+    XCTAssertEqual(value.center, CGPoint(x: 40, y: 65))
+    XCTAssertEqual(value.tip, CGPoint(x: 80, y: 105))
+    XCTAssertEqual(value.number, 20)
+    // The numbering goes on after the crop, which starts a new state.
+    let state = EditorInteractionState(
+      sourcePixelSize: CGSize(width: 200, height: 200), annotations: moved)
+    XCTAssertEqual(state.nextStepNumber, 21)
+  }
+
   func testHighlightIsSelectedAfterDrawingAndSharesOneOpacity() {
     var state = makeState(tool: .highlight)
     drag(&state, from: CGPoint(x: 10, y: 10), to: CGPoint(x: 50, y: 40))

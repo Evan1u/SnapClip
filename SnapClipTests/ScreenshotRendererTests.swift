@@ -317,6 +317,57 @@ final class ScreenshotRendererTests: XCTestCase {
     XCTAssertEqual(red(20, 35), 0, accuracy: 0.03, "stroke")
   }
 
+  func testStepsHaveACenteredNumberAndAnArrow() async throws {
+    let source = try makePNG(width: 400, height: 200, color: .init(red: 1, green: 1, blue: 1))
+    func step(_ index: Int, _ number: Int, tip: CGPoint? = nil) -> EditorAnnotation {
+      .step(
+        StepAnnotation(
+          id: UUID(), number: number, center: CGPoint(x: 50 + 100 * index, y: 60), tip: tip,
+          style: EditorStrokeStyle(
+            nominalLineWidth: 4, renderedLineWidthInPixels: 8,
+            color: RGBAColor(red: 0, green: 0, blue: 1))))
+    }
+    // 30 pixels in radius. Cropped, so that positions have to be shifted.
+    let output = try await ScreenshotRenderer().render(
+      sourcePNG: source,
+      cropRect: CGRect(x: 10, y: 20, width: 380, height: 180),
+      annotations: [
+        step(0, 1), step(1, 8), step(2, 28, tip: CGPoint(x: 250, y: 180)), step(3, 888),
+      ])
+    let bitmap = try makeBitmap(output)
+    let attachment = XCTAttachment(data: output, uniformTypeIdentifier: "public.png")
+    attachment.name = "steps"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+
+    func red(_ x: Int, _ y: Int) -> Int {
+      var pixel = [Int](repeating: 0, count: 5)
+      bitmap.getPixel(&pixel, atX: x, y: y)
+      return pixel[0]
+    }
+    for index in 0..<4 {
+      let (x, y) = (40 + 100 * index, 40)
+      XCTAssertLessThan(red(x, y - 27), 10, "disc \(index)")
+      XCTAssertGreaterThan(red(x, y - 33), 245, "outside \(index)")
+      var columns: [Int] = []
+      var rows: [Int] = []
+      for dy in -27...26 {
+        for dx in -27...26 where dx * dx + dy * dy < 27 * 27 && red(x + dx, y + dy) > 128 {
+          columns.append(dx)
+          rows.append(dy)
+        }
+      }
+      for values in [columns, rows] {
+        let low = try XCTUnwrap(values.min())
+        let high = try XCTUnwrap(values.max())
+        XCTAssertLessThanOrEqual(abs(low + high + 1), 2, "number \(index): \(low)...\(high)")
+        XCTAssertLessThan(high, 25)
+      }
+    }
+    XCTAssertLessThan(red(240, 90), 10, "arrow")
+    XCTAssertLessThan(red(240, 140), 10, "arrow head")
+  }
+
   // MARK: Helpers
 
   private struct PixelColor {

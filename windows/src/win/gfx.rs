@@ -682,6 +682,15 @@ impl<'a> Painter<'a> {
                     }
                 }
             },
+            Kind::Step { number, at, radius, tip } => {
+                if let Some(t) = tip {
+                    // From the rim, which the disc then covers.
+                    let f = (radius - w / 2.0) / at.dist(*t).max(*radius);
+                    self.arrow(p(at.x + (t.x - at.x) * f, at.y + (t.y - at.y) * f), *t, a.color, w);
+                }
+                self.disc(*at, *radius, a.color.0, 1.0);
+                self.number(*number, *at, *radius, if a.color.is_dark() { 0xFFFFFF } else { 0x262625 });
+            }
             // Part of the veil.
             Kind::Spot { .. } => {}
             Kind::Text { text, frame, font, size, angle } => {
@@ -698,6 +707,23 @@ impl<'a> Painter<'a> {
                 };
                 self.stroke_brush(points, w, *mode, &brush);
             }
+        }
+    }
+
+    /// Centres the ink rather than the line, which has room for accents.
+    fn number(&self, n: u32, at: P, radius: f32, rgb: u32) {
+        if n == 0 {
+            return;
+        }
+        let size = radius * [1.2, 1.05, 0.8][n.ilog10().min(2) as usize];
+        let Ok(l) = self.g.layout(&n.to_string(), ty(size).bold().center(), 4.0 * radius, 4.0 * radius) else { return };
+        unsafe {
+            let o = l.GetOverhangMetrics().unwrap_or_default();
+            let corner = p(
+                at.x - 2.0 * radius - (o.right - o.left) / 2.0,
+                at.y - 2.0 * radius - (o.bottom - o.top) / 2.0,
+            );
+            self.rt.DrawTextLayout(v(corner), &l, self.ink(rgb, 1.0), D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
     }
 

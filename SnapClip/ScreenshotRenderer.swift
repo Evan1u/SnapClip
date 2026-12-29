@@ -210,6 +210,17 @@ struct ScreenshotRenderer: ScreenshotRendering {
           context: context,
           arrow: true
         )
+      case .step(let value):
+        StepGeometry.draw(
+          number: value.number,
+          center: modelPoint(value.center),
+          tip: value.tip.map(modelPoint),
+          radius: value.radius,
+          lineWidth: value.style.renderedLineWidthInPixels,
+          color: value.style.color,
+          isFlipped: false,
+          in: context
+        )
       case .text(let value):
         drawText(
           annotation: value,
@@ -403,6 +414,95 @@ struct ScreenshotRenderer: ScreenshotRendering {
       blue: color.blue,
       alpha: color.alpha
     )
+  }
+}
+
+/// A numbered step. The canvas and the exported PNG both draw through here.
+enum StepGeometry {
+  static func draw(
+    number: Int,
+    center: CGPoint,
+    tip: CGPoint?,
+    radius: CGFloat,
+    lineWidth: CGFloat,
+    color: RGBAColor,
+    isFlipped: Bool,
+    in context: CGContext
+  ) {
+    let fill = ScreenshotRenderer.cgColor(color)
+    context.saveGState()
+    defer { context.restoreGState() }
+    context.setFillColor(fill)
+    context.setStrokeColor(fill)
+
+    if let tip {
+      let distance = hypot(tip.x - center.x, tip.y - center.y)
+      let direction = CGPoint(x: (tip.x - center.x) / distance, y: (tip.y - center.y) / distance)
+      func along(_ length: CGFloat, side: CGFloat = 0) -> CGPoint {
+        CGPoint(
+          x: center.x + direction.x * length - direction.y * side,
+          y: center.y + direction.y * length + direction.x * side
+        )
+      }
+      // From the rim, which the circle then covers. Short arrows keep a shaft.
+      let start = radius - lineWidth / 2
+      let head = min(max(lineWidth * 7, radius * 1.6), (distance - start) * 0.6)
+      let half = min(max(lineWidth * 1.1, head * 0.22), head * 0.6)
+      context.setLineWidth(lineWidth)
+      context.move(to: along(start))
+      context.addLine(to: along(distance - head + 1))
+      context.strokePath()
+      context.move(to: tip)
+      context.addLine(to: along(distance - head, side: half))
+      context.addLine(to: along(distance - head, side: -half))
+      context.closePath()
+      context.fillPath()
+    }
+
+    context.fillEllipse(
+      in: CGRect(
+        x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+    guard number > 0 else { return }
+    // Same threshold as on Windows.
+    let brightness = 0.299 * color.red + 0.587 * color.green + 0.114 * color.blue
+    context.setFillColor(
+      brightness < 160.0 / 255 ? CGColor(gray: 1, alpha: 1) : ScreenshotRenderer.cgColor(.graphite))
+    context.translateBy(x: center.x, y: center.y)
+    context.scaleBy(x: 1, y: isFlipped ? -1 : 1)
+    context.addPath(numberPath(number, radius: radius))
+    context.fillPath()
+  }
+
+  /// Outlines of the digits around the origin, y up. Centers the ink rather
+  /// than the line, which has room for accents.
+  static func numberPath(_ number: Int, radius: CGFloat) -> CGPath {
+    let text = String(number)
+    let size = radius * (text.count == 1 ? 1.2 : text.count == 2 ? 1.05 : 0.8)
+    // The system font is spaced differently at each size. One size, scaled,
+    // looks the same on the canvas and in the exported picture.
+    let drawn: CGFloat = 100
+    let line = CTLineCreateWithAttributedString(
+      NSAttributedString(
+        string: text, attributes: [.font: NSFont.systemFont(ofSize: drawn, weight: .bold)]))
+    let path = CGMutablePath()
+    for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+      let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any]
+      guard let font = attributes?[.font] as? NSFont else { continue }
+      let count = CTRunGetGlyphCount(run)
+      var glyphs = [CGGlyph](repeating: 0, count: count)
+      var positions = [CGPoint](repeating: .zero, count: count)
+      CTRunGetGlyphs(run, CFRange(), &glyphs)
+      CTRunGetPositions(run, CFRange(), &positions)
+      for (glyph, position) in zip(glyphs, positions) {
+        guard let outline = CTFontCreatePathForGlyph(font as CTFont, glyph, nil) else { continue }
+        path.addPath(
+          outline, transform: CGAffineTransform(translationX: position.x, y: position.y))
+      }
+    }
+    let ink = path.boundingBoxOfPath
+    var centered = CGAffineTransform(scaleX: size / drawn, y: size / drawn)
+      .translatedBy(x: -ink.midX, y: -ink.midY)
+    return path.copy(using: &centered) ?? path
   }
 }
 

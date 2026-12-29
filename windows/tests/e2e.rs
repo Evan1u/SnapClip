@@ -287,9 +287,9 @@ impl Shots {
     }
 }
 
-/// Button number `i` of the toolbar: 10 for editing, 4 others, 4 to finish.
+/// Button number `i` of the toolbar: 11 for editing, 4 others, 4 to finish.
 fn tool(bar: R, i: usize) -> P {
-    let splits = (i >= 10) as u8 + (i >= 14) as u8;
+    let splits = (i >= 11) as u8 + (i >= 15) as u8;
     p(bar.x + 26.0 + 40.0 * i as f32 + 13.0 * splits as f32, bar.y + 26.0)
 }
 
@@ -645,8 +645,8 @@ fn whole_workflow() {
     let (x, y) = (sel.right() as u32 - 1, sel.bottom() as u32 - 1);
     assert_eq!(dragging.pixel(x + 21 + 84, y + 21 + 60), live.pixel(x, y), "magnified pixel");
     mouse(MOUSEEVENTF_LEFTUP, p(sel.right() - 1.0, sel.bottom() - 1.0));
-    let bar = layout::toolbar(sel, screen, 758.0, 52.0);
-    hover(tool(bar, 7));
+    let bar = layout::toolbar(sel, screen, 798.0, 52.0);
+    hover(tool(bar, 8));
     shots.take("03-editor");
 
     // 2. Annotate.
@@ -656,17 +656,32 @@ fn whole_workflow() {
     drag(p(330.0, 330.0), p(460.0, 420.0));
     click(tool(bar, 4));
     drag(p(500.0, 420.0), p(600.0, 330.0));
-    click(tool(bar, 6));
+    click(tool(bar, 7));
     click(p(640.0, 380.0));
     type_text("你好 SnapClip");
     chord(&[VK_RETURN]);
     type_text("第二行x");
     chord(&[VK_BACK]);
     shots.take("04-typing");
-    click(tool(bar, 7));
+    // Numbers: a click, a drag for an arrow, then the first one becomes 12.
+    // While text is being typed, N is only a letter.
+    click(tool(bar, 0));
+    chord(&[VK_N]);
+    click(p(200.0, 290.0));
+    drag(p(260.0, 290.0), p(360.0, 300.0));
+    pump(600); // Not the second half of a double click.
+    click(p(200.0, 290.0));
+    click(p(200.0, 290.0));
+    chord(&[VK_1]);
+    chord(&[VK_2]);
+    shots.take("05-number");
+    chord(&[VK_RETURN]);
+    assert!(overlay().is_some(), "Enter only ends typing");
+    click(tool(bar, 8));
     drag(p(215.0, 212.0), p(400.0, 212.0));
     hover(p(420.0, 260.0));
     let drawn = shots.take("05-annotated");
+    assert_eq!(drawn.pixel(200, 278), [0x48, 0x65, 0xE9, 255], "number visible");
     assert_eq!(drawn.pixel(300, 212), [0, 0, 0, 255], "blackout visible");
     assert_eq!(drawn.pixel(200, 330), [0x48, 0x65, 0xE9, 255], "rectangle visible");
 
@@ -678,13 +693,13 @@ fn whole_workflow() {
     assert_eq!(shots.take("07-redone").pixel(300, 212), [0, 0, 0, 255], "redo brings it back");
 
     // 4. QR code: preview first, nothing opens by itself.
-    click(tool(bar, 11));
+    click(tool(bar, 12));
     pump(1500);
     click(p(680.0, 200.0));
     shots.take("08-qr");
 
     // 5. OCR where the system supports it.
-    click(tool(bar, 10));
+    click(tool(bar, 11));
     pump(4000);
     drag(p(135.0, 130.0), p(330.0, 130.0));
     shots.take("09-ocr");
@@ -699,6 +714,7 @@ fn whole_workflow() {
     let at = |x: f32, y: f32| out.pixel((x - sel.x) as u32, (y - sel.y) as u32);
     assert_eq!(at(300.0, 212.0), [0, 0, 0, 255]);
     assert_eq!(at(200.0, 330.0), [0x48, 0x65, 0xE9, 255]);
+    assert_eq!(at(200.0, 278.0), [0x48, 0x65, 0xE9, 255]);
     std::fs::write(shots.0.join("10-result.png"), out.to_png().unwrap()).unwrap();
 
     // 7. The window under the mouse is marked right away, and a click takes it.
@@ -737,11 +753,11 @@ fn whole_workflow() {
     let plain = shots.take("12-full-screen");
 
     // Highlights and the pen. Without room below, options go above the bar.
-    let bar = layout::toolbar(screen, screen, 758.0, 52.0);
+    let bar = layout::toolbar(screen, screen, 798.0, 52.0);
     let options = r(bar.center().x - 166.0, bar.y - 50.0, 332.0, 44.0);
     let option = |x: f32| p(options.x + 12.0 + x, options.center().y);
     let level = |img: &Image| img.pixel(500, 380)[1] as f32 / plain.pixel(500, 380)[1] as f32;
-    click(tool(bar, 8));
+    click(tool(bar, 9));
     drag(p(120.0, 110.0), p(480.0, 270.0));
     drag(p(600.0, 120.0), p(800.0, 300.0));
     click(option(88.0));
@@ -758,7 +774,7 @@ fn whole_workflow() {
     chord(&[VK_CONTROL, VK_Z]);
     hover(p(1001.0, 700.0));
     assert!((level(&shots.take("12-spots-undone")) - 0.25).abs() < 0.02, "one undo step");
-    click(tool(bar, 5));
+    click(tool(bar, 6));
     mouse(MOUSEEVENTF_LEFTDOWN, p(200.0, 440.0));
     for i in 0..=60 {
         let t = i as f32 / 60.0;
@@ -793,8 +809,8 @@ fn whole_workflow() {
         sw as f32 * z,
         sh as f32 * z,
     );
-    let bar = layout::toolbar(img, screen, 758.0, 52.0);
-    click(tool(bar, 9));
+    let bar = layout::toolbar(img, screen, 798.0, 52.0);
+    click(tool(bar, 10));
     drag(p(img.right(), img.bottom()), p(img.x + 400.0 * z, img.y + 300.0 * z));
     shots.take("14-history-crop");
     chord(&[VK_RETURN]);

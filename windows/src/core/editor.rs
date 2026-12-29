@@ -10,6 +10,7 @@ pub enum Tool {
     Ellipse,
     Line,
     Arrow,
+    Step,
     Pen,
     Text,
     Mosaic,
@@ -100,6 +101,14 @@ pub enum Kind {
         area: R,
         shape: Shape,
         dim: f32,
+    },
+    /// A number in a circle, with an arrow to `tip` if there is one.
+    Step {
+        /// 0 is an emptied number that is being typed.
+        number: u32,
+        at: P,
+        radius: f32,
+        tip: Option<P>,
     },
 }
 
@@ -204,6 +213,23 @@ pub struct Record {
 }
 
 pub const MIN_CROP: f32 = 32.0;
+pub const MAX_STEP: u32 = 999;
+
+/// Radius of a step circle for a stroke width, both display-independent.
+/// The width doubles as the size, so steps need no controls of their own.
+pub fn step_radius(stroke: f32) -> f32 {
+    9.0 + 1.5 * stroke
+}
+
+/// Typing a new number into a step.
+#[derive(Clone, Debug)]
+struct Typing {
+    id: u64,
+    before: Record,
+    /// The first digit replaces the old number.
+    fresh: bool,
+}
+
 /// Corner radius of rounded highlights, in display-independent units.
 const CORNER: f32 = 12.0;
 
@@ -224,6 +250,7 @@ pub struct Editor {
     undo: Vec<Record>,
     redo: Vec<Record>,
     next_id: u64,
+    typing: Option<Typing>,
 }
 
 impl Editor {
@@ -242,6 +269,7 @@ impl Editor {
             undo: Vec::new(),
             redo: Vec::new(),
             next_id: 1,
+            typing: None,
         }
     }
 
@@ -271,6 +299,7 @@ impl Editor {
     }
 
     pub fn undo(&mut self) {
+        self.end_number(true);
         if self.crop_draft.take().is_some() {
             self.gesture = None;
             self.tool = Tool::Select;
@@ -284,6 +313,7 @@ impl Editor {
     }
 
     pub fn redo(&mut self) {
+        self.end_number(true);
         if !self.can_redo() {
             return;
         }
@@ -341,6 +371,9 @@ impl Editor {
                 near(points, a.width / 2.0 + 4.0 * self.scale)
             }
             Kind::Pen(points) => near(points, tol.max(a.width / 2.0)),
+            Kind::Step { at, radius, tip, .. } => {
+                q.dist(*at) <= *radius || tip.is_some_and(|t| q.dist_to_segment(*at, t) <= tol.max(a.width / 2.0))
+            }
         };
         // Highlights are large and lie below: whatever is inside comes first.
         let spot = |a: &&Annotation| matches!(a.kind, Kind::Spot { .. });
@@ -404,7 +437,87 @@ impl Editor {
                 v.push((Handle::Rotate, top.rotated(c, *angle)));
                 v
             }
-            Kind::Mosaic { .. } | Kind::Pen(_) => Vec::new(),
+            Kind::Step { tip: Some(t), .. } => vec![(Handle::End, *t)],
+            Kind::Mosaic { .. } | Kind::Pen(_) | Kind::Step { .. } => Vec::new(),
+        }
+    }
+
+    // MARK: steps
+
+    /// The step whose circle is at `q`.
+    pub fn step_at(&self, q: P) -> Option<&Annotation> {
+        let hit = |a: &&Annotation| matches!(a.kind, Kind::Step { at, radius, .. } if q.dist(at) <= radius);
+        self.annotations.iter().rev().find(hit)
+    }
+
+    /// Goes on from the step placed last.
+    pub fn next_step(&self) -> u32 {
+        let number = |a: &Annotation| if let Kind::Step { number, .. } = a.kind { Some(number) } else { None };
+        self.annotations.iter().rev().find_map(number).map_or(1, |n| (n + 1).min(MAX_STEP))
+    }
+
+    /// Moves the run `old, old + 1, ...` from index `from` on to start at `new`.
+    /// Steps after a jump were numbered on purpose and stay as they are.
+    fn renumber(&mut self, from: usize, old: u32, new: u32) {
+        let mut offset = 0;
+        for a in &mut self.annotations[from..] {
+            if let Kind::Step { number, .. } = &mut a.kind {
+                if *number != old + offset {
+                    break;
+                }
+                *number = (new + offset).min(MAX_STEP);
+                offset += 1;
+            }
+        }
+    }
+
+    pub fn typing(&self) -> Option<u64> {
+        self.typing.as_ref().map(|t| t.id)
+    }
+
+    pub fn begin_number(&mut self, id: u64) {
+        self.end_number(true);
+        self.cancel_gesture();
+        if self.get(id).is_some_and(|a| matches!(a.kind, Kind::Step { .. })) {
+            self.selected = Some(id);
+            self.typing = Some(Typing { id, before: self.record(), fresh: true });
+        }
+    }
+
+    /// Types a digit, or erases the last one.
+    pub fn type_number(&mut self, digit: Option<u32>) {
+        let Some(t) = &mut self.typing else { return };
+        let (id, fresh) = (t.id, std::mem::take(&mut t.fresh));
+        let Some(mut a) = self.get(id).cloned() else { return };
+        if let Kind::Step { number, .. } = &mut a.kind {
+            let next = match digit {
+                Some(d) if fresh => d,
+                Some(d) => *number * 10 + d,
+                None => *number / 10,
+            };
+            if next <= MAX_STEP {
+                *number = next;
+            }
+        }
+        self.put(a);
+    }
+
+    /// Ends typing. The steps that counted on from this one follow it.
+    pub fn end_number(&mut self, keep: bool) {
+        let Some(t) = self.typing.take() else { return };
+        let number = |list: &[Annotation]| {
+            list.iter().enumerate().find_map(|(i, a)| match a.kind {
+                Kind::Step { number, .. } if a.id == t.id => Some((i, number)),
+                _ => None,
+            })
+        };
+        let new = number(&self.annotations);
+        self.annotations = t.before.annotations.clone();
+        if let (true, Some((i, old)), Some((_, new))) = (keep, number(&self.annotations), new) {
+            if new != old && new > 0 {
+                self.renumber(i, old, new);
+                self.commit(t.before);
+            }
         }
     }
 
@@ -423,6 +536,7 @@ impl Editor {
     // MARK: tools
 
     pub fn set_tool(&mut self, tool: Tool) {
+        self.end_number(true);
         self.cancel_gesture();
         if tool == Tool::Crop {
             self.selected = None;
@@ -439,15 +553,20 @@ impl Editor {
     }
 
     pub fn delete_selected(&mut self) {
-        let Some(id) = self.selected else { return };
+        self.end_number(true);
+        let Some(i) = self.annotations.iter().position(|a| Some(a.id) == self.selected) else { return };
         let before = self.record();
-        self.annotations.retain(|a| a.id != id);
+        let gone = self.annotations.remove(i);
+        if let Kind::Step { number, .. } = gone.kind {
+            self.renumber(i, number + 1, number);
+        }
         self.selected = None;
         self.commit(before);
     }
 
     /// Applies stroke style to the selected shape as one undoable step.
     pub fn restyle_shape(&mut self, stroke: Option<f32>, color: Option<Color>) {
+        self.end_number(true);
         let Some(mut a) = self.selection().cloned() else {
             return;
         };
@@ -456,6 +575,10 @@ impl Editor {
         }
         if let Some(w) = stroke {
             a.width = w * self.scale;
+            if let Kind::Step { radius, at, .. } = &mut a.kind {
+                *radius = step_radius(w) * self.scale;
+                *at = step_inside(*at, *radius, self.crop);
+            }
         }
         if let Some(c) = color {
             a.color = c;
@@ -493,6 +616,7 @@ impl Editor {
 
     /// `handle_tol` is the grab radius around handles, in source pixels.
     pub fn pointer_down(&mut self, q: P, handle_tol: f32) {
+        self.end_number(true);
         self.gesture = None;
         if self.tool == Tool::Crop {
             let Some(b) = self.crop_draft else { return };
@@ -511,8 +635,13 @@ impl Editor {
             self.gesture = Some(Gesture::Resize { original, handle, before, changed: false });
             return;
         }
-        if self.tool == Tool::Select {
-            let hit = self.hit(q).cloned();
+        // A click on a number picks it instead of covering it with another one.
+        let hit = match self.tool {
+            Tool::Select => Some(self.hit(q).cloned()),
+            Tool::Step => self.step_at(q).cloned().map(Some),
+            _ => None,
+        };
+        if let Some(hit) = hit {
             self.selected = hit.as_ref().map(|a| a.id);
             if let Some(original) = hit {
                 if !matches!(original.kind, Kind::Mosaic { .. }) {
@@ -532,6 +661,11 @@ impl Editor {
             Tool::Line => (Kind::Line(q, q), s.stroke_color, s.stroke),
             Tool::Arrow => (Kind::Arrow(q, q), s.stroke_color, s.stroke),
             Tool::Pen => (Kind::Pen(vec![q]), s.stroke_color, s.stroke),
+            Tool::Step => {
+                let radius = step_radius(s.stroke) * self.scale;
+                let at = step_inside(q, radius, self.crop);
+                (Kind::Step { number: self.next_step(), at, radius, tip: None }, s.stroke_color, s.stroke)
+            }
             Tool::Spot => {
                 let area = r(q.x, q.y, 0.0, 0.0);
                 (Kind::Spot { area, shape: s.shape, dim: self.dim() }, Color(0), CORNER)
@@ -570,6 +704,9 @@ impl Editor {
                         if points.last().is_none_or(|l| l.dist(c) >= 1.5 * self.scale) {
                             points.push(c);
                         }
+                    }
+                    Kind::Step { at, radius, tip, .. } => {
+                        *tip = step_tip(*at, *radius, if constrain { snap45(*at, c) } else { c }, self.scale);
                     }
                     Kind::Text { .. } => {}
                 }
@@ -698,6 +835,16 @@ pub fn bounds_of(points: &[P]) -> R {
     R::from_points(lo, hi)
 }
 
+/// Keeps the whole circle inside the crop where there is room for it.
+fn step_inside(at: P, radius: f32, crop: R) -> P {
+    r(at.x - radius, at.y - radius, 2.0 * radius, 2.0 * radius).shifted_into(crop).center()
+}
+
+/// No arrow until it is long enough to be seen next to the circle.
+fn step_tip(at: P, radius: f32, tip: P, scale: f32) -> Option<P> {
+    (at.dist(tip) > radius + 8.0 * scale).then_some(tip)
+}
+
 /// Moves an annotation, stopping at the crop edges.
 fn translated(a: &Annotation, dx: f32, dy: f32, crop: R) -> Annotation {
     let mut out = a.clone();
@@ -721,6 +868,16 @@ fn translated(a: &Annotation, dx: f32, dy: f32, crop: R) -> Annotation {
             for q in points {
                 *q = q.offset(m.x - b.x, m.y - b.y);
             }
+        }
+        Kind::Step { at, radius, tip, .. } => {
+            let mut b = r(at.x - *radius, at.y - *radius, 2.0 * *radius, 2.0 * *radius);
+            if let Some(t) = tip {
+                b = R::from_edges(b.x.min(t.x), b.y.min(t.y), b.right().max(t.x), b.bottom().max(t.y));
+            }
+            let m = b.offset(dx, dy).shifted_into(crop);
+            let (dx, dy) = (m.x - b.x, m.y - b.y);
+            *at = at.offset(dx, dy);
+            *tip = tip.map(|t| t.offset(dx, dy));
         }
         Kind::Mosaic { .. } => {}
     }
@@ -755,6 +912,10 @@ fn resized(a: &Annotation, handle: Handle, q: P, crop: R, constrain: bool, scale
         (Kind::Line(s, e), Handle::End) | (Kind::Arrow(s, e), Handle::End) => {
             let c = crop.clamp(q);
             *e = if constrain { snap45(*s, c) } else { c };
+        }
+        (Kind::Step { at, radius, tip, .. }, Handle::End) => {
+            let c = crop.clamp(q);
+            *tip = step_tip(*at, *radius, if constrain { snap45(*at, c) } else { c }, scale);
         }
         (Kind::Text { frame, size, .. }, Handle::TextCorner) => {
             let c = frame.center();
@@ -1023,5 +1184,111 @@ mod tests {
         e.pointer_up();
         let Some(Kind::Pen(pts)) = e.selection().map(|a| &a.kind) else { panic!() };
         assert_eq!(bounds_of(pts), r(e.crop.x, 130.0, 100.0, 0.0), "stops at the edge");
+    }
+
+    fn click(e: &mut Editor, q: P) {
+        e.pointer_down(q, 8.0);
+        e.pointer_up();
+    }
+
+    fn numbers(e: &Editor) -> Vec<u32> {
+        let of = |a: &Annotation| if let Kind::Step { number, .. } = a.kind { Some(number) } else { None };
+        e.annotations.iter().filter_map(of).collect()
+    }
+
+    /// Clicks at (150, 200), (200, 200) and so on.
+    fn steps(count: usize) -> Editor {
+        let mut e = ed();
+        e.set_tool(Tool::Step);
+        (0..count).for_each(|i| click(&mut e, p(150.0 + 50.0 * i as f32, 200.0)));
+        e
+    }
+
+    fn renumber(e: &mut Editor, i: usize, digits: &[u32]) {
+        e.begin_number(e.annotations[i].id);
+        digits.iter().for_each(|d| e.type_number(Some(*d)));
+        e.end_number(true);
+    }
+
+    #[test]
+    fn steps_count_on_and_close_the_gap() {
+        let mut e = steps(3);
+        assert_eq!((numbers(&e), e.tool), (vec![1, 2, 3], Tool::Step));
+        let ids: Vec<u64> = e.annotations.iter().map(|a| a.id).collect();
+        // A click on a number selects it, even with the step tool.
+        click(&mut e, p(205.0, 200.0));
+        assert_eq!((numbers(&e).len(), e.selected), (3, Some(ids[1])));
+        e.delete_selected();
+        assert_eq!(numbers(&e), [1, 2]);
+        e.undo();
+        assert_eq!(numbers(&e), [1, 2, 3]);
+        assert_eq!(e.annotations.iter().map(|a| a.id).collect::<Vec<_>>(), ids);
+        e.redo();
+        click(&mut e, p(400.0, 300.0));
+        assert_eq!(numbers(&e), [1, 2, 3]);
+    }
+
+    #[test]
+    fn later_steps_follow_a_typed_number() {
+        let mut e = steps(4);
+        renumber(&mut e, 2, &[2, 0]);
+        assert_eq!(numbers(&e), [1, 2, 20, 21]);
+        assert_eq!(e.next_step(), 22);
+        // The jump to 20 was made on purpose and stays.
+        e.selected = Some(e.annotations[0].id);
+        e.delete_selected();
+        assert_eq!(numbers(&e), [1, 20, 21]);
+        e.undo();
+        e.undo();
+        assert_eq!(numbers(&e), [1, 2, 3, 4], "typing is one step");
+        renumber(&mut e, 0, &[4]);
+        assert_eq!(numbers(&e), [4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn typing_can_be_cancelled_and_never_leaves_a_blank() {
+        let mut e = steps(2);
+        let rev = e.revision;
+        e.begin_number(e.annotations[0].id);
+        for d in [Some(1), Some(2), Some(3), Some(4)] {
+            e.type_number(d);
+        }
+        assert_eq!(numbers(&e), [123, 2]);
+        e.type_number(None);
+        assert_eq!(numbers(&e), [12, 2]);
+        e.end_number(false);
+        assert_eq!(numbers(&e), [1, 2]);
+        e.begin_number(e.annotations[0].id);
+        e.type_number(None);
+        assert_eq!(numbers(&e), [0, 2]);
+        click(&mut e, p(150.0, 200.0));
+        assert_eq!((numbers(&e), e.revision), (vec![1, 2], rev));
+        renumber(&mut e, 1, &[9, 9, 9]);
+        click(&mut e, p(400.0, 300.0));
+        assert_eq!(numbers(&e), [1, 999, 999]);
+    }
+
+    #[test]
+    fn steps_with_arrows_stay_in_one_piece() {
+        let mut e = ed();
+        e.set_tool(Tool::Step);
+        drag(&mut e, p(102.0, 200.0), p(200.0, 200.0));
+        let step = |e: &Editor| if let Kind::Step { at, tip, .. } = e.annotations[0].kind { (at, tip) } else { panic!() };
+        assert_eq!(step(&e), (p(115.0, 200.0), Some(p(200.0, 200.0))), "whole circle inside");
+        // The arrow end can be dragged with either tool, back into the circle too.
+        drag(&mut e, p(200.0, 200.0), p(200.0, 300.0));
+        assert_eq!(step(&e), (p(115.0, 200.0), Some(p(200.0, 300.0))));
+        drag(&mut e, p(115.0, 200.0), p(900.0, 200.0));
+        assert_eq!(step(&e), (p(415.0, 200.0), Some(p(500.0, 300.0))), "stops at the edge");
+        drag(&mut e, p(500.0, 300.0), p(420.0, 205.0));
+        assert_eq!(step(&e), (p(415.0, 200.0), None));
+        e.restyle_shape(Some(8.0), None);
+        assert!(matches!(e.annotations[0].kind, Kind::Step { radius: 21.0, .. }));
+        // A tiny drag is a click, and a cancelled one uses up no number.
+        drag(&mut e, p(200.0, 350.0), p(206.0, 350.0));
+        assert!(matches!(e.annotations[1].kind, Kind::Step { number: 2, tip: None, .. }));
+        e.pointer_down(p(300.0, 350.0), 8.0);
+        e.cancel_gesture();
+        assert_eq!(e.next_step(), 3);
     }
 }

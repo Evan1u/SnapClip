@@ -85,6 +85,12 @@ struct EditorToolbarView: View {
       toolButton(.ellipse, title: tr("椭圆", "Ellipse"), symbol: "circle")
       toolButton(.line, title: tr("直线", "Line"), symbol: "line.diagonal")
       toolButton(.arrow, title: tr("箭头", "Arrow"), symbol: "arrow.up.right")
+      toolButton(
+        .step,
+        title: tr(
+          "序号（N），拖动带箭头，双击改数字",
+          "Number (N). Drag for an arrow, double-click to change"),
+        symbol: "1.circle")
       toolButton(.brush, title: tr("画笔", "Brush"), symbol: "scribble")
       toolButton(.text, title: tr("文字", "Text"), symbol: "t.square")
       toolButton(.mosaic, title: tr("马赛克", "Mosaic"), symbol: "square.grid.3x3")
@@ -304,7 +310,7 @@ struct EditorToolStylePanel: View {
   var body: some View {
     Group {
       switch tool {
-      case .rectangle, .ellipse, .line, .arrow, .brush:
+      case .rectangle, .ellipse, .line, .arrow, .step, .brush:
         shapeMenu
       case .text:
         textMenu
