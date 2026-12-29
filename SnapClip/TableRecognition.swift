@@ -12,25 +12,40 @@ protocol TableRecognizing: Sendable {
 struct VisionTableService: TableRecognizing {
   func recognizeTable(in pngData: Data) async throws -> RecognizedTable? {
     try await Task.detached(priority: .userInitiated) {
-      try TableExtractor.extract(Self.recognizeWords(in: pngData))
+      try Self.readTable(in: pngData)
     }.value
   }
 
-  static func recognizeWords(in pngData: Data) throws -> [OCRWord] {
+  /// Reads the picture twice, as Vision now and then drops a decimal point
+  /// without any sign of doubt. Another size makes it look again.
+  static func readTable(in pngData: Data) throws -> RecognizedTable? {
     guard
       let source = CGImageSourceCreateWithData(pngData as CFData, nil),
       let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
     else {
       throw OCRError.invalidImage
     }
+    let words = try recognizeWords(in: image, size: image.size)
+    let table = TableExtractor.extract(words)
+    guard let larger = enlarged(image) else { return table }
+    let largerTable = TableExtractor.extract(try recognizeWords(in: larger, size: image.size))
+    guard let table, let largerTable else { return table ?? largerTable }
+    // In small text, Vision reads neighboring cells as one. Twice the size
+    // keeps them apart.
+    let heights = words.map(\.rect.height).sorted()
+    return heights[heights.count / 2] < 28
+      ? largerTable.checked(against: table) : table.checked(against: largerTable)
+  }
+
+  /// Places are given for a picture of `size`, whatever the size of `image`.
+  private static func recognizeWords(in image: CGImage, size: CGSize) throws -> [OCRWord] {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     // Codes and numbers are not words of a language.
     request.usesLanguageCorrection = false
     request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-    try VNImageRequestHandler(cgImage: enlarged(image) ?? image, options: [:]).perform([request])
+    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
 
-    let size = CGSize(width: image.width, height: image.height)
     var words: [OCRWord] = []
     for (line, observation) in (request.results ?? []).enumerated() {
       guard let candidate = observation.topCandidates(1).first else { continue }
@@ -60,8 +75,6 @@ struct VisionTableService: TableRecognizing {
     )
   }
 
-  /// In small text, Vision reads neighboring cells as one. Twice the size
-  /// keeps them apart.
   private static func enlarged(_ image: CGImage) -> CGImage? {
     guard max(image.width, image.height) * 2 <= 5200 else { return nil }
     let context = CGContext(
@@ -77,6 +90,10 @@ struct VisionTableService: TableRecognizing {
     context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width * 2, height: image.height * 2))
     return context?.makeImage()
   }
+}
+
+private extension CGImage {
+  var size: CGSize { CGSize(width: width, height: height) }
 }
 
 /// What the OCR panel shows about tables.
@@ -95,7 +112,9 @@ struct TablePreview: View {
   private static let rowLimit = 200
 
   var body: some View {
-    let doubtful = TableExport.doubtfulCells(table.rows)
+    let doubtful = TableExport.doubtfulCells(table.rows).enumerated().map { row, marks in
+      marks.enumerated().map { $1 || table.disputed.contains([row, $0]) }
+    }
     let doubts = doubtful.joined().filter { $0 }.count
     VStack(spacing: 8) {
       HStack {

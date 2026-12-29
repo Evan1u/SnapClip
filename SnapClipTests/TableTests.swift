@@ -87,12 +87,13 @@ final class TableTests: XCTestCase {
     let expected = try json("expected")
     for (name, value) in expected {
       let data = try Data(contentsOf: Self.folder.appendingPathComponent(name + ".png"))
-      let table = TableExtractor.extract(try VisionTableService.recognizeWords(in: data))
+      let table = try VisionTableService.readTable(in: data)
       guard let rows = value as? [[String]] else {
         XCTAssertNil(table, name)
         continue
       }
       let found = try XCTUnwrap(table, name).rows
+      print("DISPUTED \(name): \(table?.disputed.sorted { $0[0] < $1[0] } ?? [])")
       XCTAssertEqual(found.map(\.count), rows.map(\.count), name)
       guard found.map(\.count) == rows.map(\.count) else { continue }
       for (row, cells) in rows.enumerated() {
@@ -104,6 +105,17 @@ final class TableTests: XCTestCase {
         }
       }
     }
+  }
+
+  func testMarksCellsThatWereReadDifferently() {
+    let first = RecognizedTable(
+      rows: [["Name", "Rate"], ["MaryAnn", "28.54%"], ["1月2月", ""]], isUncertain: false)
+    let second = RecognizedTable(
+      rows: [["Name", "Rate"], ["Mary Ann", "2854%"], ["1月", "2月"]], isUncertain: false)
+    let checked = first.checked(against: second)
+    XCTAssertEqual(checked.rows, [["Name", "Rate"], ["Mary Ann", "28.54%"], ["1月2月", ""]])
+    XCTAssertEqual(checked.disputed, [[1, 1]])
+    XCTAssertEqual(first.checked(against: nil), first)
   }
 
   func testWritesTheSharedExamples() throws {

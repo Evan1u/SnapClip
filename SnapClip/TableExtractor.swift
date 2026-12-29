@@ -14,6 +14,30 @@ struct RecognizedTable: Equatable, Sendable {
   var rows: [[String]]
   /// Some text did not fit the columns, so they may be wrong.
   var isUncertain: Bool
+  /// Cells that came out differently when the picture was read again at
+  /// another size, as [row, column].
+  var disputed: Set<[Int]> = []
+
+  /// Compares two readings of the same picture. The first one counts.
+  func checked(against other: RecognizedTable?) -> RecognizedTable {
+    guard let other, other.rows.map(\.count) == rows.map(\.count) else { return self }
+    var result = self
+    for (row, cells) in rows.enumerated() {
+      for (column, text) in cells.enumerated() {
+        let second = other.rows[row][column]
+        if text.filter({ $0 != " " }) == second.filter({ $0 != " " }) {
+          // Vision loses spaces more often than it adds them.
+          if second.count > text.count {
+            result.rows[row][column] = second
+          }
+        } else if !text.isEmpty, !second.isEmpty, abs(text.count - second.count) <= 1 {
+          // A larger difference is a neighboring cell read along with it.
+          result.disputed.insert([row, column])
+        }
+      }
+    }
+    return result
+  }
 }
 
 /// Rebuilds a table from recognized words, using only where they are.
