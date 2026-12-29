@@ -7,10 +7,16 @@ func ints(_ b: CGRect, _ w: Double, _ h: Double) -> [Double] {
 }
 print("OS", ProcessInfo.processInfo.operatingSystemVersionString)
 for f in try! FileManager.default.contentsOfDirectory(atPath: dir).sorted() where f.hasSuffix(".png") {
-  let data = try! Data(contentsOf: URL(fileURLWithPath: dir + "/" + f))
+  if !["dense.png","grid.png","codes.png","english.png"].contains(f) { continue }
+  let first = NSBitmapImageRep(data: try! Data(contentsOf: URL(fileURLWithPath: dir + "/" + f)))!
+  for zoom in [1, 2, 3] {
+  let ctx = CGContext(data: nil, width: first.pixelsWide*zoom, height: first.pixelsHigh*zoom, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  ctx.interpolationQuality = .high
+  ctx.draw(first.cgImage!, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+  let data = NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
   let rep = NSBitmapImageRep(data: data)!
   let (w, h) = (Double(rep.pixelsWide), Double(rep.pixelsHigh))
-  for corr in [true, false] {
+  for corr in [false] {
     let r = VNRecognizeTextRequest()
     r.recognitionLevel = .accurate
     r.usesLanguageCorrection = corr
@@ -24,9 +30,12 @@ for f in try! FileManager.default.contentsOfDirectory(atPath: dir).sorted() wher
         if let b = try? c.boundingBox(for: p.startIndex..<p.endIndex) { parts.append([String(p)] + ints(b.boundingBox, w, h)) }
         else { parts.append([String(p)]) }
       }
+      if zoom < 3, f == "dense.png" { parts = c.string.indices.map { i in
+        [String(c.string[i])] + ((try? c.boundingBox(for: i..<c.string.index(after: i))).map { ints($0!.boundingBox, w, h) } ?? []) } }
       out.append([c.string, ints(o.boundingBox, w, h), Double(c.confidence), parts])
     }
     let j = try! JSONSerialization.data(withJSONObject: out, options: [.withoutEscapingSlashes])
-    print("PROBE \(f) \(corr ? "corr" : "raw") \(Int(w)) \(Int(h)) " + String(data: j, encoding: .utf8)!)
+    print("PROBE \(f) x\(zoom) \(Int(w)) \(Int(h)) " + String(data: j, encoding: .utf8)!)
   }
+}
 }
