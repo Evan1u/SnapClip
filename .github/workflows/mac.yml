@@ -3,9 +3,9 @@ name: Mac
 on:
   push:
     branches: [main]
-    paths: ["SnapClip/**", "SnapClipTests/**", "SnapClip.xcodeproj/**", ".github/workflows/mac.yml"]
+    paths: ["SnapClip/**", "SnapClipTests/**", "fixtures/**", "SnapClip.xcodeproj/**", ".github/workflows/mac.yml"]
   pull_request:
-    paths: ["SnapClip/**", "SnapClipTests/**", "SnapClip.xcodeproj/**", ".github/workflows/mac.yml"]
+    paths: ["SnapClip/**", "SnapClipTests/**", "fixtures/**", "SnapClip.xcodeproj/**", ".github/workflows/mac.yml"]
   workflow_dispatch:
 
 permissions:

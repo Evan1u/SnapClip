@@ -298,12 +298,6 @@ impl Shots {
         pump(350);
         let img = sys::capture(self.1).unwrap();
         std::fs::write(self.0.join(format!("{name}.png")), img.to_png().unwrap()).unwrap();
-        if name.starts_with('7') {
-            let png = img.crop(0, 400, 1400.min(img.w), 420).to_png().unwrap();
-            for (i, c) in png.chunks(3000).enumerate() {
-                println!("DUMP {name} {i} {}", c.iter().map(|b| format!("{b:02x}")).collect::<String>());
-            }
-        }
         img
     }
 }
