@@ -31,7 +31,7 @@ enum TableExtractor {
       self.row = row
       rect = words.dropFirst().reduce(words[0].rect) { $0.union($1.rect) }
     }
-
+  }
 
   private struct Column {
     var from: CGFloat
