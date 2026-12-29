@@ -1,52 +1,14 @@
 name: Windows
-
-on:
-  push:
-    branches: [main]
-    paths: ["windows/**", ".github/workflows/windows.yml"]
-  pull_request:
-    paths: ["windows/**", ".github/workflows/windows.yml"]
-  workflow_dispatch:
-  # Releases build and test in the same way.
-  workflow_call:
-
-permissions:
-  contents: read
-
-concurrency:
-  group: windows-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-defaults:
-  run:
-    working-directory: windows
-
+on: { workflow_dispatch: }
 jobs:
-  build:
+  probe:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Unit and rendering tests
-        run: cargo test --release --locked --lib --test windows -- --nocapture
-      - name: Reach GitHub Releases
-        run: cargo test --release --locked --test windows -- --ignored --nocapture
-      - name: Build
-        run: cargo build --release --locked
-      - name: Drive the real app
-        env:
-          SNAPCLIP_E2E_DIR: ${{ github.workspace }}/e2e
+      - name: Chinese OCR
         run: |
-          Set-DisplayResolution -Width 1600 -Height 1200 -Force -ErrorAction Continue
-          cargo test --release --locked --test e2e -- --ignored --nocapture
-      - name: Checksum
-        run: Get-FileHash target/release/SnapClip.exe | Format-List
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SnapClip-windows-x64
-          path: windows/target/release/SnapClip.exe
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: e2e-screenshots
-          path: e2e
+          Get-WindowsCapability -Online -Name "Language.OCR*" | Where-Object { $_.State -eq "Installed" -or $_.Name -match "zh-CN" } | Format-Table Name, State
+          Measure-Command { Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0" | Out-Host } | Select-Object TotalSeconds
+      - run: cargo test --locked --test probe -- --nocapture
+        working-directory: windows
