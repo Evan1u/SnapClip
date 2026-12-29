@@ -820,13 +820,16 @@ final class EditorCanvasView: NSView {
     let isTyping = interactionState.stepNumberEdit?.id == step.id
     let ring = NSBezierPath(
       ovalIn: viewport.viewRect(fromModel: step.circle).insetBy(dx: -3, dy: -3))
-    ring.lineWidth = isTyping ? 2.5 : 1
-    // Visible on light and on dark pictures.
-    (isTyping ? RGBAColor.coral.nsColor : NSColor.white.withAlphaComponent(0.8)).setStroke()
+    ring.lineWidth = isTyping ? 2.5 : 1.5
+    // Unlike white, visible on light and on dark pictures.
+    RGBAColor.coral.nsColor.setStroke()
     ring.stroke()
     if let tip {
+      let handle = NSBezierPath(rect: NSRect(x: tip.x - 3.5, y: tip.y - 3.5, width: 7, height: 7))
       NSColor.white.setFill()
-      NSRect(x: tip.x - 3, y: tip.y - 3, width: 6, height: 6).fill()
+      handle.fill()
+      handle.lineWidth = 1.5
+      handle.stroke()
     }
   }
 

@@ -478,9 +478,12 @@ enum StepGeometry {
   static func numberPath(_ number: Int, radius: CGFloat) -> CGPath {
     let text = String(number)
     let size = radius * (text.count == 1 ? 1.2 : text.count == 2 ? 1.05 : 0.8)
+    // The system font is spaced differently at each size. One size, scaled,
+    // looks the same on the canvas and in the exported picture.
+    let drawn: CGFloat = 100
     let line = CTLineCreateWithAttributedString(
       NSAttributedString(
-        string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .bold)]))
+        string: text, attributes: [.font: NSFont.systemFont(ofSize: drawn, weight: .bold)]))
     let path = CGMutablePath()
     for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
       let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any]
@@ -497,7 +500,8 @@ enum StepGeometry {
       }
     }
     let ink = path.boundingBoxOfPath
-    var centered = CGAffineTransform(translationX: -ink.midX, y: -ink.midY)
+    var centered = CGAffineTransform(scaleX: size / drawn, y: size / drawn)
+      .translatedBy(x: -ink.midX, y: -ink.midY)
     return path.copy(using: &centered) ?? path
   }
 }
