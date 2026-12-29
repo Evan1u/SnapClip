@@ -88,6 +88,11 @@ final class InPlaceEditorOverlayView: NSView {
     )
   }
 
+  var toolbarFrameOnScreen: CGRect {
+    layoutSubtreeIfNeeded()
+    return window?.convertToScreen(convert(toolbarHost.frame, to: nil)) ?? .zero
+  }
+
   func updateSelectionRect(_ rect: CGRect) {
     selectionRectInDisplayPoints = rect
     needsLayout = true

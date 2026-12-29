@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 enum EditorPresentationError: LocalizedError, Equatable {
@@ -58,6 +59,7 @@ final class EditorSessionCore {
   private let renderer: any ScreenshotRendering
   private let desktopExporter: any DesktopExportServing
   private let qrCodeService: any QRCodeRecognizing
+  private let tableService: any TableRecognizing
   private let clipboardService: any ClipboardServing
   private let externalURLOpener: any ExternalURLOpening
   private let styleStore: EditorToolStyleStore
@@ -67,10 +69,18 @@ final class EditorSessionCore {
   private var isOCRWorking = false
   private var isQRCodeWorking = false
   private var qrRequestGeneration: UInt64 = 0
-  private var session: EditorActiveSession?
+  private let recognitionPanel = RecognitionPanelController()
+  private var session: EditorActiveSession? {
+    didSet {
+      if session == nil { recognitionPanel.close() }
+    }
+  }
   private var renderTask: Task<Void, Never>?
   private var ocrTask: Task<Void, Never>?
   private var qrTask: Task<Void, Never>?
+  private var tableTask: Task<Void, Never>?
+  /// The state of the picture that the table was read from.
+  private var tableRevision: UInt64 = 0
 
   let canvas: EditorCanvasView
   let toolbarModel = EditorToolbarViewModel(
@@ -94,12 +104,15 @@ final class EditorSessionCore {
   var onLongCaptureStart: (() -> Void)?
   /// Where the edited image sits on screen, for pinning it in place.
   var pinFrameProvider: (() -> CGRect)?
+  /// The toolbar on screen, which the recognition panel must not cover.
+  var toolbarFrameProvider: (() -> CGRect)?
 
   init(
     canvas: EditorCanvasView,
     renderer: any ScreenshotRendering = ScreenshotRenderer(),
     desktopExporter: any DesktopExportServing = DesktopExportService(),
     qrCodeService: any QRCodeRecognizing = VisionQRCodeService(),
+    tableService: any TableRecognizing = VisionTableService(),
     clipboardService: any ClipboardServing = SystemClipboardService(),
     externalURLOpener: any ExternalURLOpening = SystemExternalURLOpener()
   ) {
@@ -108,6 +121,7 @@ final class EditorSessionCore {
     self.renderer = renderer
     self.desktopExporter = desktopExporter
     self.qrCodeService = qrCodeService
+    self.tableService = tableService
     self.clipboardService = clipboardService
     self.externalURLOpener = externalURLOpener
     canvas.onStateChanged = { [weak self] in
@@ -227,6 +241,7 @@ final class EditorSessionCore {
   }
 
   func discard() {
+    invalidateTable()
     invalidateQRCodeRequest()
     renderTask?.cancel()
     renderTask = nil
@@ -241,6 +256,7 @@ final class EditorSessionCore {
   func shutdown() {
     colorPanelCoordinator.closeIfNeeded()
     invalidateQRCodeRequest()
+    invalidateTable()
     renderTask?.cancel()
     renderTask = nil
     ocrTask?.cancel()
@@ -339,6 +355,12 @@ final class EditorSessionCore {
 
   func updateToolbar() {
     let state = canvas.snapshotInteractionState()
+    if state.activeTool != .ocr || state.contentRevision != tableRevision {
+      invalidateTable()
+    }
+    if state.activeTool != .ocr {
+      recognitionPanel.close()
+    }
     var selectedIsText = false
     var selectedIsHighlight = false
     var highlight = styleStore.highlightDefaults
@@ -436,6 +458,10 @@ final class EditorSessionCore {
       )
     case .copyAllOCRText:
       copyAllOCRText()
+    case .copyTable:
+      copyTable()
+    case .copyTableAsMarkdown:
+      copyTableAsMarkdown()
     case .previewStrokeColor(let color):
       canvas.previewSelectedShapeColor(color)
     case .previewTextColor(let color):
@@ -455,6 +481,7 @@ final class EditorSessionCore {
       canvas.commitPendingInlineText()
     }
     if tool == .crop, let onCropStart, onCropStart() {
+      recognitionPanel.close()
       return
     }
     if tool != .qrCode {
@@ -465,15 +492,16 @@ final class EditorSessionCore {
     case .selection:
       toolbarModel.styleMenuPresentedTool =
         canvas.snapshotInteractionState().selectedObjectID != nil ? .selection : nil
-    case .rectangle, .ellipse, .line, .arrow, .step, .brush, .text, .mosaic, .highlight, .ocr:
+    case .rectangle, .ellipse, .line, .arrow, .step, .brush, .text, .mosaic, .highlight:
       toolbarModel.styleMenuPresentedTool = tool
-    case .crop, .qrCode:
+    case .crop, .ocr, .qrCode:
       toolbarModel.styleMenuPresentedTool = nil
     }
     if tool == .mosaic {
       canvas.refreshMosaicCursor()
     }
     if tool == .ocr {
+      showRecognitionPanel()
       prepareOCRSelection()
     }
     if tool == .qrCode {
@@ -497,6 +525,32 @@ final class EditorSessionCore {
   }
 
   // MARK: OCR
+
+  var recognitionPanelFrame: CGRect? { recognitionPanel.frame }
+
+  private func showRecognitionPanel() {
+    guard session != nil, let window = canvas.window else { return }
+    let changes = toolbarModel.$tableSearch.map { _ in () }
+      .merge(with: toolbarModel.$model.map(\.isOCRWorking).removeDuplicates().map { _ in () })
+    recognitionPanel.show(
+      RecognitionPanelView(
+        viewModel: toolbarModel,
+        onAction: { [weak self] in self?.handleStyleAction($0) },
+        onClose: { [weak self] in self?.recognitionPanel.close() }
+      ),
+      updatingWith: changes.eraseToAnyPublisher(),
+      above: window,
+      places: { [weak self, weak window] in
+        guard let self, let window else { return (.zero, .zero, .zero) }
+        return (
+          canvas.pictureFrameOnScreen,
+          toolbarFrameProvider?() ?? .zero,
+          // An overlay covers the menu bar, a window doesn't.
+          forcesPanelOnTop ? window.frame : (window.screen ?? .main)?.visibleFrame ?? window.frame
+        )
+      }
+    )
+  }
 
   private func copyAllOCRText() {
     guard session != nil, !isOCRWorking else { return }
@@ -566,11 +620,69 @@ final class EditorSessionCore {
         guard !Task.isCancelled else { return }
         let image = NSBitmapImageRep(data: data).map(self.pixelSizedImage)
         self.canvas.showOCRSelection(image: image)
+        self.findTable(in: data, sessionID: session.id, revision: state.contentRevision)
       } catch {
         self.showStatus(tr(
           "OCR 合成失败：\(error.localizedDescription)",
           "Couldn't prepare the image for text recognition: \(error.localizedDescription)"), isError: true)
       }
+    }
+  }
+
+  // MARK: Tables
+
+  private func findTable(in pngData: Data, sessionID: UUID, revision: UInt64) {
+    let state = canvas.snapshotInteractionState()
+    guard session?.id == sessionID, state.activeTool == .ocr, state.contentRevision == revision
+    else { return }
+    invalidateTable()
+    tableRevision = revision
+    toolbarModel.tableSearch = .searching
+    tableTask = Task { [weak self, tableService] in
+      // Copying the text still works, so a failure needs no message.
+      let table = try? await tableService.recognizeTable(in: pngData)
+      // Leaving the tool or changing the picture cancels this task.
+      guard let self, !Task.isCancelled else { return }
+      self.tableTask = nil
+      self.toolbarModel.tableSearch = table.map(TableSearchState.found) ?? .none
+    }
+  }
+
+  private func invalidateTable() {
+    tableTask?.cancel()
+    tableTask = nil
+    if toolbarModel.tableSearch != .none {
+      toolbarModel.tableSearch = .none
+    }
+  }
+
+  private func copyTable() {
+    guard case .found(let table) = toolbarModel.tableSearch else { return }
+    let isCopied = clipboardService.copyTable(
+      html: TableExport.html(table.rows), text: TableExport.tsv(table.rows))
+    var message = tr("已复制表格，可以粘贴到 Excel", "Table copied. Paste it into Excel.")
+    let formulas = table.rows.joined().filter(TableExport.isFormula).count
+    if formulas > 0 {
+      message += tr(
+        "；\(formulas) 格像公式，前面加了空格",
+        " Cells that look like formulas got a space in front: \(formulas)")
+    }
+    showTableStatus(isCopied: isCopied, message)
+  }
+
+  private func copyTableAsMarkdown() {
+    guard case .found(let table) = toolbarModel.tableSearch else { return }
+    let isCopied = clipboardService.copyText(TableExport.markdown(table.rows))
+    showTableStatus(isCopied: isCopied, tr("已复制 Markdown 表格", "Markdown table copied"))
+  }
+
+  private func showTableStatus(isCopied: Bool, _ message: String) {
+    if isCopied {
+      showStatus(message, isError: false)
+    } else {
+      showStatus(tr(
+        "无法把表格写入剪贴板。",
+        "Couldn't copy the table to the clipboard."), isError: true)
     }
   }
 
@@ -875,6 +987,7 @@ final class EditorSessionCore {
       throw EditorPresentationError.invalidImage
     }
     invalidateQRCodeRequest()
+    invalidateTable()
     let pixelSize = CGSize(width: image.cgImage.width, height: image.cgImage.height)
     session = EditorActiveSession(
       id: current.id,

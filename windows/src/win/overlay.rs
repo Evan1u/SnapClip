@@ -4,6 +4,7 @@ use super::gfx::*;
 use super::sys::{self, Monitor};
 use super::camera::Camera;
 use super::setup::{Mode, ModeBar, Setup};
+use super::sheet::Sheet;
 use super::{icons, invalidate, key_down, set_cursor, Cmd, Ctx, Modal};
 use crate::core::editor::*;
 use crate::core::geom::*;
@@ -13,7 +14,7 @@ use crate::core::lang::{english, tr, Text};
 use crate::trf;
 use crate::core::ocr::{self, Word};
 use crate::core::text_edit::{Motion, TextEdit};
-use crate::core::{layout, qr};
+use crate::core::{layout, qr, table, table_export};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget;
@@ -101,10 +102,14 @@ enum Btn {
     Dim,
     CopyAll,
     CopySelected,
+    CopyTable,
+    CopyMarkdown,
     QrCopy,
     QrOpen,
     /// Swallows clicks on the bar background.
     Bar,
+    /// The background of the OCR panel, which moves it.
+    Panel,
 }
 
 struct TextBox {
@@ -138,6 +143,11 @@ struct Edit {
     words: Vec<Word>,
     word_sel: Option<(usize, usize)>,
     word_drag: bool,
+    sheet: Option<Sheet>,
+    /// Upper left corner of the OCR panel after it was dragged.
+    panel_at: Option<P>,
+    /// From the corner of the OCR panel to the mouse, while it is dragged.
+    panel_grab: P,
     codes: Vec<qr::Code>,
     code: Option<usize>,
 }
@@ -478,13 +488,14 @@ impl Session {
         self.redraw();
     }
 
-    pub fn show_ocr(&mut self, result: std::result::Result<Vec<Word>, String>) {
+    pub fn show_ocr(&mut self, cx: &Ctx, result: std::result::Result<Vec<Word>, String>) {
         let Phase::Edit(e) = &mut self.phase else { return };
         if e.ed.tool != Tool::Ocr {
             return;
         }
         match result {
             Ok(mut words) => {
+                e.sheet = table::extract(&words, table::Boxes::Tight).map(|t| Sheet::new(&cx.gfx, t));
                 for w in &mut words {
                     w.rect = w.rect.offset(e.ed.crop.x, e.ed.crop.y);
                 }
@@ -710,7 +721,9 @@ impl Session {
             WM_KEYDOWN => e.key(cx, hwnd, w.0 as u16),
             WM_MOUSEWHEEL => {
                 let notches = (w.0 >> 16) as u16 as i16 as f32 / WHEEL_DELTA as f32;
-                e.scroll(notches * 120.0 * k, sc.frame.h as f32, k);
+                if !e.sheet.as_mut().is_some_and(|s| s.scroll(e.mouse, notches)) {
+                    e.scroll(notches * 120.0 * k, sc.frame.h as f32, k);
+                }
             }
             WM_TIMER if w.0 == CARET_TIMER => e.caret_on = !e.caret_on,
             WM_CHAR => {
@@ -969,6 +982,9 @@ impl Edit {
             words: Vec::new(),
             word_sel: None,
             word_drag: false,
+            sheet: None,
+            panel_at: None,
+            panel_grab: P::default(),
             codes: Vec::new(),
             code: None,
         }
@@ -1025,6 +1041,9 @@ impl Edit {
     }
 
     fn cursor(&self, k: f32) -> Option<PCWSTR> {
+        if self.down == Some(Btn::Panel) || self.down.is_none() && self.hover == Some(Btn::Panel) {
+            return Some(IDC_SIZEALL);
+        }
         if self.down == Some(Btn::Dim) || self.button_at(self.mouse).is_some() && self.ed.gesture.is_none() {
             return Some(IDC_ARROW);
         }
@@ -1086,6 +1105,8 @@ impl Edit {
             self.text.as_mut().unwrap().buf.set_caret(at, true);
         } else if self.down == Some(Btn::Dim) {
             self.slide(cx, k);
+        } else if self.down == Some(Btn::Panel) {
+            self.panel_at = Some(p(self.mouse.x / k - self.panel_grab.x, self.mouse.y / k - self.panel_grab.y));
         } else {
             self.ed.pointer_drag(q, shift);
         }
@@ -1106,6 +1127,11 @@ impl Edit {
         if self.down == Some(Btn::Dim) {
             self.ed.begin_dim();
             self.slide(cx, k);
+        }
+        if self.down == Some(Btn::Panel) {
+            if let Some((b, _)) = self.hits.iter().find(|h| h.1 == Btn::Panel) {
+                self.panel_grab = p((self.mouse.x - b.x) / k, (self.mouse.y - b.y) / k);
+            }
         }
         if self.down.is_some() {
             return;
@@ -1228,6 +1254,8 @@ impl Edit {
         cx.gen += 1;
         self.words.clear();
         self.word_sel = None;
+        self.sheet = None;
+        self.panel_at = None;
         self.codes.clear();
         self.code = None;
         self.status = None;
@@ -1289,13 +1317,26 @@ impl Edit {
             }
             Btn::CopyAll => cx.cmds.push(Cmd::CopyText(ocr::join(&self.words))),
             Btn::CopySelected => self.copy_words(cx),
+            Btn::CopyTable => {
+                if let Some(s) = &self.sheet {
+                    let rows = &s.table.rows;
+                    let (html, text) = (table_export::html(rows), table_export::tsv(rows));
+                    cx.cmds.push(Cmd::CopyTable { html: Some(html), text, done: s.copied() });
+                }
+            }
+            Btn::CopyMarkdown => {
+                if let Some(s) = &self.sheet {
+                    let done = tr("已复制 Markdown 表格", "Markdown table copied").into();
+                    cx.cmds.push(Cmd::CopyTable { html: None, text: table_export::markdown(&s.table.rows), done });
+                }
+            }
             Btn::QrCopy | Btn::QrOpen => {
                 if let Some(c) = self.code.and_then(|n| self.codes.get(n)) {
                     let t = c.text.clone();
                     cx.cmds.push(if b == Btn::QrOpen { Cmd::OpenLink(t) } else { Cmd::CopyText(t) });
                 }
             }
-            Btn::Bar | Btn::Dim => {}
+            Btn::Bar | Btn::Panel | Btn::Dim => {}
         }
     }
 
@@ -1663,7 +1704,7 @@ impl Edit {
         let dip = |b: R| r(b.x / k, b.y / k, b.w / k, b.h / k);
         // The visible part decides where the toolbar goes.
         let seen = area.intersect(screen).unwrap_or(area);
-        self.paint_bars(cx, d, dip(seen), dip(screen));
+        self.paint_bars(cx, d, dip(seen), dip(screen), k);
         for (b, _) in &mut self.hits {
             *b = r(b.x * k, b.y * k, b.w * k, b.h * k);
         }
@@ -1742,7 +1783,7 @@ impl Edit {
 
     // MARK: toolbar (display-independent units)
 
-    fn paint_bars(&mut self, cx: &Ctx, d: &Painter, area: R, screen: R) {
+    fn paint_bars(&mut self, cx: &Ctx, d: &Painter, area: R, screen: R, k: f32) {
         self.hits.clear();
         let (bg, fg, edge) = if cx.dark { (0x2B2B2A, 0xFFFFFF, 0xFFFFFF) } else { (0xFFFFFF, 0x262625, 0x000000) };
         let bar = layout::toolbar(area, screen, BAR_W, BAR_H);
@@ -1792,11 +1833,22 @@ impl Edit {
         if let Some((w, h)) = self.style_size(cx) {
             // Next to the toolbar, on whichever side has room.
             let y = if bar.bottom() + 6.0 + h <= screen.bottom() - 6.0 { bar.bottom() + 6.0 } else { bar.y - 6.0 - h };
-            let b = r(bar.center().x - w / 2.0, y, w, h).shifted_into(screen.inset(6.0));
+            let ocr = self.ed.tool == Tool::Ocr;
+            let b = match self.panel_at {
+                Some(at) if ocr => r(at.x, at.y, w, h).shifted_into(screen.inset(6.0)),
+                _ if ocr => layout::panel(area, bar, screen, w, h),
+                _ => r(bar.center().x - w / 2.0, y, w, h).shifted_into(screen.inset(6.0)),
+            };
             plate(b);
-            self.hits.push((b, Btn::Bar));
+            self.hits.push((b, if ocr { Btn::Panel } else { Btn::Bar }));
             self.paint_style(cx, d, b, fg);
-            if b.y > bar.y {
+            if let Some(s) = self.sheet.as_mut().filter(|_| self.ed.tool == Tool::Ocr) {
+                s.paint(d, r(b.x + 12.0, b.y + 8.0, b.w - 24.0, s.size().1), fg, k);
+            }
+            // Messages keep clear of a panel that touches the toolbar.
+            if ocr && (b.y - bar.bottom() - 6.0).abs() > 1.0 && (bar.y - 6.0 - b.bottom()).abs() > 1.0 {
+                anchor = bar;
+            } else if b.y > bar.y {
                 anchor = R::from_edges(bar.x, bar.y, bar.right(), b.bottom());
             } else {
                 anchor = R::from_edges(bar.x, b.y, bar.right(), bar.bottom());
@@ -1825,7 +1877,10 @@ impl Edit {
             Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Arrow | Tool::Step | Tool::Pen => Some((324.0, 44.0)),
             Tool::Select if self.ed.selection().is_some_and(shape) => Some((324.0, 44.0)),
             Tool::Mosaic => Some((192.0 + mode_width(), 56.0)),
-            Tool::Ocr if !self.words.is_empty() => Some((236.0, 44.0)),
+            Tool::Ocr if !self.words.is_empty() => Some(match &self.sheet {
+                Some(s) => (s.size().0 + 24.0, s.size().1 + 54.0),
+                None => (236.0, 44.0),
+            }),
             Tool::Qr => {
                 let c = self.codes.get(self.code?)?;
                 let h = cx.gfx.measure(&c.text, ty(13.0).wrap(), 388.0).1.min(72.0);
@@ -1949,6 +2004,12 @@ impl Edit {
                     }
                 }
                 Tool::Ocr => {
+                    let y = b.bottom() - 36.0;
+                    if self.sheet.is_some() {
+                        let x = b.right() - 12.0;
+                        chip(&mut hits, r(x - 212.0, y, 104.0, 28.0), Btn::CopyMarkdown, tr("复制 Markdown", "Copy Markdown"), false);
+                        chip(&mut hits, r(x - 104.0, y, 104.0, 28.0), Btn::CopyTable, tr("复制到 Excel", "Copy for Excel"), true);
+                    }
                     chip(&mut hits, r(x0, y, 104.0, 28.0), Btn::CopySelected, tr("复制所选", "Copy Selected"), false);
                     chip(&mut hits, r(x0 + 108.0, y, 104.0, 28.0), Btn::CopyAll, tr("复制全部", "Copy All Text"), false);
                 }

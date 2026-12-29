@@ -43,6 +43,8 @@ enum EditorStyleMenuAction: Equatable {
   case textRotation(Double)
   case textColor(RGBAColor)
   case copyAllOCRText
+  case copyTable
+  case copyTableAsMarkdown
   case previewStrokeColor(RGBAColor)
   case previewTextColor(RGBAColor)
   case cancelColorTransaction(RGBAColor, isText: Bool)
@@ -52,6 +54,7 @@ enum EditorStyleMenuAction: Equatable {
 final class EditorToolbarViewModel: ObservableObject {
   @Published var model: EditorToolbarModel
   @Published var styleMenuPresentedTool: EditorTool?
+  @Published var tableSearch: TableSearchState = .none
 
   init(model: EditorToolbarModel) {
     self.model = model
@@ -153,6 +156,7 @@ struct EditorToolbarView: View {
       EditorToolStylePanel(
         model: viewModel.model,
         tool: tool,
+        tableSearch: viewModel.tableSearch,
         onAction: onStyleAction,
         onDismiss: {
           viewModel.styleMenuPresentedTool = nil
@@ -301,6 +305,7 @@ struct EditorToolbarView: View {
 struct EditorToolStylePanel: View {
   let model: EditorToolbarModel
   let tool: EditorTool
+  var tableSearch: TableSearchState = .none
   let onAction: (EditorStyleMenuAction) -> Void
   let onDismiss: () -> Void
   let onPalette: () -> Void
@@ -335,7 +340,12 @@ struct EditorToolStylePanel: View {
       }
     }
     .padding(12)
-    .frame(width: 320)
+    .frame(width: panelWidth)
+  }
+
+  private var panelWidth: CGFloat {
+    if tool == .ocr, case .found = tableSearch { return 500 }
+    return 320
   }
 
   private var shapeMenu: some View {
@@ -505,8 +515,6 @@ struct EditorToolStylePanel: View {
 
   private var ocrMenu: some View {
     VStack(spacing: 10) {
-      Text(tr("整图文字识别", "Recognize All Text"))
-        .font(.headline)
       Button {
         onAction(.copyAllOCRText)
       } label: {
@@ -517,6 +525,21 @@ struct EditorToolStylePanel: View {
       if model.isOCRWorking {
         ProgressView()
           .controlSize(.small)
+      }
+      switch tableSearch {
+      case .none:
+        EmptyView()
+      case .searching:
+        Text(tr("正在查找表格…", "Looking for a table…"))
+          .font(.system(size: 12))
+          .foregroundStyle(.secondary)
+      case .found(let table):
+        Divider()
+        TablePreview(
+          table: table,
+          onCopyTable: { onAction(.copyTable) },
+          onCopyMarkdown: { onAction(.copyTableAsMarkdown) }
+        )
       }
     }
   }

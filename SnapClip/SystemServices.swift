@@ -11,6 +11,17 @@ protocol ClipboardServing {
 
   @discardableResult
   func copyText(_ text: String) -> Bool
+
+  /// Spreadsheets and documents take the HTML, everything else the text.
+  @discardableResult
+  func copyTable(html: String, text: String) -> Bool
+}
+
+extension ClipboardServing {
+  @discardableResult
+  func copyTable(html: String, text: String) -> Bool {
+    copyText(text)
+  }
 }
 
 @MainActor
@@ -37,6 +48,18 @@ final class SystemClipboardService: ClipboardServing {
     let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
     return pasteboard.setString(text, forType: .string)
+  }
+
+  @discardableResult
+  func copyTable(html: String, text: String) -> Bool {
+    let item = NSPasteboardItem()
+    // Without the character set, some applications garble Chinese text.
+    item.setString("<meta charset=\"utf-8\">" + html, forType: .html)
+    item.setString(text, forType: .tabularText)
+    item.setString(text, forType: .string)
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    return pasteboard.writeObjects([item])
   }
 }
 

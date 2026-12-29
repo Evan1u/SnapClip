@@ -406,6 +406,19 @@ pub fn copy_text(owner: HWND, text: &str) -> Result<()> {
     })
 }
 
+/// Spreadsheets and documents take the HTML, everything else the text.
+pub fn copy_table(owner: HWND, html: &str, text: &str) -> Result<()> {
+    let utf16 = wide(&text.replace('\n', "\r\n"));
+    let bytes: Vec<u8> = utf16.iter().flat_map(|u| u.to_le_bytes()).collect();
+    let mut html = crate::core::table_export::clipboard_html(html).into_bytes();
+    html.push(0);
+    with_clipboard(owner, || unsafe {
+        EmptyClipboard()?;
+        put(RegisterClipboardFormatW(w!("HTML Format")), &html)?;
+        put(CF_UNICODETEXT, &bytes)
+    })
+}
+
 /// Puts a file on the clipboard, to be pasted into chats and folders.
 pub fn copy_file(owner: HWND, path: &Path) -> Result<()> {
     const CF_HDROP: u32 = 15;

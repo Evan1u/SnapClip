@@ -64,6 +64,58 @@ enum EditorOverlayLayout {
     }
     return CGRect(x: centerX, y: y, width: width, height: height)
   }
+
+  /// A place for a panel that belongs to the picture without covering it: next
+  /// to the toolbar, beside the picture, or on its other side. Where nothing is
+  /// free, the place that covers least of the picture.
+  static func panelFrame(
+    picture: CGRect,
+    toolbar: CGRect,
+    screenBounds: CGRect,
+    panelSize: CGSize
+  ) -> CGRect {
+    let area = screenBounds.insetBy(dx: margin, dy: margin)
+    // Messages appear at the toolbar, on the side of the nearer screen edge.
+    let isStatusAbove = toolbar.minY > screenBounds.midY
+    let taken = CGRect(
+      x: toolbar.minX, y: toolbar.minY - (isStatusAbove ? 0 : 28),
+      width: toolbar.width, height: toolbar.height + 28)
+    let (width, height) = (panelSize.width, panelSize.height)
+    let right = picture.maxX + margin
+    let left = picture.minX - margin - width
+    let below = min(picture.minY, taken.minY) - margin - height
+    let above = max(picture.maxY, taken.maxY) + margin
+    let isToolbarBelow = toolbar.midY < picture.midY
+    let center = picture.midX - width / 2
+    let sideRows = [
+      picture.maxY - height, taken.maxY + margin, taken.minY - margin - height,
+    ]
+    var origins = [CGPoint(x: center, y: isToolbarBelow ? below : above)]
+    origins += [right, left].flatMap { x in sideRows.map { CGPoint(x: x, y: $0) } }
+    origins.append(CGPoint(x: center, y: isToolbarBelow ? above : below))
+    for x in [area.maxX - width, area.minX] {
+      for y in [area.minY, taken.maxY + margin, taken.minY - margin - height, area.maxY - height] {
+        origins.append(CGPoint(x: x, y: y))
+      }
+    }
+    let frames = origins.map { shift(CGRect(origin: $0, size: panelSize), into: area) }
+    func covered(_ frame: CGRect, _ other: CGRect) -> CGFloat {
+      let shared = frame.intersection(other)
+      return shared.isNull ? 0 : shared.width * shared.height
+    }
+    // The buttons of the toolbar matter more than the picture. The first of
+    // equal places wins.
+    let costs = frames.map { covered($0, picture) + covered($0, taken) * 100 }
+    return frames[costs.firstIndex(of: costs.min()!)!]
+  }
+
+  static func shift(_ frame: CGRect, into area: CGRect) -> CGRect {
+    var frame = frame
+    frame.origin.x = max(min(frame.minX, area.maxX - frame.width), area.minX)
+    // The top stays visible in any case, as the panel is dragged there.
+    frame.origin.y = min(max(frame.minY, area.minY), area.maxY - frame.height)
+    return frame
+  }
 }
 
 /// Long screenshots shrunk to fit a window become an unreadable strip, so the
