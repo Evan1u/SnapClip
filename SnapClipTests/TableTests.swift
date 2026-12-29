@@ -6,8 +6,12 @@ import XCTest
 
 private struct StubTableService: TableRecognizing {
   let table: RecognizedTable?
+  var delay = Duration.zero
 
-  func recognizeTable(in pngData: Data) async throws -> RecognizedTable? { table }
+  func recognizeTable(in pngData: Data) async throws -> RecognizedTable? {
+    try await Task.sleep(for: delay)
+    return table
+  }
 }
 
 private struct StubRenderer: ScreenshotRendering {
@@ -239,6 +243,46 @@ final class TableTests: XCTestCase {
     XCTAssertNotNil(core.recognitionPanelFrame)
     core.shutdown()
     XCTAssertNil(core.recognitionPanelFrame)
+  }
+
+  func testPanelStaysOffThePictureWhenTheTableAppearsLater() async throws {
+    let rows = Array(repeating: ["编号", "数量"], count: 8)
+    let canvas = EditorCanvasView(
+      frame: CGRect(x: 0, y: 0, width: 300, height: 200),
+      sourcePixelSize: CGSize(width: 464, height: 318), styleStore: EditorToolStyleStore())
+    let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+    // At the lower edge, with the toolbar above.
+    let window = NSWindow(
+      contentRect: CGRect(x: screen.midX - 150, y: screen.minY + 10, width: 300, height: 200),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    let toolbar = CGRect(
+      x: window.frame.midX - 380, y: window.frame.maxY + 12, width: 760, height: 56)
+    let core = EditorSessionCore(
+      canvas: canvas,
+      renderer: StubRenderer(),
+      tableService: StubTableService(
+        table: RecognizedTable(rows: rows, isUncertain: false), delay: .milliseconds(600)),
+      clipboardService: TableClipboardSpy())
+    core.toolbarFrameProvider = { toolbar }
+    let data = try Data(contentsOf: Self.folder.appendingPathComponent("list.png"))
+    try core.begin(
+      pngData: data, pixelSize: CGSize(width: 464, height: 318), capturedAt: Date(),
+      target: .newCapture(capturedAt: Date()), sourceRevision: 0, pointsToImageScale: 2)
+    core.handleToolSelection(.ocr)
+    for _ in 0..<300 where core.recognitionPanelFrame?.width != 500 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    // The window may have grown before it is placed again.
+    try await Task.sleep(for: .milliseconds(100))
+    let panel = try XCTUnwrap(core.recognitionPanelFrame)
+    XCTAssertEqual(panel.width, 500)
+    XCTAssertFalse(panel.intersects(window.frame))
+    XCTAssertFalse(panel.intersects(toolbar))
+    core.shutdown()
   }
 
   func testPanelFitsTheTable() throws {

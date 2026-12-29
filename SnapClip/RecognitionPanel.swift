@@ -45,7 +45,11 @@ final class RecognitionPanelController {
     guard let panel, let places, let content = panel.contentView else { return }
     let size = content.fittingSize
     let (picture, toolbar, screen) = places()
-    let isDragged = panel.isPlaced && panel.frame.origin != placedFrame.origin
+    // The window grows with its content by itself, down from the top left
+    // corner, so only that corner tells whether it was dragged.
+    let isDragged = panel.isPlaced
+      && (abs(panel.frame.minX - placedFrame.minX) > 0.5
+        || abs(panel.frame.maxY - placedFrame.maxY) > 0.5)
     if isDragged {
       // It stays where it was put, as far as it still fits there.
       let moved = CGRect(
