@@ -602,6 +602,35 @@ fn hides_features() {
     sys::Settings::default().save();
 }
 
+/// Names a folder in the system's dialog and accepts it. On Windows the keys
+/// may go to its list or its suggestions, so the controls are used directly.
+fn enter_folder(dialog: HWND, path: &str, shoot: impl FnOnce() -> Image) {
+    let find = |id| {
+        let mut last = None;
+        while let Ok(h) = unsafe { FindWindowExW(Some(dialog), last, None, None) } {
+            let mut class = [0u16; 64];
+            let n = unsafe { GetClassNameW(h, &mut class) } as usize;
+            println!("dialog control {} {}", unsafe { GetDlgCtrlID(h) }, String::from_utf16_lossy(&class[..n]));
+            if unsafe { GetDlgCtrlID(h) } == id {
+                return Some(h);
+            }
+            last = Some(h);
+        }
+        None
+    };
+    if is_wine() {
+        type_text(path);
+        shoot();
+        return chord(&[VK_RETURN]);
+    }
+    let (edit, ok) = (find(1152).expect("name field"), find(1).expect("button"));
+    let text = sys::wide(path);
+    unsafe { SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(text.as_ptr() as isize))) };
+    pump(300);
+    shoot();
+    let _ = unsafe { PostMessageW(Some(ok), BM_CLICK, WPARAM(0), LPARAM(0)) };
+}
+
 /// The kept screenshots, newest first.
 fn history_files() -> Vec<PathBuf> {
     let files = std::fs::read_dir(sys::history_dir().unwrap()).into_iter().flatten().map(|f| f.unwrap().path());
@@ -695,7 +724,7 @@ fn keeps_history() {
     click(o.offset(655.0, 81.0));
     assert_eq!(sys::Settings::load().0.limit, Limit(0));
     // Another folder, which has a file of its own.
-    let there = std::env::temp_dir().join("snapclip-e2e-folder");
+    let there = sys::history_dir().unwrap().parent().unwrap().with_file_name("snapclip-e2e-folder");
     let _ = std::fs::remove_dir_all(&there);
     std::fs::create_dir(&there).unwrap();
     std::fs::write(there.join("mine.txt"), "mine").unwrap();
@@ -705,9 +734,7 @@ fn keeps_history() {
     click(o.offset(660.0, 205.0));
     wait("folder dialog", dialog);
     pump(1500);
-    type_text(there.to_str().unwrap());
-    shots.take("95-folder-dialog");
-    chord(&[VK_RETURN]);
+    enter_folder(unsafe { FindWindowW(w!("#32770"), title) }.unwrap(), there.to_str().unwrap(), || shots.take("95-folder-dialog"));
     wait("folder dialog to close", || !dialog());
     wait("files in the new folder", || moved() == 8 && history_files().is_empty());
     pump(400);
