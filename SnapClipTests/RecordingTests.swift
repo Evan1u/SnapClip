@@ -10,6 +10,7 @@ import XCTest
 final class RecordingTests: XCTestCase {
   override func setUp() async throws {
     AppLanguage.current = .chinese
+    EditorFeature.hidden = []
   }
 
   func testOptionsSurviveARestartWithoutTheCamera() throws {

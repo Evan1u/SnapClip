@@ -5,6 +5,7 @@ use super::camera::{self, Camera};
 use super::gfx::*;
 use super::{icons, set_cursor, Cmd, Ctx, Modal};
 use crate::core::editor::{edge_at, edge_point, resize_crop, EDGES};
+use crate::core::features::Feature;
 use crate::core::geom::*;
 use crate::core::lang::{tr, Text};
 use crate::core::layout;
@@ -28,6 +29,17 @@ const MODES: [(Mode, Text); 4] = [
     (Mode::Record, Text("录屏", "Record")),
     (Mode::Text, Text("提取文字", "Copy Text")),
 ];
+/// The kinds of captures that are not hidden in the settings.
+fn modes(cx: &Ctx) -> impl Iterator<Item = (Mode, Text)> {
+    let hidden = cx.settings.hidden;
+    MODES.into_iter().filter(move |m| match m.0 {
+        Mode::Shot => true,
+        Mode::Long => hidden.shows(Feature::Long),
+        Mode::Record => hidden.shows(Feature::Record),
+        Mode::Text => hidden.shows(Feature::Ocr),
+    })
+}
+
 const BAR_H: f32 = 44.0;
 const GRIP: f32 = 30.0;
 
@@ -51,6 +63,11 @@ impl ModeBar {
         ModeBar { mode: Mode::Shot, moved: None, area: None, hits: Vec::new(), over: false, hover: None, down: None, grip: None }
     }
 
+    /// There is something to choose from.
+    pub fn is_useful(cx: &Ctx) -> bool {
+        modes(cx).count() > 1
+    }
+
     /// Hides the bar until it is painted again.
     pub fn hide(&mut self) {
         self.area = None;
@@ -63,7 +80,7 @@ impl ModeBar {
 
     /// The size depends on the language.
     pub fn place(&self, cx: &Ctx, screen: R, k: f32) -> R {
-        let w: f32 = MODES.iter().map(|m| item_width(cx, m.1)).sum();
+        let w: f32 = modes(cx).map(|m| item_width(cx, m.1)).sum();
         let (w, h) = ((GRIP + w + 8.0) * k, BAR_H * k);
         let at = self.moved.unwrap_or(p(screen.center().x - w / 2.0, 12.0 * k));
         r(at.x.round(), at.y.round(), w, h).shifted_into(screen.inset(4.0))
@@ -82,7 +99,7 @@ impl ModeBar {
             }
         }
         let mut x = b.x + GRIP * k;
-        for (mode, name) in MODES {
+        for (mode, name) in modes(cx) {
             let w = item_width(cx, name) * k;
             let c = r(x, b.y + 7.0 * k, w - 4.0 * k, (BAR_H - 14.0) * k);
             let on = mode == self.mode;

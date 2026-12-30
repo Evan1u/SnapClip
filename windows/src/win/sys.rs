@@ -1,5 +1,6 @@
 //! Win32 services: screen capture, clipboard, settings, files and sound.
 
+use crate::core::features::Hidden;
 use crate::core::game;
 use crate::core::geom::*;
 use crate::core::history::Stamp;
@@ -621,11 +622,12 @@ pub struct Settings {
     /// Hands the shortcuts back while a full-screen game is in front.
     pub pause_in_games: bool,
     pub lang: Lang,
+    pub hidden: Hidden,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true, auto_update: true, pause_in_games: true, lang: Lang::System }
+        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true, auto_update: true, pause_in_games: true, lang: Lang::System, hidden: Hidden::default() }
     }
 }
 
@@ -641,6 +643,7 @@ impl Settings {
             auto_update: read_dword(KEY, w!("AutoUpdate")).unwrap_or(1) != 0,
             pause_in_games: read_dword(KEY, w!("PauseInGames")).unwrap_or(1) != 0,
             lang: read_dword(KEY, w!("Language")).map(Lang::from_number).unwrap_or_default(),
+            hidden: Hidden(read_dword(KEY, w!("HiddenFeatures")).unwrap_or(0)),
         };
         // The first test build stored its defaults. Move on from them once.
         if read_dword(KEY, w!("Version")).is_none() {
@@ -662,6 +665,7 @@ impl Settings {
         write_dword(w!("AutoUpdate"), self.auto_update as u32);
         write_dword(w!("PauseInGames"), self.pause_in_games as u32);
         write_dword(w!("Language"), self.lang as u32);
+        write_dword(w!("HiddenFeatures"), self.hidden.0);
     }
 }
 

@@ -7,6 +7,7 @@
 #![cfg(windows)]
 
 use snapclip::core::editor::*;
+use snapclip::core::features::{Feature, Hidden, DRAWING, OTHERS};
 use snapclip::core::geom::*;
 use snapclip::core::image::Image;
 use snapclip::core::lang::Lang;
@@ -503,6 +504,98 @@ fn copies_a_table() {
     unsafe {
         let _ = DestroyWindow(stage);
     }
+}
+
+/// Turned off in the settings: gone from both bars, and the keys do nothing.
+#[test]
+#[ignore = "takes over mouse, keyboard and clipboard"]
+fn hides_features() {
+    let (_turn, screen, shots) = prepare();
+    let hidden = |features: &[Feature]| features.iter().fold(Hidden::default(), |h, f| h.toggled(*f));
+    let run = |hidden: Hidden| {
+        sys::Settings { lang: Lang::Chinese, hidden, ..Default::default() }.save();
+        let app = App(Command::new(EXE).arg("--background").spawn().unwrap());
+        wait("tray window", || unsafe { FindWindowW(w!("SnapClipMain"), None) }.is_ok());
+        pump(400);
+        app
+    };
+    let area = r(200.0, 200.0, 600.0, 400.0);
+    let open = || {
+        chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+        wait("selection overlay", || overlay().is_some());
+        select(area);
+    };
+    let close = || {
+        chord(&[VK_ESCAPE]);
+        wait("overlay to close", || overlay().is_none());
+        pump(300);
+    };
+    // The kind in use has a white background, far brighter than the dimmed screen.
+    let white = |shot: &Image, x: i32| shot.pixel((screen.w as i32 / 2 + x) as u32, 22)[..3].iter().all(|c| *c > 240);
+
+    // Only rectangle and pin are left next to the four fixed buttons.
+    let app = run(hidden(&[DRAWING.as_slice(), &OTHERS].concat()).toggled(Feature::Rect).toggled(Feature::Pin));
+    open();
+    let shot = shots.take("80-few-features");
+    assert!(!(-150..150).any(|x| white(&shot, x)), "nothing to switch between");
+    chord(&[VK_L]);
+    chord(&[VK_N]);
+    let shot = shots.take("81-keys-do-nothing");
+    // 6 buttons in 3 groups. The first one is still tinted, and no message below.
+    let bar = layout::toolbar(area, screen, 278.0, 52.0);
+    let tinted = |x: f32| {
+        let c = shot.pixel((bar.x + x) as u32, bar.y as u32 + 26);
+        c[2] as i32 > c[0] as i32 + 10
+    };
+    assert!(tinted(12.0) && !tinted(52.0), "selecting is still active");
+    assert_eq!(overlay().map(|o| sys::rect_of(o.1)), Some(screen));
+    click(p(bar.x + 66.0, bar.y + 26.0));
+    drag(p(250.0, 250.0), p(400.0, 350.0));
+    click(p(bar.right() - 26.0, bar.y + 26.0));
+    wait("editor to close", || overlay().is_none());
+    wait("picture", || clipboard_image().is_some_and(|i| (i.w, i.h) == (600, 400)));
+    let picture = clipboard_image().unwrap();
+    assert_eq!(picture.pixel(50, 100), [0x48, 0x65, 0xE9, 255], "the rectangle was drawn");
+    drop(app);
+    pump(500);
+
+    // The bar at the top keeps what is left, and an empty group leaves no line.
+    let app = run(hidden(&[Feature::Ocr, Feature::Qr, Feature::Long, Feature::Pin]));
+    open();
+    let shot = shots.take("82-no-middle-group");
+    // 截图 and 录屏, 60 each, after a grip of 30.
+    assert!(white(&shot, -44) && white(&shot, 2) && !white(&shot, -56) && !white(&shot, 14), "two kinds of captures");
+    let bar = layout::toolbar(area, screen, 625.0, 52.0);
+    click(p(bar.right() - 26.0, bar.y + 26.0));
+    wait("editor to close", || overlay().is_none());
+
+    // The switches in the settings.
+    assert!(Command::new(EXE).status().unwrap().success());
+    wait("panel", || overlay().is_some());
+    pump(300);
+    let panel = sys::rect_of(overlay().unwrap().1);
+    click(p(panel.x + 40.0, panel.bottom() - 26.0));
+    wait("settings window", || overlay().is_some_and(|o| sys::rect_of(o.1).w > 600.0));
+    pump(500);
+    let mut o = POINT::default();
+    let _ = unsafe { ClientToScreen(overlay().unwrap().0, &mut o) };
+    let at = |x: f32, y: f32| p(o.x as f32 + x, o.y as f32 + y);
+    click(at(80.0, 137.0));
+    shots.take("83-features");
+    // The last cell of the first section, then the button below both.
+    let before = sys::Settings::load().0.hidden;
+    click(at(640.0, 221.0));
+    assert_eq!(sys::Settings::load().0.hidden, before.toggled(Feature::Crop));
+    click(at(660.0, 412.0));
+    assert_eq!(sys::Settings::load().0.hidden, Hidden::default());
+    shots.take("84-features-all");
+    chord(&[VK_ESCAPE]);
+    wait("settings to close", || overlay().is_none());
+    open();
+    shots.take("85-all-features");
+    close();
+    drop(app);
+    sys::Settings::default().save();
 }
 
 /// The window with the buttons of a recording, known by its size.
@@ -1103,22 +1196,22 @@ fn whole_workflow() {
         click(at(640.0, 303.0));
         assert_eq!(sys::Settings::load().0.pause_in_games, on);
     }
-    click(at(80.0, 137.0));
-    shots.take("18-settings-general");
     click(at(80.0, 175.0));
+    shots.take("18-settings-general");
+    click(at(80.0, 213.0));
     shots.take("19-settings-privacy");
     // Each language applies at once, in every pane, and is remembered.
     for (x, lang, name) in [(648.0, Lang::English, "en"), (577.0, Lang::Chinese, "zh")] {
-        click(at(80.0, 137.0));
+        click(at(80.0, 175.0));
         click(at(x, 205.0));
         assert_eq!(sys::Settings::load().0.lang, lang);
-        for (y, pane) in [(99.0, "shortcuts"), (137.0, "general"), (175.0, "privacy")] {
+        for (y, pane) in [(99.0, "shortcuts"), (137.0, "features"), (175.0, "general"), (213.0, "privacy")] {
             click(at(80.0, y));
             hover(at(300.0, 540.0));
             shots.take(&format!("30-settings-{pane}-{name}"));
         }
     }
-    click(at(80.0, 137.0));
+    click(at(80.0, 175.0));
     click(at(505.0, 205.0));
     assert_eq!(sys::Settings::load().0.lang, Lang::System);
     // Put the default shortcut back through the UI.

@@ -5,6 +5,7 @@ use super::gfx::*;
 use super::sys;
 use super::{create_window, icons, invalidate, key_down, set_cursor, Cmd, Ctx, ItemCmd};
 use crate::core::editor::Font;
+use crate::core::features::{Feature, Hidden, DRAWING, OTHERS};
 use crate::core::geom::*;
 use crate::core::history::*;
 use crate::core::hotkey::{self, Hotkey};
@@ -92,6 +93,8 @@ pub(super) enum Hit {
     AutoUpdate,
     PauseInGames,
     Lang(Lang),
+    Feature(Feature),
+    ShowAll,
     Update,
     Restore,
     LongAuto,
@@ -519,8 +522,33 @@ fn draw_panel(cx: &Ctx, h: &History, d: &Painter, hits: &mut Vec<(R, Hit)>, hove
 
 const PREFS: (f32, f32) = (720.0, 552.0);
 const SIDE: f32 = 208.0;
-const PANES: [(&str, Text); 3] =
-    [(icons::KEYBOARD, Text("快捷键", "Shortcuts")), (icons::SLIDERS, Text("通用", "General")), (icons::SHIELD, Text("隐私", "Privacy"))];
+const PANES: [(&str, Text); 4] = [
+    (icons::KEYBOARD, Text("快捷键", "Shortcuts")),
+    (icons::TOOLS, Text("功能", "Features")),
+    (icons::SLIDERS, Text("通用", "General")),
+    (icons::SHIELD, Text("隐私", "Privacy")),
+];
+
+fn feature_icon(f: Feature) -> &'static str {
+    match f {
+        Feature::Rect => icons::RECT,
+        Feature::Ellipse => icons::ELLIPSE,
+        Feature::Line => icons::LINE,
+        Feature::Arrow => icons::ARROW,
+        Feature::Step => icons::STEP,
+        Feature::Pen => icons::PEN,
+        Feature::Text => icons::TEXT,
+        Feature::Mosaic => icons::MOSAIC,
+        Feature::Spot => icons::SPOT,
+        Feature::Crop => icons::CROP,
+        Feature::Ocr => icons::OCR,
+        Feature::Qr => icons::QR,
+        Feature::Long => icons::LONG,
+        Feature::Pin => icons::PIN,
+        Feature::Record => icons::CAMERA,
+        Feature::Save => icons::SAVE,
+    }
+}
 
 /// Paints the title bar in the color of the window.
 pub(super) fn title_bar(hwnd: HWND, cx: &Ctx) {
@@ -658,6 +686,8 @@ impl Prefs {
                         Some(Hit::Sound) => cx.cmds.push(Cmd::SetSound(!cx.settings.sound)),
                         Some(Hit::Autostart) => cx.cmds.push(Cmd::SetAutostart(!cx.autostart)),
                         Some(Hit::Lang(l)) if l != cx.settings.lang => cx.cmds.push(Cmd::SetLang(l)),
+                        Some(Hit::Feature(f)) => cx.cmds.push(Cmd::SetHidden(cx.settings.hidden.toggled(f))),
+                        Some(Hit::ShowAll) => cx.cmds.push(Cmd::SetHidden(Hidden::default())),
                         Some(Hit::AutoUpdate) => cx.cmds.push(Cmd::SetAutoUpdate(!cx.settings.auto_update)),
                         Some(Hit::PauseInGames) => cx.cmds.push(Cmd::SetPauseInGames(!cx.settings.pause_in_games)),
                         Some(Hit::Update) if cx.update.found.is_some() => cx.cmds.push(Cmd::InstallUpdate),
@@ -766,6 +796,41 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
             hits.push((r(b.x, y, b.w, 62.0), Hit::PauseInGames));
         }
         1 => {
+            // Two columns, with a line below each row but the last.
+            const ROW: f32 = 38.0;
+            let mut y = 24.0;
+            for (title, features) in [(tr("标注工具", "Drawing Tools"), &DRAWING[..]), (tr("其他功能", "Other Features"), &OTHERS[..])] {
+                let b = section(y, title, features.len().div_ceil(2) as f32 * ROW);
+                for (i, &f) in features.iter().enumerate() {
+                    let c = r(b.x + (i % 2) as f32 * b.w / 2.0, b.y + (i / 2) as f32 * ROW, b.w / 2.0, ROW);
+                    if i > 1 {
+                        d.rect(r(c.x + 1.0, c.y, c.w - 2.0, 1.0), t.line, 0.55);
+                    }
+                    let on = cx.settings.hidden.shows(f);
+                    let alpha = if on { 1.0 } else { 0.55 };
+                    d.icon(feature_icon(f), r(c.x + 16.0, c.y + 11.0, 16.0, 16.0), t.text, alpha, 1.4);
+                    d.text(f.name().get(), r(c.x + 42.0, c.y, c.w - 106.0, ROW), ty(13.0), t.text, alpha);
+                    switch(c, c.y - 12.0, on);
+                    hits.push((c, Hit::Feature(f)));
+                }
+                d.rect(r(b.center().x, b.y + 1.0, 1.0, b.h - 2.0), t.line, 0.55);
+                y = b.bottom() + 16.0;
+            }
+            let note = tr("关闭的功能不会出现在截图工具栏和屏幕顶部的切换条上，对应按键也会停用。选择、撤销、取消和完成始终显示。", "Hidden features leave the toolbar and the bar at the top of the screen, and their keys stop working. Select, Undo, Cancel and Done always stay.");
+            let changed = cx.settings.hidden != Hidden::default();
+            let label = tr("全部显示", "Show All");
+            let bw = cx.gfx.text_width(label, ty(12.0)) + 24.0;
+            d.text(note, r(x + 4.0, y - 4.0, w - bw - 24.0, 56.0), ty(12.0).wrap(), t.dim, 1.0);
+            if changed {
+                let btn = r(x + w - bw, y, bw, 32.0);
+                let hot = hover == Some(Hit::ShowAll);
+                d.round(btn, 7.0, if hot { t.porcelain } else { t.bg }, 1.0);
+                d.round_frame(btn, 7.0, if hot { ACCENT } else { t.line }, 1.0, 1.0);
+                d.text(label, btn, ty(12.0).center(), t.text, 1.0);
+                hits.push((btn, Hit::ShowAll));
+            }
+        }
+        2 => {
             let b = section(24.0, tr("行为", "Behavior"), 186.0);
             for (i, (hit, on, title, sub)) in [
                 (Hit::Sound, cx.settings.sound, tr("播放截图音效", "Play Sound"), tr("截图复制成功后播放快门声。", "Play a shutter sound after copying.")),
