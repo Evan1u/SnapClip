@@ -23,6 +23,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::*;
@@ -217,12 +218,16 @@ fn select(b: R) {
     drag(p(b.x, b.y), p(b.right() - 1.0, b.bottom() - 1.0));
 }
 
+/// The overlay once it can be seen. It is cloaked until its first frame is
+/// drawn, and the mouse still reaches the windows behind it until then.
 fn overlay() -> Option<(HWND, RECT)> {
     let h = unsafe { FindWindowW(OVERLAY, None) }.ok()?;
     let mut rc = RECT::default();
+    let mut cloaked = 0u32;
     unsafe {
         GetWindowRect(h, &mut rc).ok()?;
-        IsWindowVisible(h).as_bool().then_some((h, rc))
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        (IsWindowVisible(h).as_bool() && cloaked == 0).then_some((h, rc))
     }
 }
 
