@@ -163,15 +163,21 @@ private struct TranslationRunner: View {
   let onAction: (EditorStyleMenuAction) -> Void
   @State private var configuration: TranslationSession.Configuration?
 
+  /// Keeps the requests, which can't cross threads, in one place.
+  private nonisolated static func translate(
+    _ texts: [String], with session: TranslationSession
+  ) async throws -> [String] {
+    let requests = texts.map { TranslationSession.Request(sourceText: $0) }
+    return try await session.translations(from: requests).map(\.targetText)
+  }
+
   var body: some View {
     Color.clear
       .translationTask(configuration) { session in
         nonisolated(unsafe) let session = session
         do {
-          let requests = job.pending.map {
-            TranslationSession.Request(sourceText: job.passages[$0].text)
-          }
-          let texts = try await session.translations(from: requests).map(\.targetText)
+          let texts = try await Self.translate(
+            job.pending.map { job.passages[$0].text }, with: session)
           onAction(.finishTranslation(job.id, texts))
         } catch {
           guard !Task.isCancelled else { return }
