@@ -102,7 +102,7 @@ final class HistoryStoreTests: XCTestCase {
       context.fill(CGRect(x: 0, y: 0, width: width, height: height))
       context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
       context.fill(CGRect(x: 0, y: height / 2, width: width, height: height / 2))
-      return try XCTUnwrap(context.makeImage()).pngData()
+      return try CaptureImage(cgImage: try XCTUnwrap(context.makeImage()), pointScale: 1).pngData()
     }
     let size = CGSize(width: 224, height: 140)
     let wide = try XCTUnwrap(ThumbnailDecoder.image(from: picture(1600, 1000), filling: size))

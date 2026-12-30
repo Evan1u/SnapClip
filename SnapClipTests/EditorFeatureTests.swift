@@ -133,7 +133,7 @@ final class EditorFeatureTests: XCTestCase {
     for index in 0..<8 {
       let part = CGRect(
         x: cgImage.width / 16 * index, y: 0, width: cgImage.width / 2, height: cgImage.height / 2)
-      store.insert(pngData: try XCTUnwrap(cgImage.cropping(to: part)).pngData())
+      store.insert(pngData: try CaptureImage(cgImage: try XCTUnwrap(cgImage.cropping(to: part)), pointScale: 1).pngData())
     }
     let suiteName = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
