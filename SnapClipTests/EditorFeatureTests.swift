@@ -68,9 +68,9 @@ final class EditorFeatureTests: XCTestCase {
     // A button is 38 wide with a gap of 2, a divider 7 with a gap of 2.
     XCTAssertEqual(try width([.step, .crop]), full - 2 * 40, accuracy: 0.5)
     XCTAssertEqual(
-      try width([.ocr, .qrCode, .longCapture, .pin]), full - 4 * 40 - 9, accuracy: 0.5)
+      try width([.ocr, .translate, .qrCode, .longCapture, .pin]), full - 5 * 40 - 9, accuracy: 0.5)
     XCTAssertEqual(try width([.recording]), full, accuracy: 0.5)
-    XCTAssertEqual(try width(Set(EditorFeature.allCases)), full - 15 * 40 - 9, accuracy: 0.5)
+    XCTAssertEqual(try width(Set(EditorFeature.allCases)), full - 16 * 40 - 9, accuracy: 0.5)
   }
 
   func testKeysOfHiddenFeaturesDoNothing() throws {

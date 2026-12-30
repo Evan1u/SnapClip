@@ -17,6 +17,7 @@ enum EditorFeature: String, CaseIterable, Identifiable, Sendable {
   case highlight
   case crop
   case ocr
+  case translate
   case qrCode
   case longCapture
   case pin
@@ -29,7 +30,9 @@ enum EditorFeature: String, CaseIterable, Identifiable, Sendable {
   static let drawing: [EditorFeature] = [
     .rectangle, .ellipse, .line, .arrow, .step, .brush, .text, .mosaic, .highlight, .crop,
   ]
-  static let others: [EditorFeature] = [.ocr, .qrCode, .longCapture, .pin, .recording, .save]
+  static let others: [EditorFeature] = [
+    .ocr, .translate, .qrCode, .longCapture, .pin, .recording, .save,
+  ]
 
   var id: Self { self }
 
@@ -46,6 +49,7 @@ enum EditorFeature: String, CaseIterable, Identifiable, Sendable {
     case .highlight: tr("高亮选框", "Spotlight")
     case .crop: tr("裁剪", "Crop")
     case .ocr: tr("文字识别", "Text Recognition")
+    case .translate: tr("翻译", "Translate")
     case .qrCode: tr("二维码识别", "Scan QR Code")
     case .longCapture: tr("长截图", "Long Screenshot")
     case .pin: tr("贴图", "Pin")
@@ -68,6 +72,7 @@ enum EditorFeature: String, CaseIterable, Identifiable, Sendable {
     case .highlight: "rectangle.inset.filled"
     case .crop: "crop"
     case .ocr: "text.viewfinder"
+    case .translate: "character.bubble"
     case .qrCode: "qrcode.viewfinder"
     case .longCapture: "arrow.up.and.down.square"
     case .pin: "pin"
@@ -111,6 +116,7 @@ extension EditorTool {
     case .highlight: .highlight
     case .crop: .crop
     case .ocr: .ocr
+    case .translate: .translate
     case .qrCode: .qrCode
     }
   }

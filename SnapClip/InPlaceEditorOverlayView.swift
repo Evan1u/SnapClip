@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -35,6 +36,7 @@ final class InPlaceEditorOverlayView: NSView {
   private let cropBorderView = CropBorderView()
 
   private var selectionRectInDisplayPoints: CGRect
+  private var toolbarChanges: AnyCancellable?
 
   init(
     displaySnapshot: FrozenDisplaySnapshot,
@@ -86,6 +88,15 @@ final class InPlaceEditorOverlayView: NSView {
       screenBounds: bounds,
       statusSize: statusSize
     )
+  }
+
+  /// The toolbar gets wider when a button appears.
+  func followWidth(of model: EditorToolbarViewModel) {
+    toolbarChanges = model.$model
+      .map { [AnyHashable($0.showsLongCapture), AnyHashable($0.hiddenFeatures)] }
+      .removeDuplicates()
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] _ in self?.needsLayout = true }
   }
 
   var toolbarFrameOnScreen: CGRect {

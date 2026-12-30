@@ -36,7 +36,7 @@ struct EditorToolbarModel {
 
   /// Otherwise its divider would stand next to the following one.
   var showsRecognitionGroup: Bool {
-    shows(.ocr) || shows(.qrCode) || shows(.pin) || (showsLongCapture && shows(.longCapture))
+    shows(.ocr) || shows(.translate) || shows(.qrCode) || shows(.pin) || (showsLongCapture && shows(.longCapture))
   }
 }
 
@@ -53,6 +53,11 @@ enum EditorStyleMenuAction: Equatable {
   case textRotation(Double)
   case textColor(RGBAColor)
   case copyAllOCRText
+  /// Without a direction, the text decides.
+  case translate(TranslationDirection?)
+  case finishTranslation(UUID, [String])
+  case failTranslation(UUID, String)
+  case copyTranslation
   case copyTable
   case copyTableAsMarkdown
   case previewStrokeColor(RGBAColor)
@@ -65,6 +70,7 @@ final class EditorToolbarViewModel: ObservableObject {
   @Published var model: EditorToolbarModel
   @Published var styleMenuPresentedTool: EditorTool?
   @Published var tableSearch: TableSearchState = .none
+  @Published var translation: TranslationState = .none
 
   init(model: EditorToolbarModel) {
     self.model = model
@@ -116,6 +122,7 @@ struct EditorToolbarView: View {
 
       // Doing something else with it.
       toolButton(.ocr, title: "OCR", symbol: "text.viewfinder")
+      toolButton(.translate, title: tr("翻译", "Translate"), symbol: "character.bubble")
       toolButton(.qrCode, title: tr("二维码识别", "Scan QR Code"), symbol: "qrcode.viewfinder")
       if viewModel.model.showsLongCapture, viewModel.model.shows(.longCapture) {
         actionButton(
@@ -173,6 +180,7 @@ struct EditorToolbarView: View {
         model: viewModel.model,
         tool: tool,
         tableSearch: viewModel.tableSearch,
+        translation: viewModel.translation,
         onAction: onStyleAction,
         onDismiss: {
           viewModel.styleMenuPresentedTool = nil
@@ -333,6 +341,7 @@ struct EditorToolStylePanel: View {
   let model: EditorToolbarModel
   let tool: EditorTool
   var tableSearch: TableSearchState = .none
+  var translation: TranslationState = .none
   let onAction: (EditorStyleMenuAction) -> Void
   let onDismiss: () -> Void
   let onPalette: () -> Void
@@ -352,6 +361,8 @@ struct EditorToolStylePanel: View {
         highlightMenu
       case .ocr:
         ocrMenu
+      case .translate:
+        translationMenu
       case .qrCode:
         EmptyView()
       case .selection:
@@ -372,6 +383,7 @@ struct EditorToolStylePanel: View {
 
   private var panelWidth: CGFloat {
     if tool == .ocr, case .found = tableSearch { return 500 }
+    if tool == .translate || tool == .ocr && translation != .none { return 400 }
     return 320
   }
 
@@ -540,18 +552,47 @@ struct EditorToolStylePanel: View {
     .accessibilityAddTraits(isSelected ? .isSelected : [])
   }
 
+  @ViewBuilder
+  private var translationMenu: some View {
+    if translation == .none {
+      // The picture has changed since.
+      Button {
+        onAction(.translate(nil))
+      } label: {
+        Text(tr("翻译", "Translate")).frame(maxWidth: .infinity)
+      }
+    } else {
+      TranslationSection(state: translation, width: panelWidth - 24, onAction: onAction)
+    }
+  }
+
   private var ocrMenu: some View {
     VStack(spacing: 10) {
-      Button {
-        onAction(.copyAllOCRText)
-      } label: {
-        Label(tr("复制全部文字", "Copy All Text"), systemImage: "doc.on.doc")
-          .frame(maxWidth: .infinity)
+      HStack {
+        Button {
+          onAction(.copyAllOCRText)
+        } label: {
+          Label(tr("复制全部文字", "Copy All Text"), systemImage: "doc.on.doc")
+            .frame(maxWidth: .infinity)
+        }
+        .disabled(model.isOCRWorking)
+        if model.shows(.translate) {
+          Button {
+            onAction(.translate(nil))
+          } label: {
+            Label(tr("翻译", "Translate"), systemImage: "character.bubble")
+              .frame(maxWidth: .infinity)
+          }
+          .disabled(translation.isBusy)
+        }
       }
-      .disabled(model.isOCRWorking)
       if model.isOCRWorking {
         ProgressView()
           .controlSize(.small)
+      }
+      if translation != .none {
+        Divider()
+        TranslationSection(state: translation, width: panelWidth - 24, onAction: onAction)
       }
       switch tableSearch {
       case .none:

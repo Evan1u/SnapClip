@@ -25,6 +25,7 @@ struct SnapClipApp: App {
         .accessibilityLabel("SnapClip")
         .onAppear {
           model.start()
+          VisionOCRService.prepareOnce()
         }
     }
     .menuBarExtraStyle(.window)

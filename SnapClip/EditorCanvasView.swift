@@ -1127,7 +1127,7 @@ final class EditorCanvasView: NSView {
       handleCropMouseDown(viewPoint)
       return
     }
-    if interactionState.activeTool == .ocr {
+    if interactionState.activeTool == .ocr || interactionState.activeTool == .translate {
       return
     }
     if interactionState.activeTool == .qrCode {
@@ -1272,7 +1272,7 @@ final class EditorCanvasView: NSView {
           interactionState.setActiveTool(.selection)
           createdHighlight = true
         }
-      case .step, .brush, .mosaic, .selection, .text, .crop, .ocr, .qrCode:
+      case .step, .brush, .mosaic, .selection, .text, .crop, .ocr, .translate, .qrCode:
         break
       }
     }

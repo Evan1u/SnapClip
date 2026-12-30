@@ -80,7 +80,7 @@ private final class EditorWorkspaceView: NSView {
 @MainActor
 final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditing {
   /// Wide enough for every toolbar button.
-  private static let minimumWidth: CGFloat = 800
+  private static let minimumWidth: CGFloat = 840
 
   private let renderer: any ScreenshotRendering
   private let desktopExporter: any DesktopExportServing

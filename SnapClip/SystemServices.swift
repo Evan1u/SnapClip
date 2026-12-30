@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 import ServiceManagement
 @preconcurrency import Vision
 
@@ -163,30 +164,91 @@ protocol OCRServing: Sendable {
   func recognizeText(in pngData: Data) async throws -> String
 }
 
-struct VisionOCRService: OCRServing {
+protocol TextPassageReading: Sendable {
+  func readPassages(in pngData: Data) async throws -> [TextPassage]
+}
+
+struct VisionOCRService: OCRServing, TextPassageReading {
   func recognizeText(in pngData: Data) async throws -> String {
+    try Self.joinLines(try await recognizeLines(in: pngData))
+  }
+
+  func readPassages(in pngData: Data) async throws -> [TextPassage] {
+    guard
+      let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+      let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else {
+      throw OCRError.invalidImage
+    }
+    let passages = TextPassages.make(
+      from: try await recognizeLines(in: pngData),
+      imageSize: CGSize(width: image.width, height: image.height))
+    guard !passages.isEmpty else { throw OCRError.noText }
+    return passages
+  }
+
+  private func recognizeLines(in pngData: Data) async throws -> [OCRLine] {
     try await Task.detached(priority: .userInitiated) {
-      let request = VNRecognizeTextRequest()
-      request.recognitionLevel = .accurate
-      request.usesLanguageCorrection = true
-      request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-
-      let handler = VNImageRequestHandler(data: pngData, options: [:])
-      try handler.perform([request])
-
-      let lines = (request.results ?? []).compactMap { observation -> OCRLine? in
-        guard let candidate = observation.topCandidates(1).first else {
-          return nil
-        }
-        let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
-          return nil
-        }
-        return OCRLine(text: text, boundingBox: observation.boundingBox)
-      }
-
-      return try Self.joinLines(lines)
+      let lines = try Self.lines(in: pngData, languages: ["zh-Hans", "zh-Hant", "en-US"])
+      // With Chinese first, Vision misreads letters: "and" becomes "ana".
+      guard !lines.contains(where: { $0.text.unicodeScalars.contains(where: TextPassages.isHan) })
+      else { return lines }
+      let english = try Self.lines(in: pngData, languages: ["en-US"])
+      return english.isEmpty ? lines : english
     }.value
+  }
+
+  private static func lines(in pngData: Data, languages: [String]) throws -> [OCRLine] {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = true
+    request.recognitionLanguages = languages
+
+    let handler = VNImageRequestHandler(data: pngData, options: [:])
+    try handler.perform([request])
+
+    return (request.results ?? []).compactMap { observation -> OCRLine? in
+      guard let candidate = observation.topCandidates(1).first else {
+        return nil
+      }
+      let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !text.isEmpty else {
+        return nil
+      }
+      return OCRLine(text: text, boundingBox: observation.boundingBox)
+    }
+  }
+
+  /// The very first recognition by a new version takes the system about half a
+  /// minute, so it happens in the background instead of on the first use.
+  @MainActor
+  static func prepareOnce(userDefaults: UserDefaults = .standard) {
+    let info = Bundle.main.infoDictionary
+    let version = [
+      info?["CFBundleShortVersionString"] as? String, info?["CFBundleVersion"] as? String,
+      ProcessInfo.processInfo.operatingSystemVersionString,
+    ].compactMap { $0 }.joined(separator: " ")
+    let key = "preparedTextRecognition"
+    guard NSClassFromString("XCTestCase") == nil, userDefaults.string(forKey: key) != version
+    else { return }
+
+    // Without Chinese, the picture is read with both settings.
+    let image = NSImage(size: CGSize(width: 240, height: 60), flipped: true) { rect in
+      NSColor.white.setFill()
+      rect.fill()
+      ("Hello world" as NSString).draw(
+        at: CGPoint(x: 20, y: 15),
+        withAttributes: [.font: NSFont.systemFont(ofSize: 24), .foregroundColor: NSColor.black])
+      return true
+    }
+    guard
+      let png = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?
+        .representation(using: .png, properties: [:])
+    else { return }
+    Task(priority: .utility) {
+      guard (try? await VisionOCRService().recognizeText(in: png)) != nil else { return }
+      userDefaults.set(version, forKey: key)
+    }
   }
 
   static func joinLines(_ lines: [OCRLine]) throws -> String {

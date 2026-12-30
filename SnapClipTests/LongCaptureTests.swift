@@ -255,7 +255,8 @@ final class LongCaptureTests: XCTestCase {
     )
     let width = NSHostingView(rootView: view).fittingSize.width
     print("TOOLBAR_WIDTH \(width)")
-    XCTAssertLessThanOrEqual(width, 800)
+    // Has to fit a screen of 1024 points with room around it.
+    XCTAssertLessThanOrEqual(width, 840)
     try render(view, name: "toolbar")
   }
 
