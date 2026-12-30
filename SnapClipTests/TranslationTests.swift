@@ -249,6 +249,46 @@ final class TranslationTests: XCTestCase {
     core.shutdown()
   }
 
+  func testToolbarGetsWiderWithItsButtons() async throws {
+    let model = EditorToolbarViewModel(
+      model: EditorToolbarModel(
+        tool: .selection, canUndo: false, isFrozen: false, isSaving: false, hasCropDraft: false))
+    let toolbar = NSHostingView(
+      rootView: EditorToolbarView(
+        viewModel: model, onSelectTool: { _ in }, onUndo: {}, onLongCapture: {}, onPin: {},
+        onSaveToDesktop: {}, onCancel: {}, onConfirm: {}, onStyleAction: { _ in },
+        onPresentColorPanel: { _, _, _, _ in }))
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let host = InPlaceEditorOverlayView(
+      displaySnapshot: FrozenDisplaySnapshot(
+        displayID: 1, frameInAppKitPoints: CGRect(x: 0, y: 0, width: 1280, height: 800),
+        image: CaptureImage(cgImage: try XCTUnwrap(context.makeImage()), pointScale: 1)),
+      selectionRectInDisplayPoints: CGRect(x: 400, y: 300, width: 300, height: 200),
+      canvas: EditorCanvasView(
+        frame: CGRect(x: 0, y: 0, width: 300, height: 200),
+        sourcePixelSize: CGSize(width: 300, height: 200), styleStore: EditorToolStyleStore()),
+      toolbarHost: toolbar)
+    host.followWidth(of: model)
+    let window = NSWindow(
+      contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: .borderless,
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let width = toolbar.frame.width
+
+    model.model.showsLongCapture = true
+    for _ in 0..<100 where toolbar.frame.width == width {
+      try await Task.sleep(for: .milliseconds(10))
+      host.layoutSubtreeIfNeeded()
+    }
+    XCTAssertEqual(toolbar.frame.width, width + 40, accuracy: 0.5)
+  }
+
   func testPanelStandsAloneWhileTranslating() async throws {
     let screen = try XCTUnwrap(NSScreen.main).frame
     let window = NSWindow(
