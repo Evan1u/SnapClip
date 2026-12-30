@@ -336,7 +336,7 @@ SnapClip 不显示 Dock 图标。菜单栏图标使用 SF Symbol，并有可访�
 - `EditorSessionCore`：历史窗口与 overlay 共享的编辑会话逻辑。
 - `EditorWindowController`：历史项编辑的独立窗口宿主。
 - `InPlaceEditorOverlayView`：新截图的原位置编辑宿主。
-- `HistoryStore`：三项环形历史及 OCR 缓存更新。
+- `HistoryStore`：存在本机的历史文件、保留张数及 OCR 缓存更新。
 - `ClipboardService`：复制 PNG/TIFF 图片和纯文本。
 - `DesktopExportService`：异步把用户选择的原始 PNG 保存到实际桌面目录，负责可读命名、同名序号和无覆盖提交。
 - `OCRService`：图片解码、Vision 请求和文本排序。
@@ -363,7 +363,7 @@ SnapClip 不显示 Dock 图标。菜单栏图标使用 SF Symbol，并有可访�
 - 权限被拒后不在同一次操作中反复弹系统提示，只提供系统设置入口。下次截图会再次预检并调用请求 API；macOS 若不再显示系统弹窗，应用仍只展示设置入口。
 - 冻结帧与选区 PNG 只保存在内存中；会话取消、确认或关闭 overlay 时全部释放，不写临时文件。
 - 用户退出时取消新截图会话与 OCR Task，关闭全部 overlay panel，不保存晚到结果。
-- 历史仍只存在内存，不自动写入 Application Support、缓存或用户图片目录；只有用户明确点击“保存”时，所选 PNG 才会持久写入桌面。
+- 历史以未加密的 PNG 写入 Application Support 下只有当前用户能访问的文件夹；只有用户明确点击“保存”时，所选 PNG 才会写入桌面。
 - 除检查和下载更新时访问 GitHub Release 外不访问网络（可关闭自动更新），不收集日志到远端、不包含第三方 SDK。
 - VisionKit 实况文本与 Vision OCR 均完全在本机处理，不新增系统权限、不上传图片，也不持久化空间分析结果。
 - 本地调试日志不得打印 OCR 全文或截图二进制内容。
@@ -389,7 +389,7 @@ SnapClip 不显示 Dock 图标。菜单栏图标使用 SF Symbol，并有可访�
 
 - 核心截图流程连续执行 50 次无崩溃、无残留临时文件。
 - 选区、窗口、取消和主显示器四条路径全部通过。
-- 历史在任意连续截图序列中始终保持 0–3 项。
+- 历史在任意连续截图序列中不超过所选的保留张数。
 - 固定兼容矩阵中的系统应用能够粘贴图片和 OCR 文本。
 - 退出后重新打开，历史截图和快捷键设置保留。
 - 应用空闲时没有持续 CPU 活动和网络连接。
@@ -482,7 +482,7 @@ SnapClip 不显示 Dock 图标。菜单栏图标使用 SF Symbol，并有可访�
 - 产品工作名为 SnapClip。
 - 采用 Xcode + Swift/SwiftUI/AppKit，而非跨平台框架。
 - 支持 Apple Silicon、macOS 14+。
-- 历史仅在当前运行周期存在。
+- 历史存在本机，退出后保留。
 - 首版零第三方运行时依赖、无网络、无自动更新。
 - 图片搜索属于后续版本，首版不显示占位入口。
 

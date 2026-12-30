@@ -17,8 +17,8 @@ use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const SIZE: (f32, f32) = (460.0, 390.0);
-const ICONS: [&str; NOTES.len()] = [icons::STEP, icons::MOSAIC];
+const SIZE: (f32, f32) = (460.0, 450.0);
+const ICONS: [&str; NOTES.len()] = [icons::STACK, icons::SHIELD, icons::SLIDERS];
 
 pub struct News {
     view: View,
@@ -107,7 +107,7 @@ fn draw(cx: &Ctx, d: &Painter, hits: &mut Vec<(R, Hit)>, hover: Option<Hit>) {
     draw_brand(d, r(28.0, 24.0, 44.0, 44.0));
     d.text(&trf!("SnapClip {VERSION} 更新了", "SnapClip {VERSION} Is Here"), r(86.0, 24.0, SIZE.0 - 110.0, 24.0), ty(17.0).bold(), t.text, 1.0);
     d.text(tr("这个版本有这些新内容：", "This is new in this version:"), r(86.0, 49.0, SIZE.0 - 110.0, 18.0), ty(12.0), t.dim, 1.0);
-    let b = r(28.0, 88.0, SIZE.0 - 56.0, 224.0);
+    let b = r(28.0, 88.0, SIZE.0 - 56.0, 284.0);
     d.round(b, 12.0, t.surface, 1.0);
     d.round_frame(b, 12.0, t.line, 1.0, 1.0);
     let x = b.x + 56.0;
