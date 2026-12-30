@@ -700,10 +700,14 @@ final class EditorSessionCore {
 
   private func startTranslation(of passages: [TextPassage], to direction: TranslationDirection) {
     let job = TranslationJob(passages: passages, direction: direction)
-    toolbarModel.translation =
-      job.pending.isEmpty
-      ? .failed(tr("没有需要翻译的文字。", "There is no text to translate."), job)
-      : .working(job)
+    if !job.pending.isEmpty {
+      toolbarModel.translation = .working(job)
+    } else if job.hasGlossaryWords {
+      toolbarModel.translation = .done(job, job.filled(with: []))
+    } else {
+      toolbarModel.translation = .failed(
+        tr("没有需要翻译的文字。", "There is no text to translate."), job)
+    }
   }
 
   private func invalidateTranslation() {

@@ -154,6 +154,21 @@ final class TranslationTests: XCTestCase {
     XCTAssertFalse(TranslationDirection.toEnglish.needsTranslation("Settings"))
   }
 
+  func testWordsOnTheirOwnComeFromTheGlossary() {
+    func passages(_ texts: String...) -> [TextPassage] {
+      texts.enumerated().map { TextPassage(text: $1, row: $0) }
+    }
+    let job = TranslationJob(
+      passages: passages("Back up automatically", "On", "Work on it", "42"),
+      direction: .toChinese)
+    XCTAssertEqual(job.pending, [0, 2])
+    XCTAssertEqual(
+      job.filled(with: ["自动备份。 每天", "继续"]).map(\.text), ["自动备份。每天", "开", "继续", "42"])
+    let reversed = TranslationJob(passages: passages("状态", "收到"), direction: .toEnglish)
+    XCTAssertEqual(reversed.pending, [])
+    XCTAssertEqual(reversed.filled(with: []).map(\.text), ["Status", "Got it"])
+  }
+
   func testTraditionalChineseHasItsOwnLanguage() {
     func source(_ text: String) -> Locale.Language {
       TranslationJob(passages: [TextPassage(text: text, row: 0)], direction: .toEnglish)

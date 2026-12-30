@@ -14,17 +14,34 @@ struct TranslationJob: Equatable, Sendable {
     self.direction = direction
   }
 
-  /// Places of the passages that have to be translated.
+  /// Places of the passages that the system has to translate.
   var pending: [Int] {
-    passages.indices.filter { direction.needsTranslation(passages[$0].text) }
+    passages.indices.filter {
+      direction.needsTranslation(passages[$0].text) && glossaryTranslation(at: $0) == nil
+    }
+  }
+
+  var hasGlossaryWords: Bool {
+    passages.indices.contains { glossaryTranslation(at: $0) != nil }
   }
 
   func filled(with translations: [String]) -> [TextPassage] {
     var result = passages
+    for index in passages.indices {
+      result[index].text = glossaryTranslation(at: index) ?? passages[index].text
+    }
     for (index, text) in zip(pending, translations) {
-      result[index].text = text
+      // The system puts spaces between Chinese sentences.
+      result[index].text =
+        direction == .toChinese
+        ? text.replacingOccurrences(
+          of: "([，。！？；：、]) +", with: "$1", options: .regularExpression) : text
     }
     return result
+  }
+
+  private func glossaryTranslation(at index: Int) -> String? {
+    TranslationGlossary.translation(of: passages[index].text, to: direction)
   }
 
   /// Traditional Chinese has a language pack of its own.

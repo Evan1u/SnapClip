@@ -65,6 +65,7 @@
 		FB7000000000000000000003 /* TableRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7000000000000000000003 /* TableRecognition.swift */; };
 		FB8000000000000000000002 /* TextTranslation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8000000000000000000002 /* TextTranslation.swift */; };
 		FB8000000000000000000001 /* TextPassages.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8000000000000000000001 /* TextPassages.swift */; };
+		FB8000000000000000000004 /* TranslationGlossary.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA8000000000000000000004 /* TranslationGlossary.swift */; };
 		FB7000000000000000000005 /* RecognitionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7000000000000000000005 /* RecognitionPanel.swift */; };
 		FB7000000000000000000002 /* TableExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7000000000000000000002 /* TableExport.swift */; };
 		FB7000000000000000000001 /* TableExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7000000000000000000001 /* TableExtractor.swift */; };
@@ -158,6 +159,7 @@
 		FA7000000000000000000003 /* TableRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableRecognition.swift; sourceTree = "<group>"; };
 		FA8000000000000000000002 /* TextTranslation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextTranslation.swift; sourceTree = "<group>"; };
 		FA8000000000000000000001 /* TextPassages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextPassages.swift; sourceTree = "<group>"; };
+		FA8000000000000000000004 /* TranslationGlossary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationGlossary.swift; sourceTree = "<group>"; };
 		FA7000000000000000000005 /* RecognitionPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecognitionPanel.swift; sourceTree = "<group>"; };
 		FA7000000000000000000002 /* TableExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableExport.swift; sourceTree = "<group>"; };
 		FA7000000000000000000001 /* TableExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableExtractor.swift; sourceTree = "<group>"; };
@@ -264,6 +266,7 @@
 				FA7000000000000000000003 /* TableRecognition.swift */,
 				FA8000000000000000000002 /* TextTranslation.swift */,
 				FA8000000000000000000001 /* TextPassages.swift */,
+				FA8000000000000000000004 /* TranslationGlossary.swift */,
 				FA7000000000000000000005 /* RecognitionPanel.swift */,
 				FA7000000000000000000002 /* TableExport.swift */,
 				FA7000000000000000000001 /* TableExtractor.swift */,
@@ -472,6 +475,7 @@
 				FB7000000000000000000003 /* TableRecognition.swift in Sources */,
 				FB8000000000000000000002 /* TextTranslation.swift in Sources */,
 				FB8000000000000000000001 /* TextPassages.swift in Sources */,
+				FB8000000000000000000004 /* TranslationGlossary.swift in Sources */,
 				FB7000000000000000000005 /* RecognitionPanel.swift in Sources */,
 				FB7000000000000000000002 /* TableExport.swift in Sources */,
 				FB7000000000000000000001 /* TableExtractor.swift in Sources */,
