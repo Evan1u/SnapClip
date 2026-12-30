@@ -43,6 +43,10 @@ private final class NumberedRowsView: NSView {
 
 @MainActor
 final class LongCaptureTests: XCTestCase {
+  override func setUp() async throws {
+    EditorFeature.hidden = []
+  }
+
   func testPanelSitsBesideTheRegion() {
     let visible = CGRect(x: 0, y: 0, width: 1440, height: 875)
     let region = CGRect(x: 200, y: 100, width: 600, height: 500)

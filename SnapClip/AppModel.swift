@@ -37,6 +37,7 @@ final class AppModel: ObservableObject {
   @Published private(set) var shortcutError: ShortcutError?
   @Published private(set) var soundEnabled: Bool
   @Published private(set) var language = AppLanguage.current
+  @Published private(set) var hiddenFeatures: Set<EditorFeature>
   @Published private(set) var launchAtLoginEnabled = false
   @Published private(set) var loginItemRequiresApproval = false
   @Published private(set) var recognizingItemID: UUID?
@@ -101,6 +102,7 @@ final class AppModel: ObservableObject {
     self.userDefaults = userDefaults
     self.hotKeyServiceFactory = hotKeyServiceFactory
     self.showWhatsNew = showWhatsNew
+    hiddenFeatures = EditorFeature.stored(in: userDefaults)
     isNewComputer = userDefaults.object(forKey: PreferenceKey.shortcutDefaultsVersion) == nil
 
     let storedInteractive = Self.loadShortcut(
@@ -450,6 +452,26 @@ final class AppModel: ObservableObject {
     // Describes a rejected change, already put into words.
     shortcutError = nil
     language = newLanguage
+  }
+
+  func setFeature(_ feature: EditorFeature, isVisible: Bool) {
+    var hidden = hiddenFeatures
+    if isVisible {
+      hidden.remove(feature)
+    } else {
+      hidden.insert(feature)
+    }
+    setHiddenFeatures(hidden)
+  }
+
+  func showAllFeatures() {
+    setHiddenFeatures([])
+  }
+
+  private func setHiddenFeatures(_ hidden: Set<EditorFeature>) {
+    EditorFeature.store(hidden, in: userDefaults)
+    EditorFeature.hidden = hidden
+    hiddenFeatures = hidden
   }
 
   func setLaunchAtLogin(_ enabled: Bool) {

@@ -28,6 +28,16 @@ struct EditorToolbarModel {
   var highlightShape: HighlightShape = .roundedRectangle
   var highlightOpacity = 0.75
   var selectionIsHighlight = false
+  var hiddenFeatures: Set<EditorFeature> = []
+
+  func shows(_ feature: EditorFeature?) -> Bool {
+    feature.map { !hiddenFeatures.contains($0) } ?? true
+  }
+
+  /// Otherwise its divider would stand next to the following one.
+  var showsRecognitionGroup: Bool {
+    shows(.ocr) || shows(.qrCode) || shows(.pin) || (showsLongCapture && shows(.longCapture))
+  }
 }
 
 enum EditorStyleMenuAction: Equatable {
@@ -100,12 +110,14 @@ struct EditorToolbarView: View {
       toolButton(.highlight, title: tr("高亮选框", "Spotlight"), symbol: "rectangle.inset.filled")
       toolButton(.crop, title: tr("裁剪", "Crop"), symbol: "crop")
 
-      divider
+      if viewModel.model.showsRecognitionGroup {
+        divider
+      }
 
       // Doing something else with it.
       toolButton(.ocr, title: "OCR", symbol: "text.viewfinder")
       toolButton(.qrCode, title: tr("二维码识别", "Scan QR Code"), symbol: "qrcode.viewfinder")
-      if viewModel.model.showsLongCapture {
+      if viewModel.model.showsLongCapture, viewModel.model.shows(.longCapture) {
         actionButton(
           viewModel.model.canLongCapture
             ? tr("长截图（L）", "Long Screenshot (L)")
@@ -117,7 +129,9 @@ struct EditorToolbarView: View {
           action: onLongCapture
         )
       }
-      actionButton(tr("贴图（P）", "Pin (P)"), symbol: "pin", disabled: isBusy, action: onPin)
+      if viewModel.model.shows(.pin) {
+        actionButton(tr("贴图（P）", "Pin (P)"), symbol: "pin", disabled: isBusy, action: onPin)
+      }
 
       divider
 
@@ -128,12 +142,14 @@ struct EditorToolbarView: View {
         disabled: !viewModel.model.canUndo || viewModel.model.isFrozen,
         action: onUndo
       )
-      actionButton(
-        tr("保存到桌面", "Save to Desktop"),
-        symbol: "square.and.arrow.down",
-        disabled: isBusy,
-        action: onSaveToDesktop
-      )
+      if viewModel.model.shows(.save) {
+        actionButton(
+          tr("保存到桌面", "Save to Desktop"),
+          symbol: "square.and.arrow.down",
+          disabled: isBusy,
+          action: onSaveToDesktop
+        )
+      }
       actionButton(
         tr("取消", "Cancel"), symbol: "xmark", disabled: viewModel.model.isFrozen, action: onCancel)
       actionButton(
@@ -197,7 +213,18 @@ struct EditorToolbarView: View {
     }
   }
 
+  @ViewBuilder
   private func toolButton(
+    _ tool: EditorTool,
+    title: String,
+    symbol: String
+  ) -> some View {
+    if viewModel.model.shows(tool.feature) {
+      visibleToolButton(tool, title: title, symbol: symbol)
+    }
+  }
+
+  private func visibleToolButton(
     _ tool: EditorTool,
     title: String,
     symbol: String

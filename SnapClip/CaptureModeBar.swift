@@ -115,7 +115,7 @@ struct CaptureModeButtons: View {
 
   var body: some View {
     HStack(spacing: 4) {
-      ForEach(CaptureKind.allCases, id: \.self) { kind in
+      ForEach(CaptureKind.visibleCases, id: \.self) { kind in
         let isSelected = kind == model.kind
         Button {
           onSelect(kind)
