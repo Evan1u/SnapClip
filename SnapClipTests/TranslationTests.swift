@@ -266,7 +266,7 @@ final class TranslationTests: XCTestCase {
     let host = InPlaceEditorOverlayView(
       displaySnapshot: FrozenDisplaySnapshot(
         displayID: 1, frameInAppKitPoints: CGRect(x: 0, y: 0, width: 1280, height: 800),
-        image: CaptureImage(cgImage: try XCTUnwrap(context.makeImage()), pointScale: 1)),
+        image: try CaptureImage(cgImage: XCTUnwrap(context.makeImage()), pointScale: 1)),
       selectionRectInDisplayPoints: CGRect(x: 400, y: 300, width: 300, height: 200),
       canvas: EditorCanvasView(
         frame: CGRect(x: 0, y: 0, width: 300, height: 200),
