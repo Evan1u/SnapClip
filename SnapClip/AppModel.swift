@@ -914,8 +914,9 @@ extension AppModel: EditorSessionDelegate {
       flashMenuBarIcon()
       isEditing = false
       if history.isOnDisk, !item.isSaved {
+        let isLost = history.isLost
         showError(
-          history.isLost
+          isLost
             ? tr(
               "找不到截图仓库的保存位置，这张没能存进去。接上硬盘后会补存，在那之前退出会丢失。",
               "The screenshot library's folder can't be found. Connect the drive to save this screenshot. Until then, it is lost if you quit.")
