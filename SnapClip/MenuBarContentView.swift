@@ -619,7 +619,7 @@ actor ThumbnailDecoder {
         source, 0,
         [
           kCGImageSourceCreateThumbnailFromImageAlways: true,
-          kCGImageSourceThumbnailMaxPixelSize: ceil(max(width, height) * scale),
+          kCGImageSourceThumbnailMaxPixelSize: (max(width, height) * scale).rounded(),
           kCGImageSourceShouldCacheImmediately: true,
         ] as CFDictionary)
     else { return nil }
