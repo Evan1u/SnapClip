@@ -3,7 +3,7 @@
 use crate::core::features::Hidden;
 use crate::core::game;
 use crate::core::geom::*;
-use crate::core::history::{Limit, Stamp};
+use crate::core::history::{HistoryFolder, Limit, Stamp};
 use crate::core::hotkey::Hotkey;
 use crate::core::image::Image;
 use crate::core::lang::{self, tr, Lang};
@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::Audio::*;
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Performance::*;
@@ -461,6 +461,42 @@ pub fn desktop_dir() -> Option<PathBuf> {
     }
 }
 
+/// The folder the user chose for the history, else the default one.
+pub fn history_folder() -> Option<HistoryFolder> {
+    match read_text(HISTORY_FOLDER).filter(|t| !t.is_empty()) {
+        Some(path) => Some(HistoryFolder { path: path.into(), chosen: true }),
+        None => history_dir().map(|path| HistoryFolder { path, chosen: false }),
+    }
+}
+
+/// False if it will not be found again.
+pub fn save_history_folder(folder: &HistoryFolder) -> bool {
+    let before = read_text(HISTORY_FOLDER).unwrap_or_default();
+    write_text(HISTORY_FOLDER, if folder.chosen { folder.path.to_str().unwrap_or_default() } else { "" });
+    let saved = history_folder().as_ref() == Some(folder);
+    if !saved {
+        write_text(HISTORY_FOLDER, &before);
+    }
+    saved
+}
+
+/// Lets the user pick a folder. Runs a message loop.
+pub fn pick_folder(owner: HWND, title: &str, start: &Path) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST).ok()?;
+        let _ = dialog.SetTitle(&HSTRING::from(title));
+        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start), None) {
+            let _ = dialog.SetFolder(&item);
+        }
+        dialog.Show(Some(owner)).ok()?;
+        let s = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = PathBuf::from(String::from_utf16_lossy(s.as_wide()));
+        CoTaskMemFree(Some(s.0 as *const _));
+        Some(path)
+    }
+}
+
 /// Only this user can read it, and it is not synced like the roaming one.
 pub fn history_dir() -> Option<PathBuf> {
     unsafe {
@@ -569,6 +605,8 @@ pub fn play_shutter() {
 // MARK: settings
 
 const KEY: PCWSTR = w!("Software\\SnapClip");
+/// Empty or missing for the default one.
+const HISTORY_FOLDER: PCWSTR = w!("HistoryFolder");
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const APPROVED: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
 

@@ -2,7 +2,7 @@
 //! Only thumbnails near the visible part are in memory.
 
 use super::gfx::*;
-use super::panel::{draw_item, theme, title_bar, Hit, View};
+use super::panel::{draw_item, theme, title_bar, Hit, View, LOST};
 use super::sys;
 use super::{create_window, icons, invalidate, set_cursor, Cmd, Ctx};
 use crate::core::geom::*;
@@ -239,7 +239,11 @@ fn draw(cx: &Ctx, h: &History, grid: Grid, scroll: f32, d: &Painter, hits: &mut 
     if h.items.is_empty() {
         let c = area.center();
         d.icon(icons::STACK, r(c.x - 18.0, c.y - 44.0, 36.0, 36.0), ACCENT, 1.0, 1.6);
-        d.text(tr("还没有截图", "No screenshots yet"), r(0.0, c.y + 2.0, w, 24.0), ty(14.0).bold().center(), t.text, 1.0);
+        let title = if h.is_lost() { LOST.0.get() } else { tr("还没有截图", "No screenshots yet") };
+        d.text(title, r(0.0, c.y + 2.0, w, 24.0), ty(14.0).bold().center(), t.text, 1.0);
+        if h.is_lost() {
+            d.text(LOST.1.get(), r(0.0, c.y + 28.0, w, 20.0), ty(12.0).center(), t.dim, 1.0);
+        }
         return;
     }
     let now = sys::now();

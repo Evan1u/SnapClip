@@ -3,7 +3,7 @@
 
 use super::gfx::*;
 use super::sys;
-use super::{create_window, icons, invalidate, key_down, set_cursor, Cmd, Ctx, ItemCmd};
+use super::{create_window, icons, invalidate, key_down, set_cursor, Cmd, Ctx, ItemCmd, Place};
 use crate::core::editor::Font;
 use crate::core::features::{Feature, Hidden, DRAWING, OTHERS};
 use crate::core::geom::*;
@@ -84,6 +84,8 @@ pub(super) enum Hit {
     Screen,
     Clear,
     Library,
+    ChangeFolder,
+    DefaultFolder,
     Limit(Limit),
     Item(u64, ItemCmd),
     Prefs,
@@ -334,8 +336,6 @@ impl Panel {
                 let c = match v.mouse(msg, l) {
                     Some(Hit::Region) => Cmd::Capture { full: false },
                     Some(Hit::Screen) => Cmd::Capture { full: true },
-                    // The panel closes when it loses the focus.
-                    Some(Hit::Clear) => Cmd::AskToClear(cx.main),
                     Some(Hit::Library) => Cmd::ShowLibrary,
                     Some(Hit::Item(id, c)) => Cmd::Item(id, c),
                     Some(Hit::Prefs) => Cmd::ShowPrefs,
@@ -359,17 +359,19 @@ fn item_height(i: &Item) -> f32 {
     }
 }
 
+/// Shown instead of an empty history.
+pub(super) const LOST: (Text, Text) = (
+    Text("找不到截图的保存位置", "Can't find the screenshots"),
+    Text("请接上硬盘，或在设置里更换位置。", "Connect the drive, or change the location in Settings."),
+);
+
 /// Height of the line about a new version, with the gap below.
 const BANNER: f32 = 46.0;
-/// Height of the button that opens the library, with the gap below.
-const MORE: f32 = 44.0;
-
 fn panel_height(cx: &Ctx, h: &History, shown: usize) -> f32 {
     let list = if h.items.is_empty() {
         124.0
     } else {
-        let more = if shown < h.items.len() { MORE } else { 0.0 };
-        h.items.iter().take(shown).map(|i| item_height(i) + 8.0).sum::<f32>() + more
+        h.items.iter().take(shown).map(|i| item_height(i) + 8.0).sum::<f32>()
     };
     let banner = if cx.update.found.is_some() { BANNER } else { 0.0 };
     banner + M + 40.0 + M + 48.0 + 8.0 + 48.0 + M + 20.0 + 8.0 + list + 8.0 + 33.0 + 10.0
@@ -453,18 +455,17 @@ fn draw_panel(cx: &Ctx, h: &History, shown: usize, d: &Painter, hits: &mut Vec<(
 
     d.icon(icons::STACK, r(M + 2.0, y + 3.0, 14.0, 14.0), t.dim, 1.0, 1.3);
     d.text(tr("最近截图", "Recent"), r(M + 22.0, y, 100.0, 20.0), ty(11.5).bold(), t.dim, 1.0);
-    let clear_w = cx.gfx.text_width(tr("清空…", "Clear…"), ty(11.5).bold()) + 2.0;
-    let clear = r(PANEL_W - M - 17.0 - clear_w, y - 3.0, 19.0 + clear_w, 26.0);
-    let count = trf!("{} 张", "{}", h.items.len());
-    let edge = clear.x - 8.0;
+    let label = tr("截图仓库", "Library");
+    let lw = cx.gfx.text_width(label, ty(11.5).bold()) + 20.0;
+    let b = r(PANEL_W - M - lw, y - 3.0, lw, 26.0);
+    let hot = hover == Some(Hit::Library);
+    d.round(b, 8.0, t.porcelain, 1.0);
+    d.round_frame(b, 8.0, if hot { ACCENT } else { t.line }, 0.8, 1.0);
+    d.text(label, b, ty(11.5).bold().center(), if hot { ACCENT } else { t.text }, 1.0);
+    hits.push((b, Hit::Library));
     if !h.items.is_empty() {
-        d.text(&count, r(edge - 80.0, y, 80.0, 20.0), ty(11.5).right(), t.dim, 1.0);
-    }
-    if !h.items.is_empty() {
-        let ink = if hover == Some(Hit::Clear) { ACCENT } else { t.dim };
-        d.icon(icons::TRASH, r(clear.x + 2.0, y + 3.5, 13.0, 13.0), ink, 1.0, 1.2);
-        d.text(tr("清空…", "Clear…"), r(clear.x + 19.0, y, clear_w, 20.0), ty(11.5).bold(), ink, 1.0);
-        hits.push((clear, Hit::Clear));
+        let count = trf!("共 {} 张", "{}", h.items.len());
+        d.text(&count, r(b.x - 90.0, y, 80.0, 20.0), ty(11.5).right(), t.dim, 1.0);
     }
     y += 28.0;
 
@@ -473,8 +474,13 @@ fn draw_panel(cx: &Ctx, h: &History, shown: usize, d: &Painter, hits: &mut Vec<(
         d.round(b, 12.0, t.surface, 1.0);
         d.round_frame(b, 12.0, t.line, 1.0, 1.0);
         d.icon(icons::REGION, r(b.center().x - 14.0, b.y + 16.0, 28.0, 28.0), ACCENT, 1.0, 1.8);
-        d.text(tr("等待第一张截图", "No screenshots yet"), r(b.x, b.y + 50.0, b.w, 22.0), ty(13.0).bold().center(), t.text, 1.0);
-        d.text(tr("截图会自动复制，并保留在这里。", "Screenshots are copied automatically and kept here."), r(b.x, b.y + 74.0, b.w, 20.0), ty(11.5).center(), t.dim, 1.0);
+        let (title, sub) = if h.is_lost() {
+            LOST
+        } else {
+            (Text("等待第一张截图", "No screenshots yet"), Text("截图会自动复制，并保留在这里。", "Screenshots are copied automatically and kept here."))
+        };
+        d.text(title.get(), r(b.x, b.y + 50.0, b.w, 22.0), ty(13.0).bold().center(), t.text, 1.0);
+        d.text(sub.get(), r(b.x, b.y + 74.0, b.w, 20.0), ty(11.5).center(), t.dim, 1.0);
         y += 124.0;
     }
     let now = sys::now();
@@ -483,17 +489,6 @@ fn draw_panel(cx: &Ctx, h: &History, shown: usize, d: &Painter, hits: &mut Vec<(
         draw_item(cx, d, hits, hover, item, n, b, false, now);
         y += b.h + 8.0;
     }
-    if shown < h.items.len() {
-        let b = r(M, y, w, MORE - 8.0);
-        let hot = hover == Some(Hit::Library);
-        d.round(b, 9.0, t.porcelain, 1.0);
-        d.round_frame(b, 9.0, if hot { ACCENT } else { t.line }, 0.8, 1.0);
-        let label = trf!("查看全部 {} 张", "View All {}", h.items.len());
-        d.text(&label, b, ty(12.0).bold().center(), if hot { ACCENT } else { t.text }, 1.0);
-        hits.push((b, Hit::Library));
-        y += MORE;
-    }
-
     y += 8.0;
     d.rect(r(M, y, w, 1.0), t.line, 1.0);
     let prefs_w = cx.gfx.text_width(tr("设置…", "Settings…"), ty(11.5).bold());
@@ -753,6 +748,8 @@ impl Prefs {
                         Some(Hit::Limit(n)) => cx.cmds.push(Cmd::SetLimit(n)),
                         Some(Hit::Library) => cx.cmds.push(Cmd::ShowLibrary),
                         Some(Hit::Clear) => cx.cmds.push(Cmd::AskToClear(self.view.hwnd)),
+                        Some(Hit::ChangeFolder) => cx.cmds.push(Cmd::MoveHistory { owner: self.view.hwnd, default: false }),
+                        Some(Hit::DefaultFolder) => cx.cmds.push(Cmd::MoveHistory { owner: self.view.hwnd, default: true }),
                         Some(Hit::ShowAll) => cx.cmds.push(Cmd::SetHidden(Hidden::default())),
                         Some(Hit::AutoUpdate) => cx.cmds.push(Cmd::SetAutoUpdate(!cx.settings.auto_update)),
                         Some(Hit::PauseInGames) => cx.cmds.push(Cmd::SetPauseInGames(!cx.settings.pause_in_games)),
@@ -768,6 +765,19 @@ impl Prefs {
         }
         Some(LRESULT(0))
     }
+}
+
+/// Leaves out folders after the drive until it fits.
+fn short_path(path: &str, fits: impl Fn(&str) -> bool) -> String {
+    let parts: Vec<_> = path.split('\\').collect();
+    let mut short = path.to_string();
+    for skip in 2..parts.len() {
+        if fits(&short) {
+            break;
+        }
+        short = format!("{}\\…\\{}", parts[0], parts[skip..].join("\\"));
+    }
+    short
 }
 
 fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &mut Vec<(R, Hit)>, hover: Option<Hit>) {
@@ -950,7 +960,20 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
             hits.push((btn, Hit::Update));
         }
         3 => {
-            let b = section(24.0, tr("历史截图", "History"), 124.0);
+            let b = section(24.0, tr("历史截图", "History"), 186.0);
+            let buttons = |hits: &mut Vec<(R, Hit)>, y: f32, all: &[(Hit, &str)]| {
+                let mut right = b.right() - 16.0;
+                for &(hit, label) in all {
+                    let bw = cx.gfx.text_width(label, ty(12.0)) + 24.0;
+                    let btn = r(right - bw, y + 15.0, bw, 32.0);
+                    let hot = hover == Some(hit);
+                    d.round(btn, 7.0, if hot { t.porcelain } else { t.bg }, 1.0);
+                    d.round_frame(btn, 7.0, if hot { ACCENT } else { t.line }, 1.0, 1.0);
+                    d.text(label, btn, ty(12.0).center(), t.text, 1.0);
+                    hits.push((btn, hit));
+                    right -= bw + 8.0;
+                }
+            };
             let y = row(b, 0, tr("保留张数", "Keep"), tr("超出后删掉最旧的。", "The oldest ones go first."), 260.0);
             let mut right = b.right() - 16.0;
             for n in Limit::ALL.into_iter().rev() {
@@ -967,28 +990,36 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
             }
             let (count, bytes) = cx.stored;
             let y = row(b, 1, &trf!("已保存 {count} 张", "Screenshots: {count}"), &trf!("占用 {}", "Using {}", size_text(bytes)), 220.0);
-            let mut right = b.right() - 16.0;
-            for (hit, label) in [(Hit::Clear, tr("清空…", "Clear…")), (Hit::Library, tr("打开截图仓库", "Open Library"))] {
-                if hit == Hit::Clear && count == 0 {
-                    continue;
-                }
-                let bw = cx.gfx.text_width(label, ty(12.0)) + 24.0;
-                let btn = r(right - bw, y + 15.0, bw, 32.0);
-                let hot = hover == Some(hit);
-                d.round(btn, 7.0, if hot { t.porcelain } else { t.bg }, 1.0);
-                d.round_frame(btn, 7.0, if hot { ACCENT } else { t.line }, 1.0, 1.0);
-                d.text(label, btn, ty(12.0).center(), t.text, 1.0);
-                hits.push((btn, hit));
-                right -= bw + 8.0;
+            let clear = (Hit::Clear, tr("清空…", "Clear…"));
+            let open = (Hit::Library, tr("打开截图仓库", "Open Library"));
+            buttons(hits, y, &[clear, open][(count == 0) as usize..]);
+            let place = &cx.place;
+            let right = if place.chosen { 210.0 } else { 100.0 };
+            let path = short_path(&place.path, |s| cx.gfx.text_width(s, ty(11.5)) <= b.w - right - 34.0 - if place.lost { 60.0 } else { 0.0 });
+            let sub = match place {
+                Place { moving: true, .. } => tr("正在搬移截图…", "Moving the screenshots…").to_string(),
+                Place { lost: true, .. } => trf!("找不到 {path}", "Not found: {path}"),
+                _ => path,
+            };
+            let y = row(b, 2, tr("保存位置", "Location"), &sub, right);
+            let change = (Hit::ChangeFolder, tr("更改…", "Change…"));
+            let reset = (Hit::DefaultFolder, tr("恢复默认", "Use Default"));
+            if !place.moving {
+                buttons(hits, y, &[change, reset][..1 + place.chosen as usize]);
             }
-            let note = tr("截图以图片文件存在这台电脑上，退出后还在。调小张数后，下次截图时才会删掉多出的。", "Screenshots are kept as image files on this PC, also after you quit. After you lower the number, extra ones are deleted at the next screenshot.");
+            let note = tr("截图是没有加密的图片文件，退出后还在。更换位置时，已有的截图会一起搬过去。调小张数后，下次截图时才会删掉多出的。", "Screenshots are image files, not encrypted, and stay after you quit. They move along when you change the location. After you lower the number, extra ones are deleted at the next screenshot.");
             d.text(note, r(x + 4.0, b.bottom() + 12.0, w - 8.0, 44.0), ty(12.0).wrap(), t.dim, 1.0);
         }
         _ => {
             let b = section(24.0, tr("本机处理", "On This PC"), 186.0);
+            let history = if cx.place.chosen {
+                (tr("历史截图在你选的文件夹", "History Is in the Folder You Chose"), tr("没有加密；同步或共享的文件夹里，别人也可能看到。", "Not encrypted. If it is synced or shared, others may see it."))
+            } else {
+                (tr("历史截图只在本机", "History Stays on This PC"), tr("存在当前用户的本地文件夹里，可以随时清空。", "In your local user folder. You can clear it at any time."))
+            };
             for (i, (title, sub)) in [
                 (tr("只为更新联网", "Online Only for Updates"), tr("只访问 GitHub，可关闭；没有账号、上传或统计。", "Only GitHub, and you can turn it off. No account, uploads or tracking.")),
-                (tr("历史截图只在本机", "History Stays on This PC"), tr("存在当前用户的本地文件夹里，可以随时清空。", "In your local user folder. You can clear it at any time.")),
+history,
                 (tr("链接由你决定", "You Decide About Links"), tr("二维码内容先预览，只有你点击后才打开网页。", "QR codes show a preview first. Pages open only when you click.")),
             ]
             .into_iter()
@@ -996,8 +1027,24 @@ fn draw_prefs(cx: &Ctx, pane: usize, record: Option<bool>, d: &Painter, hits: &m
             {
                 row(b, i, title, sub, 0.0);
             }
-            let note = tr("历史截图在 %LOCALAPPDATA%\\SnapClip\\History，没有加密。点保存的截图和录屏存到桌面。设置在注册表 HKCU\\Software\\SnapClip。", "The history is in %LOCALAPPDATA%\\SnapClip\\History, not encrypted. Saved screenshots and recordings go to the desktop, settings to the registry under HKCU\\Software\\SnapClip.");
-            d.text(note, r(x + 4.0, b.bottom() + 12.0, w - 8.0, 44.0), ty(12.0).wrap(), t.dim, 1.0);
+            let default = "%LOCALAPPDATA%\\SnapClip\\History";
+            let path = if cx.place.chosen { short_path(&cx.place.path, |s| cx.gfx.text_width(s, ty(12.0)) <= 260.0) } else { default.into() };
+            let note = trf!("历史截图在 {path}，没有加密。点保存的截图和录屏存到桌面。设置在注册表 HKCU\\Software\\SnapClip。", "The history is in {path}, not encrypted. Saved screenshots and recordings go to the desktop, settings to the registry under HKCU\\Software\\SnapClip.");
+            d.text(&note, r(x + 4.0, b.bottom() + 12.0, w - 8.0, 44.0), ty(12.0).wrap(), t.dim, 1.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_paths() {
+        let path = r"D:\Work\2026\Pictures\SnapClip";
+        assert_eq!(short_path(path, |_| true), path);
+        assert_eq!(short_path(path, |s| s.chars().count() <= 25), r"D:\…\Pictures\SnapClip");
+        assert_eq!(short_path(path, |_| false), r"D:\…\SnapClip");
+        assert_eq!(short_path(r"D:\", |_| false), r"D:\");
     }
 }
