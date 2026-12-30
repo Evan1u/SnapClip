@@ -11,32 +11,39 @@ enum WhatsNew {
   }
 
   /// The version these notes are about. Later ones without notes stay quiet.
-  static let version = "2.5.0"
+  static let version = "2.6.0"
   /// The version that ran last. Versions before 2.3.0 did not store it.
   static let preferenceKey = "lastVersion"
 
   static var notes: [Note] {
     [
       Note(
+        symbol: "character.bubble",
+        title: tr("截图翻译", "Translate a Screenshot"),
+        text: tr(
+          "点工具栏上的“翻译”，截图里的文字会译成中文或英文，译文可以复制。用 macOS 自带的翻译，在本机完成，需要 macOS 15。",
+          "Click Translate in the toolbar to turn the text in a screenshot into Chinese or English, ready to copy. It uses the translation built into macOS, on this Mac, and needs macOS 15."
+        )),
+      Note(
+        symbol: "text.viewfinder",
+        title: tr("英文识别更准", "English Is Read More Accurately"),
+        text: tr(
+          "英文截图里容易认错的字母少了，“复制全部文字”也一样。",
+          "Fewer letters are misread in English screenshots, also when you copy all text."
+        )),
+      Note(
+        symbol: "folder",
+        title: tr("自己选截图仓库的位置", "Choose Where the Library Is Kept"),
+        text: tr(
+          "在“设置 → 历史截图”里换一个文件夹，已有的截图会一起搬过去。这些图片没有加密，选同步文件夹时请留意。",
+          "Pick another folder in Settings → History, and your screenshots move along. The pictures are not encrypted, so take care with synced folders."
+        )),
+      Note(
         symbol: "photo.stack",
-        title: tr("历史截图会保留", "Screenshots Are Kept"),
+        title: tr("截图仓库随时能打开", "The Library Is Always at Hand"),
         text: tr(
-          "以前只在内存里放三张，现在存成本机的图片文件，退出和更新后还在。默认保留 20 张，可以改成 50、100、200 张或不限。更多的在“截图仓库”里，点“查看全部”打开。",
-          "Your history used to be three pictures in memory. Now it is saved as files on this Mac and survives quitting and updates. It keeps 20 by default, or 50, 100, 200 or all of them. Click View All to open the library."
-        )),
-      Note(
-        symbol: "lock.open",
-        title: tr("这些文件没有加密", "The Files Are Not Encrypted"),
-        text: tr(
-          "历史截图不上传，也不加密。在“设置 → 历史截图”里可以看占用的空间，随时清空。",
-          "The history is never uploaded, and it is not encrypted. See its size and clear it at any time in Settings → History."
-        )),
-      Note(
-        symbol: "switch.2",
-        title: tr("选择显示哪些功能", "Choose What You See"),
-        text: tr(
-          "在“设置 → 功能”里关掉用不到的功能，工具栏和屏幕上方的工具条会跟着变短，对应的快捷键也停用。",
-          "Turn off what you don't use in Settings → Features. The toolbar and the bar at the top get shorter, and the keys of hidden features stop working."
+          "“截图仓库”按钮一直在菜单里“最近截图”的右侧。清空历史截图改到了仓库窗口和设置里。",
+          "Its button is always to the right of Recent in the menu. Clearing the history is now in the library window and in Settings."
         )),
     ]
   }

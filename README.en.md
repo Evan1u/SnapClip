@@ -65,7 +65,7 @@ Select text right inside an image, or copy all of it at once. QR codes show thei
 <td width="50%" valign="top">
 <img src="docs/assets/readme/en/history.webp" alt="A menu listing the most recent screenshots">
 <h3>Screenshot history</h3>
-Copy, edit, save or pin an earlier screenshot again at any time, even after you quit and reopen the app. The menu lists the latest few, and the Screenshot Library shows the rest. It keeps 20 by default, or 50, 100, 200 or all of them.
+Copy, edit, save or pin an earlier screenshot again at any time, even after you quit and reopen the app. The menu lists the latest few, and the Screenshot Library shows the rest. It keeps 20 by default, or 50, 100, 200 or all of them, in a folder you can choose.
 </td>
 </tr>
 <tr>
@@ -76,6 +76,16 @@ When a picture shows a table, text recognition lists its rows and columns. Copy 
 <td width="50%" valign="top">
 <h3>Screen Recording</h3>
 Record any area as an MP4 or a GIF, with the computer's sound, your microphone and your camera if you like. Mouse clicks can be highlighted. Pause at any time; the finished file lands on your desktop, ready to paste.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<h3>Translate (macOS only)</h3>
+Click Translate in the toolbar to turn the text in a screenshot into Chinese or English. Wrapped lines are joined first, and the result is ready to copy. It uses the translation built into macOS, on your device, and needs macOS 15 or later. The system may download a language pack the first time.
+</td>
+<td width="50%" valign="top">
+<h3>Only the features you use</h3>
+Hide the ones you don't need in <b>Settings → Features</b>. The toolbar gets shorter, and the keys of hidden features stop working.
 </td>
 </tr>
 </table>
@@ -136,8 +146,6 @@ Versions 1.5.1 and earlier have no automatic updates, so you need to install a n
 
 Both capture shortcuts can be changed in Settings.
 
-Hide the features you don't use in **Settings → Features**. The toolbar gets shorter, and the keys of hidden features stop working.
-
 The interface is available in English and Simplified Chinese. It follows your system language, and you can change it in **Settings → General → Language**.
 
 <details>
@@ -154,12 +162,12 @@ The interface is available in English and Simplified Chinese. It follows your sy
 
 ## Privacy and permissions
 
-- **Screenshots and recordings are never uploaded.** Annotation, text recognition, QR codes and long-image stitching all happen on your device.
-- **History stays on your computer and is not encrypted.** Screenshots are kept as PNG files in your own user folder, also after you quit, and the oldest go first once the limit is reached. Any person or program that can open files in your account can see them.
-- **Clear the history at any time.** Click **Clear…** in the menu or go to **Settings → History**. This deletes all history files for good. Pictures you saved to the desktop are not affected.
+- **Screenshots and recordings are never uploaded.** Annotation, text recognition, translation, QR codes and long-image stitching all happen on your device.
+- **History stays on your computer and is not encrypted.** By default, screenshots are kept as PNG files in your own user folder, also after you quit, and the oldest go first once the limit is reached. Any person or program that can open files in your account can see them. You can choose another location in **Settings → History**; in a synced or shared folder, the pictures are synced or shared too.
+- **Clear the history at any time.** Click **Clear…** in the Screenshot Library or in **Settings → History**. This deletes all history files for good. Pictures you saved to the desktop are not affected.
 - **No account, no analytics.** SnapClip itself connects only to GitHub, to check for and download updates, and you can turn that off.
 
-History folder: `~/Library/Application Support/com.local.SnapClip/History` on macOS, `%LOCALAPPDATA%\SnapClip\History` on Windows.
+Default history folder: `~/Library/Application Support/com.local.SnapClip/History` on macOS, `%LOCALAPPDATA%\SnapClip\History` on Windows.
 
 The macOS app needs the first two system permissions. It asks for the others only if you turn them on for a recording:
 
@@ -192,6 +200,7 @@ Each version is written with its platform's own technology. There is no Electron
 | Language | Swift | Rust |
 | Interface | AppKit, SwiftUI | Win32, Direct2D |
 | Capture and recognition | ScreenCaptureKit, Vision, VisionKit | Win32, built-in Windows OCR |
+| Translation | Apple Translation | Not available yet |
 | Recording | ScreenCaptureKit, AVFoundation | Desktop Duplication, Media Foundation |
 | Source | [`SnapClip/`](SnapClip) | [`windows/`](windows) |
 
