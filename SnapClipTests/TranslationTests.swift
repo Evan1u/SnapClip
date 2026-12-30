@@ -32,6 +32,17 @@ private final class TextClipboardSpy: ClipboardServing {
 }
 
 @MainActor
+private final class PanelSize: ObservableObject {
+  @Published var height: CGFloat = 100
+}
+
+private struct ResizingView: View {
+  @ObservedObject var size: PanelSize
+
+  var body: some View { Color.clear.frame(width: 320, height: size.height) }
+}
+
+@MainActor
 final class TranslationTests: XCTestCase {
   private static let folder = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent()
@@ -264,6 +275,51 @@ final class TranslationTests: XCTestCase {
     XCTAssertEqual(panel.frame, placed)
     controller.close()
     XCTAssertFalse(panel.isVisible)
+  }
+
+  func testPanelGrowsWithoutCoveringThePicture() async throws {
+    let screen = try XCTUnwrap(NSScreen.main).frame
+    // There is room for the small panel below the picture, not for the large.
+    let picture = CGRect(x: screen.midX - 150, y: screen.minY + 220, width: 300, height: 200)
+    let window = NSWindow(
+      contentRect: picture, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    let changes = PassthroughSubject<Void, Never>()
+    let controller = RecognitionPanelController()
+    defer { controller.close() }
+    let size = PanelSize()
+    var isTranslating = false
+    controller.show(
+      ResizingView(size: size), updatingWith: changes.eraseToAnyPublisher(), above: window,
+      staysApart: { isTranslating },
+      places: { (picture, CGRect(x: picture.minX, y: picture.maxY + 12, width: 300, height: 56), screen) })
+    let panel = try XCTUnwrap(window.childWindows?.first)
+
+    isTranslating = true
+    size.height = 160
+    changes.send()
+    for _ in 0..<100 where panel.parent != nil { try await Task.sleep(for: .milliseconds(10)) }
+    isTranslating = false
+    size.height = 340
+    changes.send()
+    for _ in 0..<100 where panel.parent == nil || panel.frame.height < 340 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(panel.frame.height, 340)
+    XCTAssertFalse(panel.frame.intersects(picture), "\(panel.frame)")
+
+    // A panel that was dragged stays where it is.
+    let dragged = CGPoint(x: screen.minX + 40, y: screen.maxY - 60)
+    panel.setFrameTopLeftPoint(dragged)
+    isTranslating = true
+    changes.send()
+    for _ in 0..<100 where panel.parent != nil { try await Task.sleep(for: .milliseconds(10)) }
+    isTranslating = false
+    changes.send()
+    for _ in 0..<100 where panel.parent == nil { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(CGPoint(x: panel.frame.minX, y: panel.frame.maxY), dragged)
   }
 
   func testPanelShowsTheTranslation() throws {
