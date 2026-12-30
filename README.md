@@ -65,7 +65,7 @@ macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统�
 <td width="50%" valign="top">
 <img src="docs/assets/readme/history.webp" alt="菜单里列出最近的截图，可以编辑、复制文字、保存或贴图">
 <h3>历史截图</h3>
-截过的图随时可以重新复制、编辑、保存或贴出来，退出后还在。菜单里列出最近几张，更多的在“截图仓库”里。默认保留 20 张，也可以选 50、100、200 张或不限。
+截过的图随时可以重新复制、编辑、保存或贴出来，退出后还在。菜单里列出最近几张，更多的在“截图仓库”里。默认保留 20 张，也可以选 50、100、200 张或不限，保存位置也能自己选。
 </td>
 </tr>
 <tr>
@@ -78,6 +78,16 @@ macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统�
 框选一块区域，录成 MP4 或 GIF。可以录电脑声音、麦克风和摄像头画面，也可以标出鼠标点击。录制中能暂停，结束后文件存到桌面，直接就能粘贴。
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+<h3>截图翻译（仅 macOS）</h3>
+点工具栏上的“翻译”，截图里的文字直接译成中文或英文，断开的行会先接成段落，译文可以复制。用 macOS 自带的翻译，在本机完成，需要 macOS 15 或更高；第一次使用时，系统可能会先下载语言包。
+</td>
+<td width="50%" valign="top">
+<h3>只留你用的功能</h3>
+在 <b>设置 → 功能</b> 里隐藏用不到的功能，工具栏会跟着变短，对应的快捷键也会停用。
+</td>
+</tr>
 </table>
 
 <p align="center"><sub>配图为功能示意图，实际界面以应用为准。</sub></p>
@@ -87,16 +97,16 @@ macOS 和 Windows 上的原生截图工具，安静地待在菜单栏或系统�
 <!-- downloads:start -->
 | 平台 | 下载 | 系统要求 |
 |---|---|---|
-| **macOS** | [**SnapClip-v2.5.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.5.0/SnapClip-v2.5.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.5.0/SnapClip-v2.5.0-arm64.zip) | Apple 芯片，macOS 14 或更高 |
-| **Windows** | [**SnapClip-v2.5.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.5.0/SnapClip-v2.5.0-windows-x64.exe) | x64，Windows 10 1809 或更高 |
+| **macOS** | [**SnapClip-v2.6.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.6.0/SnapClip-v2.6.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.6.0/SnapClip-v2.6.0-arm64.zip) | Apple 芯片，macOS 14 或更高 |
+| **Windows** | [**SnapClip-v2.6.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.6.0/SnapClip-v2.6.0-windows-x64.exe) | x64，Windows 10 1809 或更高 |
 
 <details>
 <summary>SHA-256 校验值</summary>
 
 ```text
-63f267678c77696a11b87576779c00c3c8a6d29d08723f8fe1555359220860b5  SnapClip-v2.5.0-arm64.dmg
-6136830263c21db0e9d63f646ed40bfd151654c39ea4fdba03905665d913a4a6  SnapClip-v2.5.0-arm64.zip
-f8fb22bf51e35791f669e20c68fc970bebf21374286c6688f7cd4637b57be28e  SnapClip-v2.5.0-windows-x64.exe
+11b338a70b180e591098d66574c7118aae080dc03db7270d4826547b7fa849e0  SnapClip-v2.6.0-arm64.dmg
+88f2778dcbff154d60bd45763f89656b2e096a9aa88bebe72b269c8f41ed9409  SnapClip-v2.6.0-arm64.zip
+97f35307cbd2ec2cf4c7d5bbb4ea69caa464603243ba9eba69eb62584f730612  SnapClip-v2.6.0-windows-x64.exe
 ```
 
 </details>
@@ -136,8 +146,6 @@ v1.5.1 及更早的版本没有自动更新，需要手动安装一次新版。
 
 两个截图快捷键都可以在设置里修改。
 
-用不到的功能可以在 **设置 → 功能** 里隐藏，工具栏会跟着变短，对应的快捷键也会停用。
-
 界面支持简体中文和英文，默认跟随系统语言，可以在 **设置 → 通用 → 语言** 中切换。
 
 <details>
@@ -154,12 +162,12 @@ v1.5.1 及更早的版本没有自动更新，需要手动安装一次新版。
 
 ## 隐私与权限
 
-- **截图和录屏不上传。** 标注、文字识别、二维码识别和长图拼接都在本机完成。
-- **历史存在本机，没有加密。** 截图以 PNG 文件存在当前用户的文件夹里，退出后还在，超出保留张数时删掉最旧的。能用你的账户打开文件的人和程序也能看到它们。
-- **历史可以随时清空。** 点菜单里的“清空…”，或前往 **设置 → 历史截图**，会删除全部历史文件，无法恢复。你另外保存到桌面的图片不受影响。
+- **截图和录屏不上传。** 标注、文字识别、翻译、二维码识别和长图拼接都在本机完成。
+- **历史存在本机，没有加密。** 截图以 PNG 文件默认存在当前用户的文件夹里，退出后还在，超出保留张数时删掉最旧的。能用你的账户打开文件的人和程序也能看到它们。你也可以在 **设置 → 历史截图** 里换位置；如果选了会同步或共享的文件夹，图片会跟着同步出去。
+- **历史可以随时清空。** 在“截图仓库”窗口或 **设置 → 历史截图** 里点“清空…”，会删除全部历史文件，无法恢复。你另外保存到桌面的图片不受影响。
 - **没有账号，没有统计。** SnapClip 自己只在检查和下载更新时访问 GitHub，可以关闭。
 
-历史文件夹：macOS 是 `~/Library/Application Support/com.local.SnapClip/History`，Windows 是 `%LOCALAPPDATA%\SnapClip\History`。
+默认的历史文件夹：macOS 是 `~/Library/Application Support/com.local.SnapClip/History`，Windows 是 `%LOCALAPPDATA%\SnapClip\History`。
 
 macOS 版需要前两项系统权限，后两项只在录屏中打开时才会询问：
 
@@ -192,6 +200,7 @@ tccutil reset ScreenCapture com.local.SnapClip
 | 语言 | Swift | Rust |
 | 界面 | AppKit、SwiftUI | Win32、Direct2D |
 | 截屏与识别 | ScreenCaptureKit、Vision、VisionKit | Win32、Windows 自带 OCR |
+| 翻译 | Apple Translation | 暂无 |
 | 录屏 | ScreenCaptureKit、AVFoundation | Desktop Duplication、Media Foundation |
 | 源码 | [`SnapClip/`](SnapClip) | [`windows/`](windows) |
 
