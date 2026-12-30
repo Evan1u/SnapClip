@@ -39,6 +39,8 @@ final class AppModel: ObservableObject {
   @Published private(set) var language = AppLanguage.current
   @Published private(set) var hiddenFeatures: Set<EditorFeature>
   @Published private(set) var historyLimit: HistoryLimit
+  /// The pictures are being copied to another folder.
+  @Published private(set) var isMovingHistory = false
   @Published private(set) var launchAtLoginEnabled = false
   @Published private(set) var loginItemRequiresApproval = false
   @Published private(set) var recognizingItemID: UUID?
@@ -290,7 +292,7 @@ final class AppModel: ObservableObject {
   }
 
   func openLibrary() {
-    history.forgetMissing()
+    history.sync()
     LibraryWindow.shared.show(model: self)
   }
 
@@ -298,6 +300,108 @@ final class AppModel: ObservableObject {
     userDefaults.set(limit.rawValue, forKey: HistoryLimit.preferenceKey)
     history.limit = limit
     historyLimit = limit
+  }
+
+  // MARK: - Where the history is
+
+  func chooseHistoryFolder() {
+    guard !isMovingHistory, !isEditing, let current = history.folder else { return }
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.canCreateDirectories = true
+    panel.directoryURL = current.url
+    panel.message = tr("选择截图仓库的保存位置", "Choose where to keep the screenshot library")
+    panel.prompt = tr("存到这里", "Keep Here")
+    NSApp.activate(ignoringOtherApps: true)
+    guard panel.runModal() == .OK, let picked = panel.url else { return }
+    let isCurrent = picked.standardizedFileURL.path == current.url.standardizedFileURL.path
+    let url = isCurrent ? current.url : HistoryFolder.place(in: picked)
+    let isStandard = url.standardizedFileURL.path == HistoryFolder.standard?.url.standardizedFileURL.path
+    askToMoveHistory(to: HistoryFolder(url: url, isChosen: !isStandard))
+  }
+
+  func useStandardHistoryFolder() {
+    guard !isMovingHistory, !isEditing, let standard = HistoryFolder.standard else { return }
+    askToMoveHistory(to: standard)
+  }
+
+  private func askToMoveHistory(to folder: HistoryFolder) {
+    guard let current = history.folder,
+      folder.url.standardizedFileURL.path != current.url.standardizedFileURL.path
+    else { return }
+    if folder.isChosen, let service = folder.cloudService,
+      !confirm(
+        tr("这个文件夹看起来会被 \(service) 同步", "\(service) seems to sync this folder"),
+        tr(
+          "截图没有加密，会随它上传。仍然存到这里吗？\n\(folder.path)",
+          "The screenshots are not encrypted and would be uploaded. Keep them here anyway?\n\(folder.path)"),
+        button: tr("仍然存到这里", "Keep Here"))
+    {
+      return
+    }
+    // The drive may have come back while the user was choosing.
+    history.sync()
+    if history.isLost,
+      !confirm(
+        tr("现在找不到原来的位置", "The current folder can't be found"),
+        tr(
+          "里面的截图没法一起搬走，会留在那里。仍然换到新位置吗？\n\(current.path)",
+          "The screenshots in it can't move along and stay there. Change the location anyway?\n\(current.path)"),
+        button: tr("仍然更换", "Change Anyway"))
+    {
+      return
+    }
+    Task { await moveHistory(to: folder) }
+  }
+
+  /// Cancel is the default.
+  private func confirm(_ title: String, _ text: String, button: String) -> Bool {
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = title
+    alert.informativeText = text
+    alert.addButton(withTitle: tr("取消", "Cancel"))
+    alert.addButton(withTitle: button)
+    NSApp.activate(ignoringOtherApps: true)
+    return alert.runModal() == .alertSecondButtonReturn
+  }
+
+  func moveHistory(to folder: HistoryFolder) async {
+    guard !isMovingHistory else { return }
+    isMovingHistory = true
+    defer { isMovingHistory = false }
+    if history.isLost { history.leaveLostFolder() }
+    showFeedback(tr("正在搬移历史截图…", "Moving the history…"), duration: .seconds(600))
+    let (originals, old) = (history.originals, history.folder?.url)
+    do {
+      let copies = try await Task.detached(priority: .userInitiated) {
+        try HistoryCopies(of: originals, from: old, to: folder)
+      }.value
+      let (found, left) = try history.move(to: copies) { $0.store(in: userDefaults) }
+      // Joining another history must not delete anything.
+      if found > 0, history.items.count > history.limit.count {
+        setHistoryLimit(.fitting(history.items.count))
+      }
+      if left > 0 {
+        showError(tr(
+          "保存位置已更换，但原位置有 \(left) 张没能删掉。",
+          "The location was changed, but some files in the old folder couldn't be deleted (\(left))."))
+      } else if found > 0 {
+        showFeedback(tr(
+          "保存位置已更换，并入了那里原有的 \(found) 张",
+          "Location changed. Screenshots already there: \(found)"), duration: .seconds(6))
+      } else {
+        showFeedback(tr("截图仓库的保存位置已更换", "Library location changed"), duration: .seconds(4))
+      }
+    } catch HistoryMoveError.same {
+      showFeedback(tr("截图已经在这个位置", "The screenshots are already there"))
+    } catch {
+      let reason = error.localizedDescription
+      showError(tr(
+        "没能换到新位置，截图还在原处。\(reason)",
+        "Couldn't change the location. The screenshots are still in the old one. \(reason)"))
+    }
   }
 
   func saveToDesktop(_ item: ScreenshotItem) {
@@ -405,8 +509,16 @@ final class AppModel: ObservableObject {
 
   /// The files are gone for good, so it asks first.
   func askToClearHistory() {
+    guard !isEditing else { return }
+    history.sync()
+    guard !history.isLost else {
+      showError(tr(
+        "现在找不到截图的保存位置，没法清空。请接上硬盘后再试。",
+        "The folder with the screenshots can't be found, so they can't be deleted. Connect the drive and try again."))
+      return
+    }
     let count = history.items.count
-    guard count > 0, !isEditing else { return }
+    guard count > 0 else { return }
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = tr(
@@ -617,7 +729,7 @@ final class AppModel: ObservableObject {
   }
 
   var hasWorkToLose: Bool {
-    history.hasUnsavedItems || pinCount > 0 || isCapturing || isEditing
+    history.hasUnsavedItems || isMovingHistory || pinCount > 0 || isCapturing || isEditing
       || captureSession.isPresenting || savingItemID != nil || recognizingItemID != nil
   }
 
@@ -802,9 +914,14 @@ extension AppModel: EditorSessionDelegate {
       flashMenuBarIcon()
       isEditing = false
       if history.isOnDisk, !item.isSaved {
-        showError(tr(
-          "已复制，但没能存进历史文件夹，可能是磁盘满了。退出后会丢失。",
-          "Copied, but not written to the history folder. The disk may be full. It is gone when you quit."))
+        showError(
+          history.isLost
+            ? tr(
+              "找不到截图仓库的保存位置，这张没能存进去。接上硬盘后会补存，在那之前退出会丢失。",
+              "The screenshot library's folder can't be found. Connect the drive to save this screenshot. Until then, it is lost if you quit.")
+            : tr(
+              "截图没能存进历史文件夹，可能是磁盘满了。退出后会丢失。",
+              "The screenshot couldn't be written to the history folder. The disk may be full. It is gone when you quit."))
       } else {
         showFeedback(feedback ?? tr("已复制截图", "Screenshot copied"))
       }

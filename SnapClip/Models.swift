@@ -14,8 +14,10 @@ enum OCRState: Equatable, Sendable {
 }
 
 struct ScreenshotItem: Identifiable, Equatable, Sendable {
-  let id: UUID
+  fileprivate(set) var id: UUID
   let capturedAt: Date
+  /// Starts the name of its file; higher for newer ones.
+  fileprivate var number: Int64 = 0
   var imageRevision: UInt64
   var recognizedText: String?
   var ocrState: OCRState
@@ -50,9 +52,17 @@ struct ScreenshotItem: Identifiable, Equatable, Sendable {
 
   var isSaved: Bool { file != nil }
 
+  fileprivate func storedFile(in folder: URL) -> HistoryFile {
+    HistoryFile(in: folder, number: number, capturedAt: capturedAt, id: id)
+  }
+
   /// Read from the disk unless it is one of the newest. Empty if the file is gone.
-  var pngData: Data {
-    cachedPNG ?? file.flatMap { try? Data(contentsOf: $0) } ?? Data()
+  var pngData: Data { (try? readPNG()) ?? Data() }
+
+  fileprivate func readPNG() throws -> Data {
+    if let cachedPNG { return cachedPNG }
+    guard let file else { throw CocoaError(.fileNoSuchFile) }
+    return try Data(contentsOf: file)
   }
 }
 
@@ -67,6 +77,11 @@ enum HistoryLimit: Int, CaseIterable, Identifiable, Sendable {
   static let preferenceKey = "historyLimit"
 
   var id: Self { self }
+  /// The lowest one that keeps this many.
+  static func fitting(_ count: Int) -> HistoryLimit {
+    allCases.first { $0.count >= count } ?? .unlimited
+  }
+
   var title: String { self == .unlimited ? tr("不限", "All") : String(rawValue) }
   var count: Int { self == .unlimited ? .max : rawValue }
 
@@ -76,7 +91,8 @@ enum HistoryLimit: Int, CaseIterable, Identifiable, Sendable {
 }
 
 /// Screenshots taken so far, newest first. The pictures are files in a folder
-/// of their own and survive a restart; memory only holds the newest few.
+/// the user can choose and survive a restart; memory only holds the newest few.
+/// The folder may be out of reach, such as on an unplugged drive.
 @MainActor
 final class HistoryStore: ObservableObject {
   /// The menu lists this many; all of them are in the library window.
@@ -92,79 +108,81 @@ final class HistoryStore: ObservableObject {
   /// numbers in the settings deletes nothing.
   var limit: HistoryLimit
 
-  private let folder: URL?
+  @Published private(set) var folder: HistoryFolder?
+  /// The folder can't be read now. Its pictures stay listed.
+  @Published private(set) var isLost = false
   /// The number that starts the name of the newest file.
   private var newestNumber: Int64 = 0
 
-  /// Not synced. Builds with another bundle identifier have their own.
-  static var defaultFolder: URL? {
-    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-      .appendingPathComponent(Bundle.main.bundleIdentifier ?? "SnapClip", isDirectory: true)
-      .appendingPathComponent("History", isDirectory: true)
-  }
-
   /// Without a folder everything stays in memory.
-  init(folder: URL? = nil, limit: HistoryLimit = .twenty) {
+  init(in folder: HistoryFolder?, limit: HistoryLimit = .twenty) {
     self.folder = folder
     self.limit = limit
-    let files = Self.files(in: folder)
-    newestNumber = files.first?.number ?? 0
-    items = files.map {
-      ScreenshotItem(id: $0.id, capturedAt: $0.capturedAt, file: $0.url, byteCount: $0.byteCount)
-    }
+    sync()
   }
 
-  private struct StoredFile {
-    let url: URL
-    let number: Int64
-    let capturedAt: Date
-    let id: UUID
-    let byteCount: Int
-
-    /// `number_captured_uuid.png`, both times in milliseconds.
-    init?(_ url: URL) {
-      guard url.pathExtension == "png" else { return nil }
-      let parts = url.deletingPathExtension().lastPathComponent.split(separator: "_")
-      guard parts.count == 3, let number = Int64(parts[0]), let captured = Int64(parts[1]),
-        let id = UUID(uuidString: String(parts[2]))
-      else { return nil }
-      self.url = url
-      self.number = number
-      self.id = id
-      capturedAt = Date(timeIntervalSince1970: Double(captured) / 1000)
-      byteCount = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-    }
+  convenience init(folder: URL? = nil, limit: HistoryLimit = .twenty) {
+    self.init(in: folder.map { HistoryFolder(url: $0, isChosen: false) }, limit: limit)
   }
 
-  /// Newest first. Leaves unknown files alone.
-  private static func files(in folder: URL?) -> [StoredFile] {
-    guard let folder,
-      let urls = try? FileManager.default.contentsOfDirectory(
-        at: folder, includingPropertiesForKeys: [.fileSizeKey])
-    else { return [] }
-    return urls.compactMap(StoredFile.init).sorted { $0.number > $1.number }
-  }
-
-  private func write(_ pngData: Data, for item: ScreenshotItem) -> URL? {
-    guard var folder else { return nil }
-    let milliseconds = { (date: Date) in Int64((date.timeIntervalSince1970 * 1000).rounded()) }
-    // On top even if the clock was set back.
-    newestNumber = max(milliseconds(Date()), newestNumber + 1)
-    let name = "\(newestNumber)_\(milliseconds(item.capturedAt))_\(item.id.uuidString).png"
-    let url = folder.appendingPathComponent(name)
+  /// Catches up with the folder: forgets pictures that someone else deleted,
+  /// finds those of a drive that is back, and saves what had to wait for it.
+  func sync() {
+    guard let folder else { return }
+    let found: [HistoryFile]
     do {
-      if !FileManager.default.fileExists(atPath: folder.path) {
-        // Nobody else on this Mac may look inside.
-        try FileManager.default.createDirectory(
-          at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? folder.setResourceValues(values)
-      }
-      try pngData.write(to: url, options: .atomic)
-      return url
+      found = try HistoryFile.all(in: folder.url)
     } catch {
-      return nil
+      let isMissing = !FileManager.default.fileExists(atPath: folder.url.path)
+      guard isMissing, !folder.isChosen else {
+        if !isLost { isLost = true }
+        return
+      }
+      found = []
+    }
+    if isLost { isLost = false }
+    let there = Set(found.map(\.url.lastPathComponent))
+    var current = items.filter { item in
+      item.file.map { there.contains($0.lastPathComponent) } ?? true
+    }
+    Self.merge(found, into: &current)
+    newestNumber = max(newestNumber, current.first?.number ?? 0)
+    saveWaiting(&current)
+    Self.slim(&current)
+    if current != items { items = current }
+  }
+
+  /// Adds the ones that are not listed yet.
+  @discardableResult
+  private static func merge(_ found: [HistoryFile], into items: inout [ScreenshotItem]) -> Int {
+    let known = Set(items.map(\.id))
+    let new = found.filter { !known.contains($0.id) }.map { file in
+      var item = ScreenshotItem(
+        id: file.id, capturedAt: file.capturedAt, file: file.url, byteCount: file.byteCount)
+      item.number = file.number
+      return item
+    }
+    guard !new.isEmpty else { return 0 }
+    items = (items + new).sorted { $0.number > $1.number }
+    return new.count
+  }
+
+  /// Writes the pictures that are only in memory, until one fails.
+  private func saveWaiting(_ items: inout [ScreenshotItem]) {
+    guard let folder, !isLost, items.contains(where: { !$0.isSaved }) else { return }
+    if !folder.isChosen { try? folder.create() }
+    for index in items.indices where !items[index].isSaved {
+      let item = items[index]
+      let url = item.storedFile(in: folder.url).url
+      guard let png = item.cachedPNG, (try? png.write(to: url, options: .atomic)) != nil
+      else { return }
+      items[index].file = url
+    }
+  }
+
+  private static func slim(_ items: inout [ScreenshotItem]) {
+    for index in items.indices.dropFirst(memoryCapacity) where items[index].isSaved {
+      items[index].cachedPNG = nil
     }
   }
 
@@ -189,30 +207,26 @@ final class HistoryStore: ObservableObject {
 
   @discardableResult
   func insert(pngData: Data, capturedAt: Date = Date()) -> ScreenshotItem {
+    sync()
     var item = ScreenshotItem(capturedAt: capturedAt, pngData: pngData)
-    item.file = write(pngData, for: item)
+    // On top even if the clock was set back.
+    newestNumber = max(HistoryFile.milliseconds(Date()), newestNumber + 1)
+    item.number = newestNumber
     var kept = [item] + items
-    if kept.count > limit.count {
+    saveWaiting(&kept)
+    // Files out of reach could not be deleted.
+    if !isLost, kept.count > limit.count {
       kept[limit.count...].forEach(remove)
       kept.removeLast(kept.count - limit.count)
     }
-    for index in kept.indices.dropFirst(Self.memoryCapacity) where kept[index].isSaved {
-      kept[index].cachedPNG = nil
-    }
+    Self.slim(&kept)
     var unsaved = 0
     kept.removeAll {
       if !$0.isSaved { unsaved += 1 }
       return !$0.isSaved && unsaved > Self.unsavedCapacity
     }
     items = kept
-    return item
-  }
-
-  /// Drops items whose files were deleted by someone else.
-  func forgetMissing() {
-    let there = Set(Self.files(in: folder).map(\.id))
-    guard items.contains(where: { $0.isSaved && !there.contains($0.id) }) else { return }
-    items.removeAll { $0.isSaved && !there.contains($0.id) }
+    return kept[0]
   }
 
   func item(id: UUID) -> ScreenshotItem? {
@@ -312,6 +326,74 @@ final class HistoryStore: ObservableObject {
   func clear() {
     items.forEach(remove)
     items.removeAll(keepingCapacity: false)
+  }
+
+  // MARK: Moving to another folder
+
+  /// What has to be copied before moving.
+  var originals: [HistoryCopies.Original] {
+    items.compactMap { item in
+      item.file.flatMap(HistoryFile.init).map {
+        .init(id: item.id, revision: item.imageRevision, file: $0)
+      }
+    }
+  }
+
+  /// Gives up on what is out of reach, to move without it. The files stay as they are; only
+  /// pictures that are still in memory can come along.
+  func leaveLostFolder() {
+    items = items.filter { $0.cachedPNG != nil }.map {
+      var item = $0
+      item.file = nil
+      return item
+    }
+  }
+
+  /// Goes on in the folder with the copies, together with what is there. The
+  /// old files are deleted once `remember` has stored the new place. If
+  /// anything fails before that, the history stays where it is. Returns how
+  /// many pictures were there, and how many old files could not be deleted.
+  func move(to finished: HistoryCopies, remember: (HistoryFolder) -> Void) throws
+    -> (found: Int, left: Int)
+  {
+    sync()
+    var copies = finished
+    // Deleted or edited while they were being copied.
+    let revisions = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.imageRevision) })
+    copies.all.filter { revisions[$0.id] != $0.revision }.forEach { $0.undo() }
+    copies.all.removeAll { revisions[$0.id] != $0.revision }
+
+    let place = copies.folder.url
+    let done = Dictionary(uniqueKeysWithValues: copies.all.map { ($0.id, $0.file) })
+    var moved = items
+    do {
+      for index in moved.indices {
+        let item = moved[index]
+        // Taken or edited while the others were being copied.
+        let file = try done[item.id] ?? copies.add(
+          item.readPNG(), of: item.storedFile(in: place), id: item.id,
+          revision: item.imageRevision)
+        moved[index].file = file.url
+        moved[index].id = file.id
+      }
+    } catch {
+      copies.undo()
+      throw error
+    }
+    remember(copies.folder)
+
+    var left = 0
+    for old in items.compactMap(\.file) {
+      do { try FileManager.default.removeItem(at: old) } catch { left += 1 }
+    }
+    let there = (try? HistoryFile.all(in: copies.folder.url)) ?? []
+    let found = Self.merge(there, into: &moved)
+    Self.slim(&moved)
+    newestNumber = max(newestNumber, moved.first?.number ?? 0)
+    folder = copies.folder
+    isLost = false
+    items = moved
+    return (found, left)
   }
 }
 

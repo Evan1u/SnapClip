@@ -514,15 +514,13 @@ impl History {
         self.items.iter().filter_map(|i| Some((i.id, i.revision, i.picture.file.clone()?))).collect()
     }
 
-    /// Gives up a folder that is out of reach. Its files stay as they are;
+    /// Gives up on what is out of reach, to move without it. The files stay as they are;
     /// only pictures that are still in memory can come along.
     pub fn leave_lost(&mut self) {
         self.items.retain_mut(|i| {
             i.picture.file = None;
             i.picture.png.is_some()
         });
-        self.folder = None;
-        self.lost = false;
     }
 
     /// Goes on in the folder with the copies, together with what is there.

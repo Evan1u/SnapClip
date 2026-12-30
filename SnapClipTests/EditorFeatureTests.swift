@@ -151,6 +151,16 @@ final class EditorFeatureTests: XCTestCase {
         HistorySettings(model: model).padding(28).frame(width: 543)
           .background(SnapClipDesign.background(for: .light)),
         name: "settings-history-\(language)")
+      let lost = AppModel(
+        history: HistoryStore(
+          in: HistoryFolder(
+            url: URL(fileURLWithPath: "/Volumes/Backup/Pictures/SnapClip"), isChosen: true)),
+        userDefaults: defaults, showWhatsNew: nil)
+      try render(MenuBarContentView(model: lost), name: "menu-lost-\(language)")
+      try render(
+        HistorySettings(model: lost).padding(28).frame(width: 543)
+          .background(SnapClipDesign.background(for: .light)),
+        name: "settings-lost-\(language)")
     }
   }
 
