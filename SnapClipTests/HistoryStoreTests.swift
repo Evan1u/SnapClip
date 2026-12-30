@@ -307,22 +307,26 @@ final class HistoryStoreTests: XCTestCase {
     let png = try solidPNG(width: 300, height: 200)
 
     for round in 1...2 {
-      weak var open: EditorCanvasView?
-      try autoreleasepool {
-        try editor.presentHistoryItem(ScreenshotItem(pngData: png))
-        open = NSApp.windows.lazy.filter(\.isVisible).compactMap { canvas(in: $0.contentView) }.first
-        let core = Mirror(reflecting: editor).children.first { $0.label == "core" }?.value
-        try XCTUnwrap(core as? EditorSessionCore).confirm()
+      try editor.presentHistoryItem(ScreenshotItem(pngData: png))
+      let window = try XCTUnwrap(
+        NSApp.windows.first { $0.isVisible && canvas(in: $0.contentView) != nil })
+      func held(_ name: String) -> Any? {
+        Mirror(reflecting: editor).children.first { $0.label == name }?.value
       }
-      XCTAssertNotNil(open)
-      for _ in 0..<200 where delegate.outputs.count < round || open != nil {
+      try XCTUnwrap(held("core") as? EditorSessionCore).confirm()
+      for _ in 0..<200 where delegate.outputs.count < round || canvas(in: window.contentView) != nil {
         try await Task.sleep(for: .milliseconds(20))
       }
       XCTAssertEqual(delegate.outputs.count, round)
       XCTAssertEqual(delegate.outputs.last?.pngData, png)
       XCTAssertEqual(delegate.outputs.last?.contentChanged, false)
       XCTAssertFalse(editor.isPresenting)
-      XCTAssertNil(open, "the canvas holds the decoded picture")
+      // XCTest's autorelease pool keeps the views themselves alive.
+      XCTAssertFalse(window.isVisible)
+      XCTAssertNil(canvas(in: window.contentView), "the canvas holds the decoded picture")
+      for name in ["window", "workspace", "core"] {
+        XCTAssertEqual(try String(describing: XCTUnwrap(held(name))), "nil", "\(name) is kept")
+      }
     }
     editor.shutdown()
   }
