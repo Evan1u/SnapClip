@@ -187,6 +187,28 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(AppLanguage.stored(in: defaults), .english)
   }
 
+  func testHiddenFeaturesApplyAtOnceAndAreStored() throws {
+    let original = EditorFeature.hidden
+    defer { EditorFeature.hidden = original }
+    let suiteName = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let model = makeModel(clipboard: StubClipboardService(), defaults: defaults)
+    XCTAssertEqual(model.hiddenFeatures, [])
+
+    model.setFeature(.step, isVisible: false)
+    model.setFeature(.pin, isVisible: false)
+    model.setFeature(.step, isVisible: true)
+
+    XCTAssertEqual(model.hiddenFeatures, [.pin])
+    XCTAssertEqual(EditorFeature.hidden, [.pin])
+    let restarted = makeModel(clipboard: StubClipboardService(), defaults: defaults)
+    XCTAssertEqual(restarted.hiddenFeatures, [.pin])
+
+    restarted.showAllFeatures()
+    XCTAssertEqual(EditorFeature.stored(in: defaults), [])
+  }
+
   func testSuccessfulCaptureOpensInPlaceEditingWithoutWriting() async {
     let clipboard = StubClipboardService()
     let model = makeModel(clipboard: clipboard)

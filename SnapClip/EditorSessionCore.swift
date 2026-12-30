@@ -319,11 +319,12 @@ final class EditorSessionCore {
     }
     if canvas.handleStepNumberKey(event) { return true }
     switch event.charactersIgnoringModifiers?.lowercased() {
-    case "l" where onLongCaptureStart != nil:
+    case "l" where onLongCaptureStart != nil && EditorFeature.longCapture.isVisible:
       startLongCapture()
-    case "n" where renderTask == nil && !toolbarModel.model.isFrozen:
+    case "n"
+    where renderTask == nil && !toolbarModel.model.isFrozen && EditorFeature.step.isVisible:
       handleToolSelection(.step)
-    case "p":
+    case "p" where EditorFeature.pin.isVisible:
       pin()
     default:
       return false
@@ -408,7 +409,8 @@ final class EditorSessionCore {
       selectionIsText: selectedIsText,
       highlightShape: highlight.shape,
       highlightOpacity: highlight.opacity,
-      selectionIsHighlight: selectedIsHighlight
+      selectionIsHighlight: selectedIsHighlight,
+      hiddenFeatures: EditorFeature.hidden
     )
   }
 

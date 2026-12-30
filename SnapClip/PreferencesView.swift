@@ -2,6 +2,7 @@ import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
   case shortcuts
+  case features
   case general
   case privacy
 
@@ -10,6 +11,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
   var title: String {
     switch self {
     case .shortcuts: tr("快捷键", "Shortcuts")
+    case .features: tr("功能", "Features")
     case .general: tr("通用", "General")
     case .privacy: tr("隐私与权限", "Privacy & Permissions")
     }
@@ -18,6 +20,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
   var systemImage: String {
     switch self {
     case .shortcuts: "keyboard"
+    case .features: "square.grid.2x2"
     case .general: "switch.2"
     case .privacy: "checkmark.shield"
     }
@@ -77,6 +80,12 @@ struct PreferencesView: View {
     switch selectedPane {
     case .shortcuts:
       shortcutsPane
+    case .features:
+      FeatureSettings(
+        hidden: model.hiddenFeatures,
+        onChange: { model.setFeature($0, isVisible: $1) },
+        onShowAll: model.showAllFeatures
+      )
     case .general:
       generalPane
     case .privacy:
@@ -219,8 +228,8 @@ struct PreferencesView: View {
       SettingsRow(
         title: tr("恢复快捷键与音效", "Restore Shortcuts and Sound"),
         subtitle: tr(
-          "不会修改登录启动状态、语言或截图历史。",
-          "Your login setting, language and screenshot history stay as they are.")
+          "不会修改其他设置和截图历史。",
+          "Your other settings and screenshot history stay as they are.")
       ) {
         Button {
           model.restoreDefaults()
@@ -274,6 +283,91 @@ struct PreferencesView: View {
           .buttonStyle(SettingsSecondaryButtonStyle())
       }
     }
+  }
+}
+
+/// Chooses what the toolbar and the bar at the top of the screen show.
+struct FeatureSettings: View {
+  let hidden: Set<EditorFeature>
+  let onChange: (EditorFeature, Bool) -> Void
+  let onShowAll: () -> Void
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 20) {
+      SettingsSection(title: tr("标注工具", "Drawing Tools"), systemImage: "pencil.tip") {
+        rows(EditorFeature.drawing)
+      }
+      SettingsSection(title: tr("其他功能", "Other Features"), systemImage: "square.grid.2x2") {
+        rows(EditorFeature.others)
+      }
+      HStack(alignment: .top, spacing: SnapClipDesign.spaceM) {
+        Text(
+          tr(
+            "关闭的功能不会出现在截图工具栏和屏幕顶部的切换条上，对应按键也会停用。选择、撤销、取消和完成始终显示。",
+            "Hidden features leave the toolbar and the bar at the top of the screen, and their keys stop working. Select, Undo, Cancel and Done always stay."
+          )
+        )
+        .font(SnapClipDesign.caption)
+        .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
+        .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        if !hidden.isEmpty {
+          Button(tr("全部显示", "Show All"), action: onShowAll)
+            .buttonStyle(SettingsSecondaryButtonStyle())
+            .fixedSize()
+        }
+      }
+      .padding(.horizontal, SnapClipDesign.spaceXS)
+    }
+  }
+
+  /// Two columns.
+  @ViewBuilder
+  private func rows(_ features: [EditorFeature]) -> some View {
+    ForEach(Array(stride(from: 0, to: features.count, by: 2)), id: \.self) { index in
+      if index > 0 {
+        SettingsRowDivider()
+      }
+      HStack(spacing: 0) {
+        cell(features[index])
+        if index + 1 < features.count {
+          cell(features[index + 1])
+        } else {
+          Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+        }
+      }
+    }
+  }
+
+  private func cell(_ feature: EditorFeature) -> some View {
+    let isVisible = !hidden.contains(feature)
+    return HStack(spacing: SnapClipDesign.spaceS) {
+      // The whole cell toggles too, so the target is larger than the switch.
+      HStack(spacing: SnapClipDesign.spaceS) {
+        Image(systemName: feature.symbol)
+          .font(.system(size: 13, weight: .medium))
+          .frame(width: 20)
+        Text(feature.title)
+          .font(.system(size: 13))
+          .lineLimit(1)
+        Spacer(minLength: 0)
+      }
+      .opacity(isVisible ? 1 : 0.55)
+      .contentShape(Rectangle())
+      .onTapGesture { onChange(feature, !isVisible) }
+      .accessibilityHidden(true)
+
+      Toggle(
+        feature.title,
+        isOn: Binding(get: { isVisible }, set: { onChange(feature, $0) })
+      )
+      .labelsHidden()
+      .toggleStyle(.switch)
+      .controlSize(.small)
+    }
+    .padding(.horizontal, SnapClipDesign.spaceM)
+    .frame(maxWidth: .infinity, minHeight: 38)
   }
 }
 

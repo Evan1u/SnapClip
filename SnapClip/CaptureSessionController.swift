@@ -314,7 +314,8 @@ final class CaptureSessionController: InPlaceCapturePresenting {
     }
     NSApp.activate(ignoringOtherApps: true)
     installInputMonitor()
-    if showsModes {
+    // One kind alone leaves nothing to choose from.
+    if showsModes, CaptureKind.visibleCases.count > 1 {
       modeBar = CaptureModeBar { [weak self] in self?.choose($0) }
     }
     let mouse = NSEvent.mouseLocation

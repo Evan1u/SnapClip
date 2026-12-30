@@ -24,6 +24,7 @@ pub mod tape;
 pub mod update;
 
 use crate::core::editor::{Color, Style};
+use crate::core::features::Hidden;
 use crate::core::history::*;
 use crate::core::image::Image;
 use crate::core::lang::{tr, Lang};
@@ -152,6 +153,7 @@ enum Cmd {
     SetAutoUpdate(bool),
     SetPauseInGames(bool),
     SetLang(Lang),
+    SetHidden(Hidden),
     CheckUpdate,
     InstallUpdate,
     RestoreDefaults,
@@ -867,6 +869,11 @@ impl App {
                 self.register_hotkeys();
                 self.refresh();
             }
+            Cmd::SetHidden(hidden) => {
+                self.cx.settings.hidden = hidden;
+                self.cx.settings.save();
+                self.refresh();
+            }
             Cmd::CheckUpdate => self.check_update(),
             Cmd::InstallUpdate => self.install_update(),
             Cmd::RestoreDefaults => {
@@ -875,6 +882,7 @@ impl App {
                     auto_update: self.cx.settings.auto_update,
                     pause_in_games: self.cx.settings.pause_in_games,
                     lang: self.cx.settings.lang,
+                    hidden: self.cx.settings.hidden,
                     ..Settings::default()
                 };
                 self.cx.settings.save();

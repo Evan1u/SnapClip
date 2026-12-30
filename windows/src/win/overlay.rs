@@ -7,6 +7,7 @@ use super::setup::{Mode, ModeBar, Setup};
 use super::sheet::Sheet;
 use super::{icons, invalidate, key_down, set_cursor, Cmd, Ctx, Modal};
 use crate::core::editor::*;
+use crate::core::features::{Feature, Hidden};
 use crate::core::geom::*;
 use crate::core::history::Stamp;
 use crate::core::image::Image;
@@ -777,7 +778,7 @@ impl Session {
     }
 
     fn try_paint(&mut self, cx: &Ctx, i: usize) -> Result<()> {
-        let bar_here = self.bar_screen() == Some(i);
+        let bar_here = self.bar_screen() == Some(i) && ModeBar::is_useful(cx);
         let sc = &mut self.screens[i];
         let (w, h) = (sc.frame.w, sc.frame.h);
         if sc.target.is_none() {
@@ -936,6 +937,39 @@ const GROUPS: [&[Item]; 3] = [
         (Btn::Confirm, icons::CHECK, Text("完成并复制（双击或回车）", "Done and copy (double-click or Enter)")),
     ],
 ];
+
+/// Nothing for the buttons that are always there.
+fn feature(b: Btn) -> Option<Feature> {
+    Some(match b {
+        Btn::Tool(t) => match t {
+            Tool::Select => return None,
+            Tool::Rect => Feature::Rect,
+            Tool::Ellipse => Feature::Ellipse,
+            Tool::Line => Feature::Line,
+            Tool::Arrow => Feature::Arrow,
+            Tool::Step => Feature::Step,
+            Tool::Pen => Feature::Pen,
+            Tool::Text => Feature::Text,
+            Tool::Mosaic => Feature::Mosaic,
+            Tool::Spot => Feature::Spot,
+            Tool::Crop => Feature::Crop,
+            Tool::Ocr => Feature::Ocr,
+            Tool::Qr => Feature::Qr,
+        },
+        Btn::Long => Feature::Long,
+        Btn::Pin => Feature::Pin,
+        Btn::Save => Feature::Save,
+        _ => return None,
+    })
+}
+
+/// The groups without what is hidden in the settings.
+fn groups(hidden: Hidden) -> Vec<Vec<Item>> {
+    let shown = |i: &&Item| feature(i.0).is_none_or(|f| hidden.shows(f));
+    let groups = GROUPS.iter().map(|g| g.iter().filter(shown).copied().collect::<Vec<_>>());
+    groups.filter(|g| !g.is_empty()).collect()
+}
+
 const BUTTON: f32 = 36.0;
 const GAP: f32 = 4.0;
 /// Extra room between groups, with a line in the middle.
@@ -943,7 +977,6 @@ const SPLIT: f32 = 13.0;
 const BAR_PAD: f32 = 8.0;
 /// Radius of the slider knob.
 const KNOB: f32 = 8.0;
-const BAR_W: f32 = 2.0 * BAR_PAD + 19.0 * (BUTTON + GAP) - GAP + 2.0 * SPLIT;
 const BAR_H: f32 = BUTTON + 2.0 * BAR_PAD;
 
 const NO_LONG: Text = Text("长截图要在标注之前开始，历史图片不支持", "A long screenshot has to start before you annotate, and not from Recent");
@@ -1547,9 +1580,12 @@ impl Edit {
     fn key(&mut self, cx: &mut Ctx, hwnd: HWND, vk: u16) {
         let ctrl = key_down(VK_CONTROL) && !key_down(VK_MENU);
         let shift = key_down(VK_SHIFT);
+        let hidden = cx.settings.hidden;
+        let shows = |f| hidden.shows(f);
         let vk = VIRTUAL_KEY(vk);
         match vk {
             VK_Z | VK_Y if ctrl => return self.undo(cx, hwnd, vk == VK_Y || shift),
+            VK_S if ctrl && !shows(Feature::Save) => return,
             VK_S if ctrl => return cx.cmds.push(Cmd::SaveEdit),
             _ => {}
         }
@@ -1618,9 +1654,9 @@ impl Edit {
             VK_RETURN if self.ed.crop_draft.is_some() => self.ed.set_tool(Tool::Select),
             VK_RETURN => cx.cmds.push(Cmd::Confirm),
             VK_DELETE | VK_BACK => self.ed.delete_selected(),
-            VK_N if !ctrl => self.switch(cx, hwnd, Tool::Step),
-            VK_P if !ctrl => cx.cmds.push(Cmd::Pin),
-            VK_L if !ctrl => {
+            VK_N if !ctrl && shows(Feature::Step) => self.switch(cx, hwnd, Tool::Step),
+            VK_P if !ctrl && shows(Feature::Pin) => cx.cmds.push(Cmd::Pin),
+            VK_L if !ctrl && shows(Feature::Long) => {
                 if self.can_go_long() {
                     cx.cmds.push(Cmd::Long);
                 } else {
@@ -1786,7 +1822,10 @@ impl Edit {
     fn paint_bars(&mut self, cx: &Ctx, d: &Painter, area: R, screen: R, k: f32) {
         self.hits.clear();
         let (bg, fg, edge) = if cx.dark { (0x2B2B2A, 0xFFFFFF, 0xFFFFFF) } else { (0xFFFFFF, 0x262625, 0x000000) };
-        let bar = layout::toolbar(area, screen, BAR_W, BAR_H);
+        let groups = groups(cx.settings.hidden);
+        let count: usize = groups.iter().map(Vec::len).sum();
+        let width = 2.0 * BAR_PAD + count as f32 * (BUTTON + GAP) - GAP + (groups.len() - 1) as f32 * SPLIT;
+        let bar = layout::toolbar(area, screen, width, BAR_H);
         let plate = |b: R| {
             d.shadow(b, 12.0, 0.16);
             d.round(b, 12.0, bg, 0.98);
@@ -1796,12 +1835,12 @@ impl Edit {
         self.hits.push((bar, Btn::Bar));
         let mut tip: Option<(R, &str)> = None;
         let mut x = bar.x + BAR_PAD;
-        for (i, group) in GROUPS.iter().enumerate() {
+        for (i, group) in groups.iter().enumerate() {
             if i > 0 {
                 d.rect(r(x + (SPLIT - GAP - 1.0) / 2.0, bar.center().y - 10.0, 1.0, 20.0), edge, 0.14);
                 x += SPLIT;
             }
-            for &(btn, icon, name) in *group {
+            for &(btn, icon, name) in group {
                 let b = r(x, bar.y + BAR_PAD, BUTTON, BUTTON);
                 let on = btn == Btn::Tool(self.ed.tool);
                 let usable = self.enabled(btn);
