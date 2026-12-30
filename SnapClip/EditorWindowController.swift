@@ -90,6 +90,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
   private var workspace: EditorWorkspaceView?
   private var core: EditorSessionCore?
   private var eventMonitor: Any?
+  /// Colors and sizes stay as they were left in the last window.
+  private let styleStore = EditorToolStyleStore()
 
   init(
     renderer: any ScreenshotRendering = ScreenshotRenderer(),
@@ -187,10 +189,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
 
   func shutdown() {
     core?.shutdown()
-    core = nil
     window?.close()
-    window = nil
-    workspace = nil
   }
 
   // MARK: Window construction
@@ -205,7 +204,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
     let canvas = EditorCanvasView(
       frame: NSRect(x: 0, y: 0, width: 900, height: 600),
       sourcePixelSize: CGSize(width: 1, height: 1),
-      styleStore: EditorToolStyleStore()
+      styleStore: styleStore
     )
     canvas.scrollsTallImages = true
     let core = EditorSessionCore(
@@ -310,6 +309,14 @@ final class EditorWindowController: NSObject, NSWindowDelegate, ScreenshotEditin
   func windowWillClose(_ notification: Notification) {
     if core?.isPresenting == true {
       core?.discard()
+    }
+    // The picture takes up many times the size of its file, and the window as
+    // much again. Its button may still be handling the click that closed it.
+    let (closed, usedCore) = (window, core)
+    (window, workspace, core) = (nil, nil, nil)
+    Task {
+      closed?.contentView = nil
+      withExtendedLifetime(usedCore) {}
     }
   }
 }

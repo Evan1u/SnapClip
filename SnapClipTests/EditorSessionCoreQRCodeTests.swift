@@ -8,7 +8,7 @@ private struct StubQRCodeRenderer: ScreenshotRendering {
   let output: Data
 
   func render(
-    sourcePNG: Data,
+    source: CGImage,
     cropRect: CGRect,
     annotations: [EditorAnnotation]
   ) async throws -> Data {

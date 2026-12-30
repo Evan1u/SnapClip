@@ -44,7 +44,7 @@ use setup::Choice;
 use pin::Pin;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use sys::Settings;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -77,6 +77,10 @@ const THUMB: (u32, u32) = (336, 210);
 /// Results sent back from worker threads.
 enum Event {
     Encoded { origin: Origin, stamp: Stamp, then: Then, png: std::result::Result<Vec<u8>, String>, dib: Vec<u8>, thumb: Image },
+    /// A picture of the history is ready for the clipboard.
+    ItemCopied(std::result::Result<(Arc<Vec<u8>>, Vec<u8>), String>),
+    /// The same picture in fewer bytes.
+    Compacted { id: u64, revision: u32, png: Vec<u8> },
     PinCopied { pin: isize, png: std::result::Result<Vec<u8>, String>, dib: Vec<u8> },
     PinSaved { pin: isize, result: std::result::Result<String, String> },
     Saved { result: std::result::Result<String, String>, in_editor: bool },
@@ -1087,9 +1091,27 @@ impl App {
     fn keep(&mut self, img: Image, origin: Origin, stamp: Stamp, then: Then) {
         self.encoding += 1;
         std::thread::spawn(move || {
-            let dib = if then == Then::Copy { sys::to_dib(&img) } else { Vec::new() };
-            let thumb = img.preview(THUMB.0, THUMB.1);
-            post(Event::Encoded { origin, stamp, then, png: img.to_png(), dib, thumb });
+            let (png, dib, thumb) = std::thread::scope(|s| {
+                let png = s.spawn(|| img.to_png());
+                let dib = if then == Then::Copy { sys::to_dib(&img) } else { Vec::new() };
+                let thumb = img.preview(THUMB.0, THUMB.1);
+                (png.join().unwrap_or_else(|_| Err(String::new())), dib, thumb)
+            });
+            post(Event::Encoded { origin, stamp, then, png, dib, thumb });
+        });
+    }
+
+    /// Shrinks a stored picture while nobody waits for it.
+    fn compact(&self, id: u64) {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let Some(item) = self.history.get(id).filter(|i| i.is_saved()) else { return };
+        let (revision, picture) = (item.revision, item.picture.clone());
+        std::thread::spawn(move || {
+            let _one = ONE_AT_A_TIME.lock();
+            sys::yield_to_others();
+            if let Ok(png) = picture.load().and_then(|img| img.to_small_png()) {
+                post(Event::Compacted { id, revision, png });
+            }
         });
     }
 
@@ -1214,6 +1236,9 @@ impl App {
                 let was_failing = self.history.has_unsaved();
                 let replaced = matches!(origin, Origin::Item(id) if self.history.replace(id, png.clone(), thumb.clone()));
                 let added = (!replaced).then(|| self.history.insert(png, thumb, stamp));
+                if let (Some(id), _) | (None, Origin::Item(id)) = (added, origin) {
+                    self.compact(id);
+                }
                 if self.history.has_unsaved() && !was_failing {
                     self.notify(if self.history.is_lost() {
                         tr("找不到截图仓库的保存位置，这张没能存进去。接上硬盘后会补存，在那之前退出会丢失。", "The screenshot library's folder can't be found. Connect the drive to save this screenshot. Until then, it is lost if you quit.")
@@ -1241,6 +1266,14 @@ impl App {
                     Err(_) => self.notify(tr("截图没能写入剪贴板，可在面板里点缩略图重试。", "Couldn't copy the screenshot. Click its thumbnail in the panel to try again."), true),
                 }
             }
+            Event::ItemCopied(data) => {
+                self.encoding -= 1;
+                let done = data.is_ok_and(|(png, dib)| sys::copy_image(self.cx.main, &png, &dib).is_ok());
+                self.set_status(if done { tr("已复制截图", "Screenshot copied") } else { tr("无法写入剪贴板，请重试。", "Couldn't write to the clipboard. Try again.") }, !done);
+            }
+            // Copies for another folder are being made of the old file.
+            Event::Compacted { .. } if self.moving => {}
+            Event::Compacted { id, revision, png } => self.history.compact(id, revision, png),
             Event::PinCopied { pin, png, dib } => {
                 let done = png.is_ok_and(|png| sys::copy_image(self.cx.main, &png, &dib).is_ok());
                 self.tell_pin(pin, if done { tr("已复制", "Copied") } else { tr("复制失败，请重试", "Couldn't copy. Try again.") });
@@ -1379,10 +1412,11 @@ impl App {
         let Some(item) = self.history.get(id).cloned() else { return };
         match c {
             ItemCmd::Copy => {
-                let done = item.picture.read().is_ok_and(|png| {
-                    Image::from_png(&png).is_ok_and(|img| sys::copy_image(self.cx.main, &png, &sys::to_dib(&img)).is_ok())
+                self.encoding += 1;
+                std::thread::spawn(move || {
+                    let data = item.picture.read().and_then(|png| Ok((png.clone(), sys::to_dib(&Image::from_png(&png)?))));
+                    post(Event::ItemCopied(data));
                 });
-                self.set_status(if done { tr("已复制截图", "Screenshot copied") } else { tr("无法写入剪贴板，请重试。", "Couldn't write to the clipboard. Try again.") }, !done);
             }
             ItemCmd::Pin => {
                 self.panel.hide();

@@ -315,6 +315,19 @@ impl History {
         true
     }
 
+    /// Takes over the same picture in fewer bytes, unless it was edited or
+    /// deleted in the meantime.
+    pub fn compact(&mut self, id: u64, revision: u32, png: Vec<u8>) {
+        let Some(i) = self.items.iter_mut().find(|i| i.id == id && i.revision == revision) else { return };
+        // Without its file it was deleted by someone else, or the drive is gone.
+        let Some(path) = i.picture.file.as_ref().filter(|f| f.is_file()) else { return };
+        let bytes = png.len() as u64;
+        if bytes < i.bytes && write_whole(path, &png).is_ok() {
+            i.bytes = bytes;
+            i.picture.png = i.picture.png.is_some().then(|| Arc::new(png));
+        }
+    }
+
     pub fn set_thumb(&mut self, id: u64, revision: u32, thumb: Image) {
         if let Some(n) = self.items.iter().position(|i| i.id == id && i.revision == revision) {
             self.items[n].thumb = Some(thumb);
@@ -728,6 +741,36 @@ mod tests {
         assert_eq!(stored(&h), [5, 44, 2, 11]);
         h.clear();
         assert_eq!((h.items.len(), h.bytes(), f.files()), (0, 0, 1));
+    }
+
+    #[test]
+    fn makes_pictures_smaller() {
+        let f = Temp::new("compact");
+        let mut h = f.open();
+        let img = Image::from_vec(64, 64, (0..64 * 64).flat_map(|n| [(n % 7) as u8, (n / 64) as u8, 9, 255]).collect());
+        for _ in 0..5 {
+            h.insert(img.to_png().unwrap(), Image::new(1, 1), T);
+        }
+        let (small, before) = (img.to_small_png().unwrap(), h.bytes());
+        // One in memory, one only on the disk.
+        for n in [0, 4] {
+            h.compact(h.items[n].id, 0, small.clone());
+            assert_eq!(h.items[n].picture.png.is_some(), n == 0);
+            assert_eq!(h.items[n].picture.read().unwrap()[..], small[..]);
+        }
+        assert_eq!(h.bytes(), before - 2 * (before / 5 - small.len() as u64));
+        assert_eq!(h.bytes(), f.open().bytes());
+        assert!(h.items.iter().all(|i| i.picture.load().unwrap() == img));
+
+        // Edited, larger, or deleted by someone else.
+        let id = h.items[1].id;
+        h.replace(id, png(5), Image::new(1, 1));
+        h.compact(id, 0, small.clone());
+        h.compact(id, 1, small.clone());
+        assert_eq!(h.items[1].picture.load().unwrap().bgra[0], 5);
+        fs::remove_file(h.items[2].picture.file.as_ref().unwrap()).unwrap();
+        h.compact(h.items[2].id, 0, small);
+        assert_eq!(f.files(), 4);
     }
 
     #[test]

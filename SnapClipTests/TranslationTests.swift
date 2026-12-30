@@ -13,8 +13,8 @@ private struct StubPassageReader: TextPassageReading {
 
 private struct PlainRenderer: ScreenshotRendering {
   func render(
-    sourcePNG: Data, cropRect: CGRect, annotations: [EditorAnnotation]
-  ) async throws -> Data { sourcePNG }
+    source: CGImage, cropRect: CGRect, annotations: [EditorAnnotation]
+  ) async throws -> Data { try CaptureImage(cgImage: source, pointScale: 1).pngData() }
 }
 
 @MainActor

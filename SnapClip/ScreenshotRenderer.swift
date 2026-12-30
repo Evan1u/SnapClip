@@ -21,7 +21,7 @@ enum ScreenshotRendererError: LocalizedError, Equatable {
 
 protocol ScreenshotRendering: Sendable {
   func render(
-    sourcePNG: Data,
+    source: CGImage,
     cropRect: CGRect,
     annotations: [EditorAnnotation]
   ) async throws -> Data
@@ -29,13 +29,13 @@ protocol ScreenshotRendering: Sendable {
 
 struct ScreenshotRenderer: ScreenshotRendering {
   func render(
-    sourcePNG: Data,
+    source: CGImage,
     cropRect: CGRect,
     annotations: [EditorAnnotation]
   ) async throws -> Data {
     try await Task.detached(priority: .userInitiated) {
       try Self.renderSync(
-        sourcePNG: sourcePNG,
+        source: source,
         cropRect: cropRect,
         annotations: annotations
       )
@@ -43,13 +43,10 @@ struct ScreenshotRenderer: ScreenshotRendering {
   }
 
   static func renderSync(
-    sourcePNG: Data,
+    source: CGImage,
     cropRect: CGRect,
     annotations: [EditorAnnotation]
   ) throws -> Data {
-    guard let sourceImage = Self.decodeSourceImage(sourcePNG) else {
-      throw ScreenshotRendererError.invalidImage
-    }
     guard cropRect.width > 0, cropRect.height > 0 else {
       throw ScreenshotRendererError.invalidImage
     }
@@ -83,15 +80,13 @@ struct ScreenshotRenderer: ScreenshotRendering {
       NSGraphicsContext.current = previousGraphicsContext
     }
 
-    let sourceSize = CGSize(width: sourceImage.width, height: sourceImage.height)
-    let sourceRect = CGRect(origin: .zero, size: sourceSize)
     let cropImageRect = CGRect(
       x: cropRect.minX,
       y: cropRect.minY,
       width: cropRect.width,
       height: cropRect.height
     )
-    guard let croppedSource = sourceImage.cropping(to: cropImageRect) else {
+    guard let croppedSource = source.cropping(to: cropImageRect) else {
       throw ScreenshotRendererError.invalidImage
     }
     context.draw(
@@ -144,7 +139,7 @@ struct ScreenshotRenderer: ScreenshotRendering {
         if let cached = pixelatedCache[pixelScale] {
           pixelated = cached
         } else {
-          guard let created = Self.pixelated(sourceImage, scale: pixelScale) else {
+          guard let created = Self.pixelated(source, scale: pixelScale) else {
             continue
           }
           pixelated = created
@@ -245,27 +240,7 @@ struct ScreenshotRenderer: ScreenshotRendering {
     return try Self.encodePNG(outputImage)
   }
 
-  // MARK: Decoding and encoding
-
-  private static func decodeSourceImage(_ data: Data) -> CGImage? {
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-      return nil
-    }
-    guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
-      as? [CFString: Any],
-      let width = properties[kCGImagePropertyPixelWidth] as? Int,
-      let height = properties[kCGImagePropertyPixelHeight] as? Int
-    else {
-      return CGImageSourceCreateImageAtIndex(source, 0, nil)
-    }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: max(width, height),
-      kCGImageSourceShouldCacheImmediately: true,
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-  }
+  // MARK: Helpers
 
   private static func pixelated(_ image: CGImage, scale: CGFloat) -> CGImage? {
     let input = CIImage(cgImage: image)

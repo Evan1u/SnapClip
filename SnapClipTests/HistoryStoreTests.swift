@@ -258,6 +258,75 @@ final class HistoryStoreTests: XCTestCase {
     XCTAssertEqual(MenuBarContentView.listed(of: 100, screenHeight: 400), 1)
   }
 
+  private func solidPNG(width: Int, height: Int) throws -> Data {
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(srgbRed: 0, green: 0.5, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    return try CaptureImage(cgImage: try XCTUnwrap(context.makeImage()), pointScale: 1).pngData()
+  }
+
+  func testCopiedPictureCanBePastedInBothFormats() throws {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    let png = try solidPNG(width: 60, height: 40)
+    XCTAssertTrue(SystemClipboardService(pasteboard: pasteboard).copyImage(pngData: png))
+    XCTAssertEqual(pasteboard.data(forType: .png), png)
+    // Made only now, after the service is gone.
+    let tiff = try XCTUnwrap(pasteboard.data(forType: .tiff))
+    XCTAssertEqual(NSBitmapImageRep(data: tiff)?.pixelsWide, 60)
+    XCTAssertFalse(
+      SystemClipboardService(pasteboard: pasteboard).copyImage(pngData: Data("no".utf8)))
+  }
+
+  func testClosedEditorFreesItsPictureAndPassesItOnUnchanged() async throws {
+    final class Delegate: EditorSessionDelegate {
+      var outputs: [EditorOutput] = []
+      func editorDidBeginSession() {}
+      func editorDidCancelSession() {}
+      func editorDidRequestCommit(_ output: EditorOutput) -> EditorCommitResult {
+        outputs.append(output)
+        return .accepted
+      }
+      func editorDidRequestPin(_ output: EditorOutput, frame: CGRect?) -> EditorCommitResult {
+        .accepted
+      }
+      func editorDidRequestWindow(pngData: Data, capturedAt: Date) -> EditorCommitResult {
+        .accepted
+      }
+    }
+    func canvas(in view: NSView?) -> EditorCanvasView? {
+      view as? EditorCanvasView ?? view?.subviews.lazy.compactMap { canvas(in: $0) }.first
+    }
+    let editor = EditorWindowController()
+    let delegate = Delegate()
+    editor.sessionDelegate = delegate
+    let png = try solidPNG(width: 300, height: 200)
+
+    for round in 1...2 {
+      weak var open: EditorCanvasView?
+      try autoreleasepool {
+        try editor.presentHistoryItem(ScreenshotItem(pngData: png))
+        open = NSApp.windows.lazy.filter(\.isVisible).compactMap { canvas(in: $0.contentView) }.first
+        let core = Mirror(reflecting: editor).children.first { $0.label == "core" }?.value
+        try XCTUnwrap(core as? EditorSessionCore).confirm()
+      }
+      XCTAssertNotNil(open)
+      for _ in 0..<200 where delegate.outputs.count < round || open != nil {
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      XCTAssertEqual(delegate.outputs.count, round)
+      XCTAssertEqual(delegate.outputs.last?.pngData, png)
+      XCTAssertEqual(delegate.outputs.last?.contentChanged, false)
+      XCTAssertFalse(editor.isPresenting)
+      XCTAssertNil(open, "the canvas holds the decoded picture")
+    }
+    editor.shutdown()
+  }
+
   func testThumbnailsFillTheirFrame() throws {
     // Red on top, blue below.
     func picture(_ width: Int, _ height: Int) throws -> Data {

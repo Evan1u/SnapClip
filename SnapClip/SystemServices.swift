@@ -27,26 +27,28 @@ extension ClipboardServing {
 
 @MainActor
 final class SystemClipboardService: ClipboardServing {
+  private let pasteboard: NSPasteboard
+
+  init(pasteboard: NSPasteboard = .general) {
+    self.pasteboard = pasteboard
+  }
+
   @discardableResult
   func copyImage(pngData: Data) -> Bool {
-    guard let image = NSImage(data: pngData) else {
+    guard NSImage(data: pngData) != nil else {
       return false
     }
 
     let item = NSPasteboardItem()
     item.setData(pngData, forType: .png)
-    if let tiffData = image.tiffRepresentation {
-      item.setData(tiffData, forType: .tiff)
-    }
+    item.setDataProvider(TIFFProvider(pngData: pngData), forTypes: [.tiff])
 
-    let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
     return pasteboard.writeObjects([item])
   }
 
   @discardableResult
   func copyText(_ text: String) -> Bool {
-    let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
     return pasteboard.setString(text, forType: .string)
   }
@@ -58,9 +60,26 @@ final class SystemClipboardService: ClipboardServing {
     item.setString("<meta charset=\"utf-8\">" + html, forType: .html)
     item.setString(text, forType: .tabularText)
     item.setString(text, forType: .string)
-    let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
     return pasteboard.writeObjects([item])
+  }
+}
+
+/// Makes the uncompressed picture only when an application asks for it. It
+/// takes tens of megabytes, and most applications paste the PNG.
+private final class TIFFProvider: NSObject, NSPasteboardItemDataProvider {
+  private let pngData: Data
+
+  init(pngData: Data) {
+    self.pngData = pngData
+  }
+
+  func pasteboard(
+    _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+    provideDataForType type: NSPasteboard.PasteboardType
+  ) {
+    guard type == .tiff, let data = NSImage(data: pngData)?.tiffRepresentation else { return }
+    item.setData(data, forType: .tiff)
   }
 }
 

@@ -41,12 +41,26 @@ extension EditorSessionDelegate {
 @MainActor
 private struct EditorActiveSession {
   let id: UUID
-  /// A new capture is shown at once, while its PNG is still being written.
-  let png: Task<Data, any Error>
+  let image: CGImage
+  /// The file of a picture from the history.
+  let storedPNG: Data?
   let pixelSize: CGSize
   let capturedAt: Date
   let target: EditorTarget
   let sourceRevision: UInt64
+
+  /// What the picture looks like now. An untouched one from the history is
+  /// passed on as it is.
+  func render(
+    _ state: EditorInteractionState, with renderer: any ScreenshotRendering
+  ) async throws -> Data {
+    if let storedPNG, state.contentRevision == 0 { return storedPNG }
+    return try await renderer.render(
+      source: image,
+      cropRect: state.crop.appliedCropRect,
+      annotations: state.annotations
+    )
+  }
 }
 
 /// Shared editing session engine used by both the history editor window and
@@ -174,8 +188,8 @@ final class EditorSessionCore {
   /// Opens a capture that exists only as a bitmap so far.
   func begin(image: CaptureImage, capturedAt: Date, target: EditorTarget) throws {
     try begin(
-      image: pixelSizedImage(from: NSBitmapImageRep(cgImage: image.cgImage)),
-      png: Self.encode(image),
+      image: image.cgImage,
+      storedPNG: nil,
       pixelSize: CGSize(width: image.cgImage.width, height: image.cgImage.height),
       capturedAt: capturedAt,
       target: target,
@@ -193,8 +207,8 @@ final class EditorSessionCore {
     pointsToImageScale: CGFloat
   ) throws {
     try begin(
-      image: NSBitmapImageRep(data: pngData).map(pixelSizedImage),
-      png: Task { pngData },
+      image: NSBitmapImageRep(data: pngData)?.cgImage,
+      storedPNG: pngData,
       pixelSize: pixelSize,
       capturedAt: capturedAt,
       target: target,
@@ -204,8 +218,8 @@ final class EditorSessionCore {
   }
 
   private func begin(
-    image: NSImage?,
-    png: Task<Data, any Error>,
+    image: CGImage?,
+    storedPNG: Data?,
     pixelSize: CGSize,
     capturedAt: Date,
     target: EditorTarget,
@@ -228,13 +242,14 @@ final class EditorSessionCore {
 
     session = EditorActiveSession(
       id: UUID(),
-      png: png,
+      image: image,
+      storedPNG: storedPNG,
       pixelSize: pixelSize,
       capturedAt: capturedAt,
       target: target,
       sourceRevision: sourceRevision
     )
-    canvas.setImage(image)
+    canvas.setImage(pixelSizedImage(from: NSBitmapImageRep(cgImage: image)))
     canvas.setInteractionState(
       EditorInteractionState(
         sourcePixelSize: pixelSize,
@@ -607,11 +622,7 @@ final class EditorSessionCore {
         self.updateToolbar()
       }
       do {
-        let rendered = try await self.renderer.render(
-          sourcePNG: session.png.value,
-          cropRect: state.crop.appliedCropRect,
-          annotations: state.annotations
-        )
+        let rendered = try await session.render(state, with: self.renderer)
         guard !Task.isCancelled else { return }
         let text = try await self.ocrGate.recognize(
           requestID: UUID(),
@@ -647,11 +658,7 @@ final class EditorSessionCore {
       guard let self else { return }
       defer { self.ocrTask = nil }
       do {
-        let data = try await self.renderer.render(
-          sourcePNG: session.png.value,
-          cropRect: state.crop.appliedCropRect,
-          annotations: state.annotations
-        )
+        let data = try await session.render(state, with: self.renderer)
         guard !Task.isCancelled else { return }
         let image = NSBitmapImageRep(data: data).map(self.pixelSizedImage)
         self.canvas.showOCRSelection(image: image)
@@ -688,11 +695,7 @@ final class EditorSessionCore {
     translationTask = Task { [weak self, renderer, passageReader] in
       let result: Result<[TextPassage], any Error>
       do {
-        let picture = try await renderer.render(
-          sourcePNG: session.png.value,
-          cropRect: state.crop.appliedCropRect,
-          annotations: state.annotations
-        )
+        let picture = try await session.render(state, with: renderer)
         result = .success(try await passageReader.readPassages(in: picture))
       } catch {
         result = .failure(error)
@@ -827,7 +830,7 @@ final class EditorSessionCore {
       guard let self else { return }
       do {
         let rendered = try await self.renderer.render(
-          sourcePNG: session.png.value,
+          source: session.image,
           cropRect: effectiveCropRect,
           annotations: state.annotations
         )
@@ -959,11 +962,7 @@ final class EditorSessionCore {
         self.updateToolbar()
       }
       do {
-        let data = try await self.renderer.render(
-          sourcePNG: session.png.value,
-          cropRect: state.crop.appliedCropRect,
-          annotations: state.annotations
-        )
+        let data = try await session.render(state, with: self.renderer)
         guard !Task.isCancelled else { return }
         _ = try await self.desktopExporter.savePNG(
           data,
@@ -1037,11 +1036,7 @@ final class EditorSessionCore {
         self.updateToolbar()
       }
       do {
-        let data = try await self.renderer.render(
-          sourcePNG: session.png.value,
-          cropRect: state.crop.appliedCropRect,
-          annotations: state.annotations
-        )
+        let data = try await session.render(state, with: self.renderer)
         guard !Task.isCancelled else { return }
         let output = EditorOutput(
           target: session.target,
@@ -1103,7 +1098,8 @@ final class EditorSessionCore {
     let pixelSize = CGSize(width: image.cgImage.width, height: image.cgImage.height)
     session = EditorActiveSession(
       id: current.id,
-      png: Self.encode(image),
+      image: image.cgImage,
+      storedPNG: nil,
       pixelSize: pixelSize,
       capturedAt: current.capturedAt,
       target: current.target,
@@ -1121,10 +1117,6 @@ final class EditorSessionCore {
   }
 
   // MARK: Helpers
-
-  private static func encode(_ image: CaptureImage) -> Task<Data, any Error> {
-    Task.detached(priority: .userInitiated) { try image.pngData() }
-  }
 
   private func pixelSizedImage(from representation: NSBitmapImageRep) -> NSImage {
     let image = NSImage(
