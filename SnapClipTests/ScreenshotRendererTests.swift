@@ -7,6 +7,16 @@ import XCTest
 
 @testable import SnapClip
 
+extension ScreenshotRenderer {
+  func render(
+    sourcePNG: Data, cropRect: CGRect, annotations: [EditorAnnotation]
+  ) async throws -> Data {
+    try await render(
+      source: XCTUnwrap(NSBitmapImageRep(data: sourcePNG)?.cgImage), cropRect: cropRect,
+      annotations: annotations)
+  }
+}
+
 final class ScreenshotRendererTests: XCTestCase {
   func testFullImageRenderKeepsPixelDimensionsAndSolidColor() async throws {
     let source = try makePNG(width: 3, height: 3, color: .init(red: 0.2, green: 0.6, blue: 0.8))

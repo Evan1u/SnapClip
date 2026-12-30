@@ -2,6 +2,7 @@
 
 use crate::core::lang::tr;
 use crate::trf;
+use std::io::Write;
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq)]
@@ -47,24 +48,40 @@ impl Image {
         Image::from_vec(w, h, out)
     }
 
-    /// Opaque images are written as RGB, which is smaller and more compatible.
+    /// Quick to make. The history makes it smaller later.
     pub fn to_png(&self) -> Result<Vec<u8>, String> {
+        self.encode(png::Compression::Fast)
+    }
+
+    /// Takes several times longer than `to_png`, for about a third less.
+    pub fn to_small_png(&self) -> Result<Vec<u8>, String> {
+        self.encode(png::Compression::Balanced)
+    }
+
+    /// Opaque images are written as RGB, which is smaller and more compatible.
+    /// Goes row by row, because a second copy of a long picture is large.
+    fn encode(&self, compression: png::Compression) -> Result<Vec<u8>, String> {
         let opaque = self.bgra.chunks_exact(4).all(|px| px[3] == 255);
-        let mut data = Vec::with_capacity(self.bgra.len());
-        for px in self.bgra.chunks_exact(4) {
-            data.extend_from_slice(&[px[2], px[1], px[0]]);
-            if !opaque {
-                data.push(px[3]);
-            }
-        }
         let mut out = Vec::new();
         let mut enc = png::Encoder::new(&mut out, self.w, self.h);
         enc.set_color(if opaque { png::ColorType::Rgb } else { png::ColorType::Rgba });
         enc.set_depth(png::BitDepth::Eight);
         enc.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-        enc.set_compression(png::Compression::Fast);
+        enc.set_compression(compression);
         let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-        writer.write_image_data(&data).map_err(|e| e.to_string())?;
+        let mut stream = writer.stream_writer().map_err(|e| e.to_string())?;
+        let mut line = Vec::with_capacity(self.stride());
+        for row in self.bgra.chunks_exact(self.stride()) {
+            line.clear();
+            for px in row.chunks_exact(4) {
+                line.extend_from_slice(&[px[2], px[1], px[0]]);
+                if !opaque {
+                    line.push(px[3]);
+                }
+            }
+            stream.write_all(&line).map_err(|e| e.to_string())?;
+        }
+        stream.finish().map_err(|e| e.to_string())?;
         writer.finish().map_err(|e| e.to_string())?;
         Ok(out)
     }
@@ -196,6 +213,7 @@ mod tests {
         for alpha in [255, 128] {
             let img = gradient(97, 41, alpha);
             assert!(Image::from_png(&img.to_png().unwrap()).unwrap() == img);
+            assert!(Image::from_png(&img.to_small_png().unwrap()).unwrap() == img);
         }
         assert!(Image::from_png(b"nope").is_err());
     }

@@ -343,6 +343,11 @@ pub fn dib_header(w: i32, h: i32) -> BITMAPINFOHEADER {
 const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
 
+/// For work in this thread that nobody waits for.
+pub fn yield_to_others() {
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+}
+
 /// Bottom-up 32-bit DIB, the variant every application understands.
 pub fn to_dib(img: &Image) -> Vec<u8> {
     let head = dib_header(img.w as i32, img.h as i32);

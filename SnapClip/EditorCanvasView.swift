@@ -77,7 +77,8 @@ final class EditorCanvasView: NSView {
   private var inlineUndoManager = UndoManager()
   private var pendingTextOrigin: CGPoint?
   private var pendingTextWidthInPixels: CGFloat?
-  private let ocrSelectionView: EditorOCRSelectionView
+  /// Only while the text can be selected; the system keeps memory for each one.
+  private var ocrSelectionView: EditorOCRSelectionView?
   private let qrCodeOverlayView: EditorQRCodeOverlayView
   private var isRotatingText = false
   private var activeResize: (annotation: EditorAnnotation, kind: CanvasResizeHandle)?
@@ -184,10 +185,8 @@ final class EditorCanvasView: NSView {
       pointsToImageScale: pointsToImageScale,
       annotations: annotations
     )
-    self.ocrSelectionView = EditorOCRSelectionView()
     self.qrCodeOverlayView = EditorQRCodeOverlayView()
     super.init(frame: frameRect)
-    ocrSelectionView.isHidden = true
     qrCodeOverlayView.isHidden = true
     qrCodeOverlayView.onSelect = { [weak self] result, anchorRect in
       self?.onQRCodeSelected?(result, anchorRect)
@@ -198,7 +197,6 @@ final class EditorCanvasView: NSView {
     qrCodeOverlayView.onExitRequest = { [weak self] in
       self?.onQRCodeExitRequest?()
     }
-    addSubview(ocrSelectionView)
     addSubview(qrCodeOverlayView)
   }
 
@@ -374,20 +372,23 @@ final class EditorCanvasView: NSView {
   }
 
   func showOCRSelection(image: NSImage?) {
-    guard interactionState.activeTool == .ocr else {
-      ocrSelectionView.isHidden = true
-      return
-    }
-    ocrSelectionView.frame = viewport.displayRect
-    ocrSelectionView.isHidden = image == nil
-    if let image {
-      ocrSelectionView.beginAnalysis(for: image)
-    }
+    hideOCRSelection()
+    guard let image, interactionState.activeTool == .ocr else { return }
+    let view = EditorOCRSelectionView()
+    view.frame = viewport.displayRect
+    addSubview(view, positioned: .below, relativeTo: qrCodeOverlayView)
+    ocrSelectionView = view
+    view.beginAnalysis(for: image)
   }
 
   func hideOCRSelection() {
-    ocrSelectionView.reset()
-    ocrSelectionView.isHidden = true
+    guard let view = ocrSelectionView else { return }
+    ocrSelectionView = nil
+    view.reset()
+    if let focused = window?.firstResponder as? NSView, focused.isDescendant(of: view) {
+      window?.makeFirstResponder(self)
+    }
+    view.removeFromSuperview()
   }
 
   func beginQRCodeMode() {
@@ -566,7 +567,7 @@ final class EditorCanvasView: NSView {
     lastViewport = EditorCanvasViewport(modelRect: modelRect, displayRect: displayRect)
     qrCodeOverlayView.frame = bounds
     qrCodeOverlayView.updateViewport(lastViewport)
-    if !ocrSelectionView.isHidden, ocrSelectionView.frame != displayRect {
+    if let ocrSelectionView, ocrSelectionView.frame != displayRect {
       ocrSelectionView.frame = displayRect
     }
   }

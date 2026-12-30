@@ -16,8 +16,8 @@ private struct StubTableService: TableRecognizing {
 
 private struct StubRenderer: ScreenshotRendering {
   func render(
-    sourcePNG: Data, cropRect: CGRect, annotations: [EditorAnnotation]
-  ) async throws -> Data { sourcePNG }
+    source: CGImage, cropRect: CGRect, annotations: [EditorAnnotation]
+  ) async throws -> Data { try CaptureImage(cgImage: source, pointScale: 1).pngData() }
 }
 
 @MainActor
@@ -183,8 +183,9 @@ final class TableTests: XCTestCase {
   }
 
   func testPutsBothFormatsOnTheClipboard() {
-    let pasteboard = NSPasteboard.general
-    XCTAssertTrue(SystemClipboardService().copyTable(html: "<table></table>", text: "甲\t乙"))
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    XCTAssertTrue(SystemClipboardService(pasteboard: pasteboard).copyTable(html: "<table></table>", text: "甲\t乙"))
     XCTAssertEqual(pasteboard.string(forType: .string), "甲\t乙")
     XCTAssertEqual(pasteboard.string(forType: .tabularText), "甲\t乙")
     XCTAssertEqual(
