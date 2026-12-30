@@ -453,7 +453,7 @@ fn draw_panel(cx: &Ctx, h: &History, shown: usize, d: &Painter, hits: &mut Vec<(
 
     d.icon(icons::STACK, r(M + 2.0, y + 3.0, 14.0, 14.0), t.dim, 1.0, 1.3);
     d.text(tr("最近截图", "Recent"), r(M + 22.0, y, 100.0, 20.0), ty(11.5).bold(), t.dim, 1.0);
-    let clear_w = cx.gfx.text_width(tr("清空", "Clear"), ty(11.5).bold()) + 2.0;
+    let clear_w = cx.gfx.text_width(tr("清空…", "Clear…"), ty(11.5).bold()) + 2.0;
     let clear = r(PANEL_W - M - 17.0 - clear_w, y - 3.0, 19.0 + clear_w, 26.0);
     let count = trf!("{} 张", "{}", h.items.len());
     let edge = clear.x - 8.0;
@@ -463,7 +463,7 @@ fn draw_panel(cx: &Ctx, h: &History, shown: usize, d: &Painter, hits: &mut Vec<(
     if !h.items.is_empty() {
         let ink = if hover == Some(Hit::Clear) { ACCENT } else { t.dim };
         d.icon(icons::TRASH, r(clear.x + 2.0, y + 3.5, 13.0, 13.0), ink, 1.0, 1.2);
-        d.text(tr("清空", "Clear"), r(clear.x + 19.0, y, clear_w, 20.0), ty(11.5).bold(), ink, 1.0);
+        d.text(tr("清空…", "Clear…"), r(clear.x + 19.0, y, clear_w, 20.0), ty(11.5).bold(), ink, 1.0);
         hits.push((clear, Hit::Clear));
     }
     y += 28.0;

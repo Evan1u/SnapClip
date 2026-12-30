@@ -174,7 +174,7 @@ struct MenuBarContentView: View {
           Button {
             model.askToClearHistory()
           } label: {
-            Label(tr("清空", "Clear"), systemImage: "trash")
+            Label(tr("清空…", "Clear…"), systemImage: "trash")
               .labelStyle(.titleAndIcon)
           }
           .disabled(model.isEditing)
