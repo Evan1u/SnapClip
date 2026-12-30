@@ -3,7 +3,8 @@ import SwiftUI
 
 @main
 struct SnapClipApp: App {
-  @StateObject private var model = AppModel()
+  @StateObject private var model = AppModel(
+    history: HistoryStore(in: .stored(in: .standard)))
 
   init() {
     NSApplication.shared.setActivationPolicy(.accessory)

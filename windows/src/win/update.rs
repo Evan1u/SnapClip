@@ -193,7 +193,7 @@ pub struct Updater {
     pub found: Option<Release>,
     pub busy: bool,
     staged: Option<PathBuf>,
-    /// The user asked for it, so restart even if history is lost.
+    /// The user asked for it, so restart even if pins are open.
     wanted: bool,
     checked: Option<Instant>,
 }
@@ -315,7 +315,7 @@ impl App {
             self.cx.settings.auto_update && self.nothing_to_lose()
         };
         if !allowed {
-            self.cx.update.status = message!("更新已就绪，空闲且没有截图记录时安装。", "Ready. Installs when idle with no recent shots.");
+            self.cx.update.status = message!("更新已就绪，空闲且没有贴图时安装。", "Ready. Installs when idle with no pins open.");
             return self.update_later(RETRY_BUSY);
         }
         match install(&staged) {

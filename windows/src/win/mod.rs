@@ -5,6 +5,7 @@
 //! loop (menus, dialogs) is queued in `Ctx::modal` and runs unborrowed.
 
 mod camera;
+mod gallery;
 pub mod gfx;
 pub mod grab;
 mod icons;
@@ -32,6 +33,7 @@ use crate::trf;
 use crate::core::ocr::Word;
 use crate::core::record::Options;
 use crate::core::qr;
+use gallery::Gallery;
 use gfx::Gfx;
 use long::Long;
 use news::News;
@@ -78,6 +80,10 @@ enum Event {
     PinCopied { pin: isize, png: std::result::Result<Vec<u8>, String>, dib: Vec<u8> },
     PinSaved { pin: isize, result: std::result::Result<String, String> },
     Saved { result: std::result::Result<String, String>, in_editor: bool },
+    /// Thumbnails with the ids and revisions of their items.
+    Thumbs(Vec<(u64, u32, Image)>),
+    /// The history can go on in another folder.
+    HistoryCopied(std::result::Result<Copies, MoveError>),
     ItemOcr { id: u64, revision: u32, result: std::result::Result<Vec<Word>, String> },
     EditOcr { gen: u64, result: std::result::Result<Vec<Word>, String> },
     EditQr { gen: u64, codes: Vec<qr::Code> },
@@ -107,6 +113,9 @@ enum Then {
 /// Work that runs a nested message loop.
 enum Modal {
     TrayMenu,
+    ClearHistory(HWND),
+    /// Asks for the folder unless it is the default one.
+    MoveHistory { owner: HWND, default: bool },
     PinMenu(HWND),
     PickColor { owner: HWND, initial: Color },
     RecordMenu { owner: HWND, choice: Choice, at: crate::core::geom::P },
@@ -141,7 +150,13 @@ enum Cmd {
     CopyTable { html: Option<String>, text: String, done: String },
     OpenLink(String),
     Item(u64, ItemCmd),
-    ClearHistory,
+    /// From this window.
+    AskToClear(HWND),
+    MoveHistory { owner: HWND, default: bool },
+    LoadThumbs(Vec<u64>),
+    ShowLibrary,
+    CloseLibrary,
+    SetLimit(Limit),
     ShowPrefs,
     ShowNews,
     CloseNews,
@@ -180,11 +195,25 @@ struct Ctx {
     status: (String, bool),
     hotkey_error: Option<String>,
     autostart: bool,
+    /// How many screenshots are kept, and the bytes they take.
+    stored: (usize, u64),
+    place: Place,
     update: update::Updater,
     /// Bumped to invalidate results of older OCR and QR requests.
     gen: u64,
     cmds: Vec<Cmd>,
     modal: Vec<Modal>,
+}
+
+/// Where the history is, for the settings.
+#[derive(Default)]
+struct Place {
+    path: String,
+    /// Not the default folder.
+    chosen: bool,
+    lost: bool,
+    /// The pictures are being copied to another folder.
+    moving: bool,
 }
 
 struct App {
@@ -197,6 +226,13 @@ struct App {
     panel: Panel,
     prefs: Option<Prefs>,
     news: Option<News>,
+    gallery: Option<Gallery>,
+    /// Thumbnails are being read.
+    loading: bool,
+    /// The history is being copied to another folder.
+    moving: bool,
+    /// It moved while thumbnails were being read.
+    moved: bool,
     /// What is new has yet to be told.
     news_due: bool,
     /// The tray icon while a new version is waiting.
@@ -306,12 +342,14 @@ fn start() -> Result<()> {
                 status: (tr("就绪", "Ready").into(), false),
                 hotkey_error: None,
                 autostart: sys::autostart(),
+                stored: (0, 0),
+                place: Place::default(),
                 update: Default::default(),
                 gen: 0,
                 cmds: Vec::new(),
                 modal: Vec::new(),
             },
-            history: History::default(),
+            history: History::open(sys::history_folder(), settings.limit),
             session: None,
             long: None,
             recorder: None,
@@ -319,6 +357,10 @@ fn start() -> Result<()> {
             panel: Panel::default(),
             prefs: None,
             news: None,
+            gallery: None,
+            loading: false,
+            moving: false,
+            moved: false,
             news_due: crate::core::news::is_due(sys::last_version().as_deref(), first_run),
             icon_with_dot: None,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -402,6 +444,8 @@ fn run_modal() {
     while let Some(m) = with_app(|a| a.cx.modal.pop()).flatten() {
         match m {
             Modal::TrayMenu => tray_menu(),
+            Modal::ClearHistory(owner) => clear_history(owner),
+            Modal::MoveHistory { owner, default } => move_history(owner, default),
             Modal::RecordMenu { owner, choice, at } => record_menu(owner, choice, at),
             Modal::PinMenu(hwnd) => pin_menu(hwnd),
             Modal::PickColor { owner, initial } => {
@@ -427,6 +471,83 @@ fn run_modal() {
             }
         }
     }
+}
+
+/// The files are gone for good, so it asks first.
+fn clear_history(owner: HWND) {
+    let Some((count, lost)) = with_app(|a| {
+        a.history.sync();
+        (a.history.items.len(), a.history.is_lost())
+    }) else {
+        return;
+    };
+    let title = tr("清空历史截图", "Clear History");
+    if lost {
+        let text = tr("现在找不到截图的保存位置，没法清空。请接上硬盘后再试。", "The folder with the screenshots can't be found, so they can't be deleted. Connect the drive and try again.");
+        ask(owner, title, text, MB_OK);
+        return;
+    }
+    if count == 0 {
+        return;
+    }
+    let text = trf!("要删除全部 {count} 张历史截图吗？删除后无法恢复。", "Delete all screenshots in the history ({count})? This can't be undone.");
+    if ask(owner, title, &text, MB_OKCANCEL) {
+        with_app(|a| {
+            a.history.clear();
+            a.set_status(tr("历史已清空", "History cleared"), false);
+        });
+    }
+}
+
+/// A warning. Cancel is the default if there is a choice.
+fn ask(owner: HWND, title: &str, text: &str, buttons: MESSAGEBOX_STYLE) -> bool {
+    let flags = buttons | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST | if buttons == MB_OKCANCEL { MB_DEFBUTTON2 } else { MB_DEFBUTTON1 };
+    unsafe { MessageBoxW(Some(owner), &HSTRING::from(text), &HSTRING::from(title), flags) == IDOK }
+}
+
+fn move_history(owner: HWND, default: bool) {
+    let Some((now, moving)) = with_app(|a| {
+        a.history.sync();
+        (a.history.folder().cloned(), a.moving)
+    }) else {
+        return;
+    };
+    let (Some(now), false) = (now, moving) else { return };
+    let title = tr("截图仓库的保存位置", "Screenshot Library Location");
+    let own = sys::history_dir();
+    let to = if default {
+        own.clone()
+    } else {
+        sys::pick_folder(owner, title, &now.path).map(|p| if p == now.path { p } else { place_in(&p) })
+    };
+    let Some(path) = to.filter(|p| *p != now.path) else { return };
+    let chosen = own.as_ref() != Some(&path);
+    if let Some(service) = cloud_service(&path).filter(|_| chosen) {
+        let text = trf!(
+            "这个文件夹看起来会被 {service} 同步。截图没有加密，会随它上传。\n\n仍然存到这里吗？\n{}",
+            "{service} seems to sync this folder. The screenshots are not encrypted and would be uploaded.\n\nKeep them here anyway?\n{}",
+            path.display()
+        );
+        if !ask(owner, title, &text, MB_OKCANCEL) {
+            return;
+        }
+    }
+    // The drive may have come back while the user was choosing.
+    let lost = with_app(|a| {
+        a.history.sync();
+        a.history.is_lost()
+    });
+    if lost == Some(true) {
+        let text = trf!(
+            "现在找不到原来的位置，里面的截图没法一起搬走，会留在那里。\n{}\n\n仍然换到新位置吗？",
+            "The current folder can't be found, so the screenshots in it can't move along and stay there.\n{}\n\nChange the location anyway?",
+            now.path.display()
+        );
+        if !ask(owner, title, &text, MB_OKCANCEL) {
+            return;
+        }
+    }
+    with_app(|a| a.copy_history(HistoryFolder { path, chosen }));
 }
 
 fn tray_menu() {
@@ -604,6 +725,9 @@ impl App {
         if self.panel.is(hwnd) {
             return self.panel.handle(&mut self.cx, &self.history, msg, w, l);
         }
+        if let Some(g) = self.gallery.as_mut().filter(|g| g.is(hwnd)) {
+            return g.handle(&mut self.cx, &self.history, msg, w, l);
+        }
         if let Some(n) = self.news.as_mut().filter(|n| n.is(hwnd)) {
             return n.handle(&mut self.cx, msg, w, l);
         }
@@ -636,6 +760,7 @@ impl App {
                 WM_LBUTTONUP => {
                     if !self.capturing() {
                         self.cx.autostart = sys::autostart();
+                        self.history.sync();
                         self.panel.toggle(&mut self.cx, &self.history);
                     }
                 }
@@ -644,6 +769,7 @@ impl App {
             },
             WM_SHOW_PANEL => {
                 if !self.capturing() {
+                    self.history.sync();
                     self.panel.show(&mut self.cx, &self.history);
                 }
             }
@@ -800,17 +926,34 @@ impl App {
                 }
             }
             Cmd::Item(id, c) => self.item_command(id, c),
-            Cmd::ClearHistory => {
-                self.history.clear();
-                self.set_status(tr("历史已清空", "History cleared"), false);
+            Cmd::AskToClear(owner) => self.cx.modal.push(Modal::ClearHistory(owner)),
+            Cmd::MoveHistory { owner, default } => self.cx.modal.push(Modal::MoveHistory { owner, default }),
+            Cmd::LoadThumbs(ids) => self.load_thumbs(&ids),
+            Cmd::ShowLibrary => {
+                self.panel.hide();
+                self.history.sync();
+                match &self.gallery {
+                    Some(g) => g.focus(),
+                    None => self.gallery = Gallery::open(&self.cx),
+                }
+                self.refresh();
+            }
+            Cmd::CloseLibrary => self.gallery = None,
+            Cmd::SetLimit(limit) => {
+                self.cx.settings.limit = limit;
+                self.cx.settings.save();
+                self.history.limit = limit;
+                self.refresh();
             }
             Cmd::ShowPrefs => {
                 self.panel.hide();
                 self.cx.autostart = sys::autostart();
+                self.history.sync();
                 match &self.prefs {
                     Some(p) => p.focus(),
                     None => self.prefs = Prefs::open(&self.cx),
                 }
+                self.refresh();
             }
             Cmd::ShowNews => match &self.news {
                 Some(n) => n.focus(),
@@ -883,6 +1026,7 @@ impl App {
                     pause_in_games: self.cx.settings.pause_in_games,
                     lang: self.cx.settings.lang,
                     hidden: self.cx.settings.hidden,
+                    limit: self.cx.settings.limit,
                     ..Settings::default()
                 };
                 self.cx.settings.save();
@@ -1067,9 +1211,17 @@ impl App {
                 };
                 let copied = if then == Then::Copy { sys::copy_image(self.cx.main, &png, &dib) } else { Ok(()) };
                 // Keep the shot even if copying failed, so it can be retried.
+                let was_failing = self.history.has_unsaved();
                 let replaced = matches!(origin, Origin::Item(id) if self.history.replace(id, png.clone(), thumb.clone()));
-                if !replaced {
-                    let id = self.history.insert(png, thumb, stamp);
+                let added = (!replaced).then(|| self.history.insert(png, thumb, stamp));
+                if self.history.has_unsaved() && !was_failing {
+                    self.notify(if self.history.is_lost() {
+                        tr("找不到截图仓库的保存位置，这张没能存进去。接上硬盘后会补存，在那之前退出会丢失。", "The screenshot library's folder can't be found. Connect the drive to save this screenshot. Until then, it is lost if you quit.")
+                    } else {
+                        tr("截图没能存进历史文件夹，可能是磁盘满了。它还在“最近截图”里，退出后会丢失。", "The screenshot couldn't be written to the history folder. The disk may be full. It stays in Recent until you quit.")
+                    }, true);
+                }
+                if let Some(id) = added {
                     if then == Then::Edit {
                         // Something else may have started in the meantime.
                         if !self.capturing() {
@@ -1134,8 +1286,21 @@ impl App {
                         }
                     }
                 }
-                self.panel.relayout(&mut self.cx, &self.history);
+                self.refresh();
             }
+            Event::Thumbs(thumbs) => {
+                self.loading = false;
+                // Files that moved away in between look unreadable.
+                if std::mem::take(&mut self.moved) {
+                    return self.refresh();
+                }
+                for (id, revision, thumb) in thumbs {
+                    self.history.set_thumb(id, revision, thumb);
+                }
+                // Painting asks for the ones still missing.
+                self.refresh();
+            }
+            Event::HistoryCopied(copies) => self.finish_moving(copies),
             Event::EditOcr { gen, result } if gen == self.cx.gen => {
                 if let Some(s) = &mut self.session {
                     s.show_ocr(&self.cx, result);
@@ -1152,19 +1317,78 @@ impl App {
 
     // MARK: history
 
+    fn copy_history(&mut self, to: HistoryFolder) {
+        if std::mem::replace(&mut self.moving, true) {
+            return;
+        }
+        if self.history.is_lost() {
+            self.history.leave_lost();
+        }
+        let from = self.history.folder().map(|f| f.path.clone());
+        let files = self.history.saved_files();
+        self.set_status(tr("正在搬移历史截图…", "Moving the history…"), false);
+        std::thread::spawn(move || post(Event::HistoryCopied(Copies::make(from.as_deref(), to, files))));
+    }
+
+    fn finish_moving(&mut self, copies: std::result::Result<Copies, MoveError>) {
+        self.moving = false;
+        match copies.and_then(|c| self.history.move_to(c, sys::save_history_folder)) {
+            Ok(Moved { found, left }) => {
+                self.moved = self.loading;
+                // Joining another history must not delete anything.
+                let fits = Limit::at_least(self.history.items.len());
+                if found > 0 && self.history.limit != Limit(0) && (fits == Limit(0) || fits.0 > self.history.limit.0) {
+                    self.history.limit = fits;
+                    self.cx.settings.limit = fits;
+                    self.cx.settings.save();
+                }
+                if left > 0 {
+                    self.notify(&trf!("保存位置已更换，但原位置有 {left} 张没能删掉。", "The location was changed, but some files in the old folder couldn't be deleted ({left})."), true);
+                } else if found > 0 {
+                    self.set_status(&trf!("保存位置已更换，并入了那里原有的 {found} 张", "Location changed. Screenshots already there: {found}"), false);
+                } else {
+                    self.set_status(tr("截图仓库的保存位置已更换", "Library location changed"), false);
+                }
+            }
+            Err(MoveError::Same) => self.set_status(tr("截图已经在这个位置", "The screenshots are already there"), false),
+            Err(MoveError::Failed(e)) => self.notify(&trf!("没能换到新位置，截图还在原处。{e}", "Couldn't change the location. The screenshots are still in the old one. {e}"), true),
+        }
+    }
+
+    /// Reads a few of the missing thumbnails. What is visible by then asks
+    /// for the next ones, so scrolling past many pictures costs nothing.
+    fn load_thumbs(&mut self, ids: &[u64]) {
+        let missing = ids.iter().filter_map(|id| self.history.get(*id)).filter(|i| i.thumb.is_none());
+        let some: Vec<_> = missing.take(3).map(|i| (i.id, i.revision, i.picture.clone())).collect();
+        if self.loading || some.is_empty() {
+            return;
+        }
+        self.loading = true;
+        std::thread::spawn(move || {
+            let read = |(id, revision, picture): (u64, u32, Picture)| {
+                // An unreadable one stays blank instead of being tried again.
+                let thumb = picture.load().map_or(Image::new(1, 1), |img| img.preview(THUMB.0, THUMB.1));
+                (id, revision, thumb)
+            };
+            let threads: Vec<_> = some.into_iter().map(|i| std::thread::spawn(move || read(i))).collect();
+            post(Event::Thumbs(threads.into_iter().filter_map(|t| t.join().ok()).collect()));
+        });
+    }
+
     fn item_command(&mut self, id: u64, c: ItemCmd) {
         let Some(item) = self.history.get(id).cloned() else { return };
         match c {
             ItemCmd::Copy => {
-                let done = Image::from_png(&item.png)
-                    .is_ok_and(|img| sys::copy_image(self.cx.main, &item.png, &sys::to_dib(&img)).is_ok());
+                let done = item.picture.read().is_ok_and(|png| {
+                    Image::from_png(&png).is_ok_and(|img| sys::copy_image(self.cx.main, &png, &sys::to_dib(&img)).is_ok())
+                });
                 self.set_status(if done { tr("已复制截图", "Screenshot copied") } else { tr("无法写入剪贴板，请重试。", "Couldn't write to the clipboard. Try again.") }, !done);
             }
             ItemCmd::Pin => {
                 self.panel.hide();
                 let mut c = POINT::default();
                 let _ = unsafe { GetCursorPos(&mut c) };
-                match (Image::from_png(&item.png), sys::monitor_at(c)) {
+                match (item.picture.load(), sys::monitor_at(c)) {
                     (Ok(img), Some(m)) => {
                         let at = pin::centered(&img, &m);
                         self.add_pin(img, at, item.captured_at);
@@ -1174,7 +1398,9 @@ impl App {
             }
             ItemCmd::Edit => {
                 self.panel.hide_before_capture();
-                self.session = Image::from_png(&item.png)
+                self.session = item
+                    .picture
+                    .load()
                     .ok()
                     .and_then(|img| Session::edit(&mut self.cx, img, id, item.captured_at));
                 if self.session.is_none() {
@@ -1192,7 +1418,7 @@ impl App {
                 self.history.set_ocr(id, item.revision, OcrState::Working);
                 self.set_status(tr("正在识别文字…", "Recognizing text…"), false);
                 std::thread::spawn(move || {
-                    let result = Image::from_png(&item.png).and_then(|img| ocr::recognize(&img));
+                    let result = item.picture.load().and_then(|img| ocr::recognize(&img));
                     post(Event::ItemOcr { id, revision: item.revision, result });
                 });
             }
@@ -1201,7 +1427,7 @@ impl App {
                     return;
                 }
                 std::thread::spawn(move || {
-                    let result = save_to_desktop(&item.png, item.captured_at);
+                    let result = item.picture.read().and_then(|png| save_to_desktop(&png, item.captured_at));
                     post(Event::Saved { result, in_editor: false });
                 });
             }
@@ -1216,13 +1442,13 @@ impl App {
     }
 
     fn idle(&self) -> bool {
-        !self.capturing() && self.encoding == 0 && !self.saving && !self.recognizing
+        !self.capturing() && self.encoding == 0 && !self.saving && !self.recognizing && !self.moving
     }
 
-    /// Restarting clears the history and closes every window, so automatic
-    /// updates wait for a moment when nobody would notice.
+    /// Restarting closes every window, so automatic updates wait for a moment
+    /// when nobody would notice.
     fn nothing_to_lose(&self) -> bool {
-        self.idle() && self.pins.is_empty() && self.history.items.is_empty() && self.prefs.is_none() && !self.panel.is_open()
+        self.idle() && self.pins.is_empty() && !self.history.has_unsaved() && self.prefs.is_none() && self.gallery.is_none() && !self.panel.is_open()
     }
 
     // MARK: feedback
@@ -1269,6 +1495,17 @@ impl App {
     }
 
     fn refresh(&mut self) {
+        self.cx.stored = (self.history.items.len(), self.history.bytes());
+        let folder = self.history.folder();
+        self.cx.place = Place {
+            path: folder.map(|f| f.path.display().to_string()).unwrap_or_default(),
+            chosen: folder.is_some_and(|f| f.chosen),
+            lost: self.history.is_lost(),
+            moving: self.moving,
+        };
+        if let Some(g) = &self.gallery {
+            g.refresh(&self.cx);
+        }
         self.panel.relayout(&mut self.cx, &self.history);
         if let Some(p) = &self.prefs {
             p.redraw();

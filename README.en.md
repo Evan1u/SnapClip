@@ -63,9 +63,9 @@ Keep a screenshot on top of every window while you work. Drag to move it, scroll
 Select text right inside an image, or copy all of it at once. QR codes show their content first, and you decide whether to open the link. All of it runs on your device.
 </td>
 <td width="50%" valign="top">
-<img src="docs/assets/readme/en/history.webp" alt="A menu listing the three most recent screenshots">
-<h3>Last three shots</h3>
-Copy, edit, save or pin a recent screenshot again at any time. History lives only in memory and is gone when you quit.
+<img src="docs/assets/readme/en/history.webp" alt="A menu listing the most recent screenshots">
+<h3>Screenshot history</h3>
+Copy, edit, save or pin an earlier screenshot again at any time, even after you quit and reopen the app. The menu lists the latest few, and the Screenshot Library shows the rest. It keeps 20 by default, or 50, 100, 200 or all of them.
 </td>
 </tr>
 <tr>
@@ -87,16 +87,16 @@ Record any area as an MP4 or a GIF, with the computer's sound, your microphone a
 <!-- downloads:start -->
 | Platform | Download | Requirements |
 |---|---|---|
-| **macOS** | [**SnapClip-v2.4.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.4.0/SnapClip-v2.4.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.4.0/SnapClip-v2.4.0-arm64.zip) | Apple silicon, macOS 14 or later |
-| **Windows** | [**SnapClip-v2.4.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.4.0/SnapClip-v2.4.0-windows-x64.exe) | x64, Windows 10 1809 or later |
+| **macOS** | [**SnapClip-v2.5.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.5.0/SnapClip-v2.5.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.5.0/SnapClip-v2.5.0-arm64.zip) | Apple silicon, macOS 14 or later |
+| **Windows** | [**SnapClip-v2.5.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.5.0/SnapClip-v2.5.0-windows-x64.exe) | x64, Windows 10 1809 or later |
 
 <details>
 <summary>SHA-256 checksums</summary>
 
 ```text
-78f98d4673e0713f908afbee21324bd88948aba8926aea30ba0b88a13a3f28ee  SnapClip-v2.4.0-arm64.dmg
-4fa471f6e18a668d3b05b0891c85a36a7cd47b04779b4445c3b4825f6d7513d6  SnapClip-v2.4.0-arm64.zip
-9c4c3953fc726079ea1cb9898c711a8efecf71c04cf2ffe5f1a3565b4a73e981  SnapClip-v2.4.0-windows-x64.exe
+63f267678c77696a11b87576779c00c3c8a6d29d08723f8fe1555359220860b5  SnapClip-v2.5.0-arm64.dmg
+6136830263c21db0e9d63f646ed40bfd151654c39ea4fdba03905665d913a4a6  SnapClip-v2.5.0-arm64.zip
+f8fb22bf51e35791f669e20c68fc970bebf21374286c6688f7cd4637b57be28e  SnapClip-v2.5.0-windows-x64.exe
 ```
 
 </details>
@@ -113,7 +113,7 @@ Record any area as an MP4 or a GIF, with the computer's sound, your microphone a
 
 ### Automatic updates
 
-SnapClip checks for a new version at launch and every 6 hours after that, and verifies the checksum before installing. If you have recent screenshots, pins or a capture in progress, it won't interrupt you; the menu offers to update and restart instead. You can turn this off in Settings.
+SnapClip checks for a new version at launch and every 6 hours after that, and verifies the checksum before installing. If you have pins or a capture in progress, it won't interrupt you; the menu offers to update and restart instead. You can turn this off in Settings.
 
 Versions 1.5.1 and earlier have no automatic updates, so you need to install a newer version by hand once.
 
@@ -136,6 +136,8 @@ Versions 1.5.1 and earlier have no automatic updates, so you need to install a n
 
 Both capture shortcuts can be changed in Settings.
 
+Hide the features you don't use in **Settings → Features**. The toolbar gets shorter, and the keys of hidden features stop working.
+
 The interface is available in English and Simplified Chinese. It follows your system language, and you can change it in **Settings → General → Language**.
 
 <details>
@@ -153,8 +155,11 @@ The interface is available in English and Simplified Chinese. It follows your sy
 ## Privacy and permissions
 
 - **Screenshots and recordings are never uploaded.** Annotation, text recognition, QR codes and long-image stitching all happen on your device.
-- **History never touches the disk.** It holds up to three shots in memory and is cleared when you quit. A file is written only when you save or record.
+- **History stays on your computer and is not encrypted.** Screenshots are kept as PNG files in your own user folder, also after you quit, and the oldest go first once the limit is reached. Any person or program that can open files in your account can see them.
+- **Clear the history at any time.** Click **Clear…** in the menu or go to **Settings → History**. This deletes all history files for good. Pictures you saved to the desktop are not affected.
 - **No account, no analytics.** SnapClip itself connects only to GitHub, to check for and download updates, and you can turn that off.
+
+History folder: `~/Library/Application Support/com.local.SnapClip/History` on macOS, `%LOCALAPPDATA%\SnapClip\History` on Windows.
 
 The macOS app needs the first two system permissions. It asks for the others only if you turn them on for a recording:
 

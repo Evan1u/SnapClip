@@ -209,6 +209,53 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(EditorFeature.stored(in: defaults), [])
   }
 
+  func testTheHistoryLimitIsStored() throws {
+    let suiteName = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let model = makeModel(clipboard: StubClipboardService(), defaults: defaults)
+    XCTAssertEqual(model.historyLimit, .twenty)
+
+    model.setHistoryLimit(.unlimited)
+    XCTAssertEqual(model.history.limit, .unlimited)
+
+    let restarted = makeModel(clipboard: StubClipboardService(), defaults: defaults)
+    XCTAssertEqual(restarted.historyLimit, .unlimited)
+    XCTAssertEqual(restarted.history.limit, .unlimited)
+  }
+
+  func testTheHistoryFolderIsStored() async throws {
+    let suiteName = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName)
+    defer {
+      defaults.removePersistentDomain(forName: suiteName)
+      try? FileManager.default.removeItem(at: root)
+    }
+    XCTAssertEqual(HistoryFolder.stored(in: defaults), HistoryFolder.standard)
+    // An earlier history that is larger than the limit.
+    let earlier = HistoryStore(folder: root.appendingPathComponent("new"), limit: .fifty)
+    for _ in 0..<30 { earlier.insert(pngData: Data([1])) }
+    let store = HistoryStore(folder: root.appendingPathComponent("old"))
+    store.insert(pngData: Data([2]))
+    let model = AppModel(history: store, userDefaults: defaults, showWhatsNew: nil)
+
+    let folder = HistoryFolder(url: root.appendingPathComponent("new", isDirectory: true), isChosen: true)
+    await model.moveHistory(to: folder)
+    XCTAssertFalse(model.statusIsError || model.isMovingHistory)
+    XCTAssertEqual(HistoryFolder.stored(in: defaults)?.url.path, folder.url.path)
+    XCTAssertEqual(store.items.count, 31)
+    XCTAssertEqual(model.historyLimit, .fifty, "joining must not delete anything")
+
+    // A place that can't be used.
+    let blocked = root.appendingPathComponent("file")
+    try Data([0]).write(to: blocked)
+    await model.moveHistory(to: HistoryFolder(url: blocked, isChosen: true))
+    XCTAssertTrue(model.statusIsError)
+    XCTAssertEqual(store.folder, folder)
+    XCTAssertEqual(HistoryFolder.stored(in: defaults)?.url.path, folder.url.path)
+  }
+
   func testSuccessfulCaptureOpensInPlaceEditingWithoutWriting() async {
     let clipboard = StubClipboardService()
     let model = makeModel(clipboard: clipboard)

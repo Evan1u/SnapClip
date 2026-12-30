@@ -122,7 +122,49 @@ final class EditorFeatureTests: XCTestCase {
     }
   }
 
-  private func render(_ view: some View, name: String) throws {
+  func testDrawsTheHistory() throws {
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("SnapClipHistory-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = HistoryStore(folder: folder)
+    let desktop = "/System/Library/CoreServices/DefaultDesktop.heic"
+    let source = NSImage(contentsOfFile: desktop) ?? NSImage(systemSymbolName: "photo", accessibilityDescription: nil)!
+    let cgImage = try XCTUnwrap(source.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    for index in 0..<8 {
+      let part = CGRect(
+        x: cgImage.width / 16 * index, y: 0, width: cgImage.width / 2, height: cgImage.height / 2)
+      store.insert(pngData: try CaptureImage(cgImage: try XCTUnwrap(cgImage.cropping(to: part)), pointScale: 1).pngData())
+    }
+    let suiteName = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let model = AppModel(
+      // As after a restart: nothing is in memory.
+      history: HistoryStore(folder: folder), userDefaults: defaults, showWhatsNew: nil)
+    for language in [AppLanguage.chinese, .english] {
+      AppLanguage.current = language
+      try render(
+        LibraryView(model: model) { _ in }.frame(width: 780, height: 620),
+        name: "library-\(language)", after: 1.5)
+      try render(MenuBarContentView(model: model), name: "menu-\(language)", after: 1)
+      try render(
+        HistorySettings(model: model).padding(28).frame(width: 543)
+          .background(SnapClipDesign.background(for: .light)),
+        name: "settings-history-\(language)")
+      let lost = AppModel(
+        history: HistoryStore(
+          in: HistoryFolder(
+            url: URL(fileURLWithPath: "/Volumes/Backup/Pictures/SnapClip"), isChosen: true)),
+        userDefaults: defaults, showWhatsNew: nil)
+      try render(MenuBarContentView(model: lost), name: "menu-lost-\(language)")
+      try render(
+        HistorySettings(model: lost).padding(28).frame(width: 543)
+          .background(SnapClipDesign.background(for: .light)),
+        name: "settings-lost-\(language)")
+    }
+  }
+
+  private func render(_ view: some View, name: String, after delay: TimeInterval = 0.1) throws {
     let host = NSHostingView(rootView: view)
     host.frame = CGRect(origin: .zero, size: host.fittingSize)
     let window = NSWindow(
@@ -132,7 +174,7 @@ final class EditorFeatureTests: XCTestCase {
     window.contentView = host
     defer { window.close() }
     host.layoutSubtreeIfNeeded()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    RunLoop.main.run(until: Date().addingTimeInterval(delay))
     let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: bitmap)
     guard let directory = ProcessInfo.processInfo.environment["SNAPCLIP_SHOT_DIR"] else { return }

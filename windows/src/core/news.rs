@@ -4,21 +4,28 @@ use super::lang::Text;
 use super::update::parse_version;
 
 /// The version these notes are about. Later ones without notes stay quiet.
-pub const VERSION: &str = "2.4.0";
+pub const VERSION: &str = "2.5.0";
 
-pub const NOTES: [(Text, Text); 2] = [
+pub const NOTES: [(Text, Text); 3] = [
     (
-        Text("序号标注", "Numbered Steps"),
+        Text("历史截图会保留", "Screenshots Are Kept"),
         Text(
-            "点工具栏的 ① 或按 N，单击依次放上 1、2、3。按住拖动会带出箭头，双击可以改数字，删掉一个后面的自动补上。",
-            "Click ① in the toolbar or press N, then click to place 1, 2, 3. Drag to add an arrow, double-click to change a number, and delete one to renumber the rest.",
+            "以前只在内存里放三张，现在存成本机的图片文件，退出和更新后还在。默认保留 20 张，可以改成 50、100、200 张或不限。更多的在“截图仓库”里，点“查看全部”打开。",
+            "Your history used to be three pictures in memory. Now it is saved as files on this PC and survives quitting and updates. It keeps 20 by default, or 50, 100, 200 or all of them. Click View All to open the library.",
         ),
     ),
     (
-        Text("复制表格", "Copy Tables"),
+        Text("这些文件没有加密", "The Files Are Not Encrypted"),
         Text(
-            "截图里有表格时，点工具栏的“文字识别”，会列出行和列，可以复制到 Excel，或复制成 Markdown。容易认错的格子标成橙色。",
-            "When a picture shows a table, Text Recognition in the toolbar lists its rows and columns. Copy it for Excel or as Markdown. Cells that are easily misread are marked orange.",
+            "历史截图不上传，也不加密。在“设置 → 历史截图”里可以看占用的空间，随时清空。",
+            "The history is never uploaded, and it is not encrypted. See its size and clear it at any time in Settings → History.",
+        ),
+    ),
+    (
+        Text("选择显示哪些功能", "Choose What You See"),
+        Text(
+            "在“设置 → 功能”里关掉用不到的功能，工具栏和屏幕上方的工具条会跟着变短，对应的快捷键也停用。",
+            "Turn off what you don't use in Settings → Features. The toolbar and the bar at the top get shorter, and the keys of hidden features stop working.",
         ),
     ),
 ];
@@ -40,7 +47,7 @@ mod tests {
     fn told_once_after_an_update() {
         assert!(is_due(None, false), "2.2.0 and older stored nothing");
         assert!(!is_due(None, true));
-        assert!(is_due(Some("2.3.0"), false));
+        assert!(is_due(Some("2.4.0"), false));
         assert!(!is_due(Some(VERSION), false));
         assert!(!is_due(Some("2.10.0"), false));
         assert!(parse_version(VERSION) <= parse_version(env!("CARGO_PKG_VERSION")));
