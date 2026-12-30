@@ -95,6 +95,38 @@ final class TranslationTests: XCTestCase {
     XCTAssertEqual(TextPassages.layout(result), "Name\tStatus\nExport\tDone")
   }
 
+  func testKeepsCellsNextToWrappedTextInTheirRow() {
+    let result = passages([
+      ("1", 100, 115, 10), ("Exported files can't be opened in", 200, 100, 330),
+      ("an older version", 200, 130, 160), ("Open", 700, 115, 50),
+      ("2", 100, 190, 10), ("Blank page", 200, 190, 100), ("Done", 700, 190, 50),
+    ])
+    XCTAssertEqual(
+      TextPassages.layout(result),
+      "1\tExported files can't be opened in an older version\tOpen\n2\tBlank page\tDone")
+  }
+
+  func testReadsEnglishLetters() async throws {
+    let lines = [
+      "Photos and Videos", "If you forget your recovery password, nobody",
+      "can restore your files.",
+    ]
+    let image = NSImage(size: CGSize(width: 460, height: 130), flipped: true) { rect in
+      NSColor.white.setFill()
+      rect.fill()
+      for (index, line) in lines.enumerated() {
+        (line as NSString).draw(
+          at: CGPoint(x: 20, y: 15 + 32 * index),
+          withAttributes: [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.black])
+      }
+      return true
+    }
+    let bitmap = try XCTUnwrap(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    let text = try await VisionOCRService().recognizeText(in: png)
+    XCTAssertEqual(text, lines.joined(separator: "\n"))
+  }
+
   func testReadsParagraphsFromPictures() async throws {
     func read(_ name: String) async throws -> [String] {
       let data = try Data(contentsOf: Self.folder.appendingPathComponent(name + ".png"))

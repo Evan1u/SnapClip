@@ -189,25 +189,34 @@ struct VisionOCRService: OCRServing, TextPassageReading {
 
   private func recognizeLines(in pngData: Data) async throws -> [OCRLine] {
     try await Task.detached(priority: .userInitiated) {
-      let request = VNRecognizeTextRequest()
-      request.recognitionLevel = .accurate
-      request.usesLanguageCorrection = true
-      request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-
-      let handler = VNImageRequestHandler(data: pngData, options: [:])
-      try handler.perform([request])
-
-      return (request.results ?? []).compactMap { observation -> OCRLine? in
-        guard let candidate = observation.topCandidates(1).first else {
-          return nil
-        }
-        let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
-          return nil
-        }
-        return OCRLine(text: text, boundingBox: observation.boundingBox)
-      }
+      let lines = try Self.lines(in: pngData, languages: ["zh-Hans", "zh-Hant", "en-US"])
+      // With Chinese first, Vision misreads letters: "and" becomes "ana".
+      guard !lines.contains(where: { $0.text.unicodeScalars.contains(where: TextPassages.isHan) })
+      else { return lines }
+      let english = try Self.lines(in: pngData, languages: ["en-US"])
+      return english.isEmpty ? lines : english
     }.value
+  }
+
+  private static func lines(in pngData: Data, languages: [String]) throws -> [OCRLine] {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = true
+    request.recognitionLanguages = languages
+
+    let handler = VNImageRequestHandler(data: pngData, options: [:])
+    try handler.perform([request])
+
+    return (request.results ?? []).compactMap { observation -> OCRLine? in
+      guard let candidate = observation.topCandidates(1).first else {
+        return nil
+      }
+      let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !text.isEmpty else {
+        return nil
+      }
+      return OCRLine(text: text, boundingBox: observation.boundingBox)
+    }
   }
 
   static func joinLines(_ lines: [OCRLine]) throws -> String {

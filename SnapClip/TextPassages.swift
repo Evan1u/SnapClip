@@ -65,8 +65,13 @@ enum TextPassages {
     var rows: [[[Line]]] = []
     for paragraph in paragraphs {
       let rect = paragraph[0].rect
-      if let first = rows.last?.first?.first?.rect,
-        abs(first.midY - rect.midY) <= max(first.height, rect.height) * 0.55
+      // In a table, a short cell may sit at the first line or in the middle of
+      // a longer one.
+      if let first = rows.last?.first, let top = first.first?.rect,
+        let bottom = first.last?.rect,
+        [top.midY, (top.minY + bottom.maxY) / 2].contains(where: {
+          abs($0 - rect.midY) <= max(top.height, rect.height) * 0.55
+        })
       {
         rows[rows.count - 1].append(paragraph)
       } else {
