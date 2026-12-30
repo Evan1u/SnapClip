@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 import ServiceManagement
 @preconcurrency import Vision
 
@@ -163,8 +164,30 @@ protocol OCRServing: Sendable {
   func recognizeText(in pngData: Data) async throws -> String
 }
 
-struct VisionOCRService: OCRServing {
+protocol TextPassageReading: Sendable {
+  func readPassages(in pngData: Data) async throws -> [TextPassage]
+}
+
+struct VisionOCRService: OCRServing, TextPassageReading {
   func recognizeText(in pngData: Data) async throws -> String {
+    try Self.joinLines(try await recognizeLines(in: pngData))
+  }
+
+  func readPassages(in pngData: Data) async throws -> [TextPassage] {
+    guard
+      let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+      let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else {
+      throw OCRError.invalidImage
+    }
+    let passages = TextPassages.make(
+      from: try await recognizeLines(in: pngData),
+      imageSize: CGSize(width: image.width, height: image.height))
+    guard !passages.isEmpty else { throw OCRError.noText }
+    return passages
+  }
+
+  private func recognizeLines(in pngData: Data) async throws -> [OCRLine] {
     try await Task.detached(priority: .userInitiated) {
       let request = VNRecognizeTextRequest()
       request.recognitionLevel = .accurate
@@ -174,7 +197,7 @@ struct VisionOCRService: OCRServing {
       let handler = VNImageRequestHandler(data: pngData, options: [:])
       try handler.perform([request])
 
-      let lines = (request.results ?? []).compactMap { observation -> OCRLine? in
+      return (request.results ?? []).compactMap { observation -> OCRLine? in
         guard let candidate = observation.topCandidates(1).first else {
           return nil
         }
@@ -184,8 +207,6 @@ struct VisionOCRService: OCRServing {
         }
         return OCRLine(text: text, boundingBox: observation.boundingBox)
       }
-
-      return try Self.joinLines(lines)
     }.value
   }
 

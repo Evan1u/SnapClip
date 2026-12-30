@@ -60,6 +60,7 @@ final class EditorSessionCore {
   private let desktopExporter: any DesktopExportServing
   private let qrCodeService: any QRCodeRecognizing
   private let tableService: any TableRecognizing
+  private let passageReader: any TextPassageReading
   private let clipboardService: any ClipboardServing
   private let externalURLOpener: any ExternalURLOpening
   private let styleStore: EditorToolStyleStore
@@ -81,6 +82,9 @@ final class EditorSessionCore {
   private var tableTask: Task<Void, Never>?
   /// The state of the picture that the table was read from.
   private var tableRevision: UInt64 = 0
+  private var translationTask: Task<Void, Never>?
+  /// The state of the picture that was translated.
+  private var translationRevision: UInt64 = 0
 
   let canvas: EditorCanvasView
   let toolbarModel = EditorToolbarViewModel(
@@ -113,6 +117,7 @@ final class EditorSessionCore {
     desktopExporter: any DesktopExportServing = DesktopExportService(),
     qrCodeService: any QRCodeRecognizing = VisionQRCodeService(),
     tableService: any TableRecognizing = VisionTableService(),
+    passageReader: any TextPassageReading = VisionOCRService(),
     clipboardService: any ClipboardServing = SystemClipboardService(),
     externalURLOpener: any ExternalURLOpening = SystemExternalURLOpener()
   ) {
@@ -122,6 +127,7 @@ final class EditorSessionCore {
     self.desktopExporter = desktopExporter
     self.qrCodeService = qrCodeService
     self.tableService = tableService
+    self.passageReader = passageReader
     self.clipboardService = clipboardService
     self.externalURLOpener = externalURLOpener
     canvas.onStateChanged = { [weak self] in
@@ -242,6 +248,7 @@ final class EditorSessionCore {
 
   func discard() {
     invalidateTable()
+    invalidateTranslation()
     invalidateQRCodeRequest()
     renderTask?.cancel()
     renderTask = nil
@@ -257,6 +264,7 @@ final class EditorSessionCore {
     colorPanelCoordinator.closeIfNeeded()
     invalidateQRCodeRequest()
     invalidateTable()
+    invalidateTranslation()
     renderTask?.cancel()
     renderTask = nil
     ocrTask?.cancel()
@@ -358,6 +366,9 @@ final class EditorSessionCore {
     if state.activeTool != .ocr || state.contentRevision != tableRevision {
       invalidateTable()
     }
+    if state.activeTool != .ocr || state.contentRevision != translationRevision {
+      invalidateTranslation()
+    }
     if state.activeTool != .ocr {
       recognitionPanel.close()
     }
@@ -458,6 +469,16 @@ final class EditorSessionCore {
       )
     case .copyAllOCRText:
       copyAllOCRText()
+    case .translate(let direction):
+      translate(to: direction)
+    case .finishTranslation(let id, let texts):
+      guard case .working(let job) = toolbarModel.translation, job.id == id else { return }
+      toolbarModel.translation = .done(job, job.filled(with: texts))
+    case .failTranslation(let id, let message):
+      guard case .working(let job) = toolbarModel.translation, job.id == id else { return }
+      toolbarModel.translation = .failed(message, job)
+    case .copyTranslation:
+      copyTranslation()
     case .copyTable:
       copyTable()
     case .copyTableAsMarkdown:
@@ -531,6 +552,7 @@ final class EditorSessionCore {
   private func showRecognitionPanel() {
     guard session != nil, let window = canvas.window else { return }
     let changes = toolbarModel.$tableSearch.map { _ in () }
+      .merge(with: toolbarModel.$translation.map { _ in () })
       .merge(with: toolbarModel.$model.map(\.isOCRWorking).removeDuplicates().map { _ in () })
     recognitionPanel.show(
       RecognitionPanelView(
@@ -626,6 +648,78 @@ final class EditorSessionCore {
           "OCR 合成失败：\(error.localizedDescription)",
           "Couldn't prepare the image for text recognition: \(error.localizedDescription)"), isError: true)
       }
+    }
+  }
+
+  // MARK: Translation
+
+  private func translate(to direction: TranslationDirection?) {
+    guard let session, !toolbarModel.translation.isBusy else { return }
+    guard #available(macOS 15, *) else {
+      toolbarModel.translation = .failed(
+        tr("翻译需要 macOS 15 或更高版本。", "Translation needs macOS 15 or later."), nil)
+      translationRevision = canvas.snapshotInteractionState().contentRevision
+      return
+    }
+    canvas.commitPendingInlineText()
+    canvas.applyCropIfNeeded()
+    let state = canvas.snapshotInteractionState()
+    // The text was read before, only the direction changes.
+    if let job = toolbarModel.translation.job, state.contentRevision == translationRevision {
+      startTranslation(of: job.passages, to: direction ?? job.direction)
+      return
+    }
+    invalidateTranslation()
+    translationRevision = state.contentRevision
+    toolbarModel.translation = .reading
+    translationTask = Task { [weak self, renderer, passageReader] in
+      let result: Result<[TextPassage], any Error>
+      do {
+        let picture = try await renderer.render(
+          sourcePNG: session.png.value,
+          cropRect: state.crop.appliedCropRect,
+          annotations: state.annotations
+        )
+        result = .success(try await passageReader.readPassages(in: picture))
+      } catch {
+        result = .failure(error)
+      }
+      // Leaving the tool or changing the picture cancels this task.
+      guard let self, !Task.isCancelled else { return }
+      self.translationTask = nil
+      switch result {
+      case .success(let passages):
+        self.startTranslation(of: passages, to: direction ?? .automatic(for: passages))
+      case .failure(let error):
+        self.toolbarModel.translation = .failed(error.localizedDescription, nil)
+      }
+    }
+  }
+
+  private func startTranslation(of passages: [TextPassage], to direction: TranslationDirection) {
+    let job = TranslationJob(passages: passages, direction: direction)
+    toolbarModel.translation =
+      job.pending.isEmpty
+      ? .failed(tr("没有需要翻译的文字。", "There is no text to translate."), job)
+      : .working(job)
+  }
+
+  private func invalidateTranslation() {
+    translationTask?.cancel()
+    translationTask = nil
+    if toolbarModel.translation != .none {
+      toolbarModel.translation = .none
+    }
+  }
+
+  private func copyTranslation() {
+    guard case .done(_, let passages) = toolbarModel.translation else { return }
+    if clipboardService.copyText(TextPassages.layout(passages)) {
+      showStatus(tr("已复制译文", "Translation copied"), isError: false)
+    } else {
+      showStatus(tr(
+        "无法把译文写入剪贴板。",
+        "Couldn't copy the translation to the clipboard."), isError: true)
     }
   }
 
@@ -988,6 +1082,7 @@ final class EditorSessionCore {
     }
     invalidateQRCodeRequest()
     invalidateTable()
+    invalidateTranslation()
     let pixelSize = CGSize(width: image.cgImage.width, height: image.cgImage.height)
     session = EditorActiveSession(
       id: current.id,

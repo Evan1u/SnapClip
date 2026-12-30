@@ -1,0 +1,203 @@
+import AppKit
+import SwiftUI
+import XCTest
+
+@testable import SnapClip
+
+private struct StubPassageReader: TextPassageReading {
+  let passages: [TextPassage]
+
+  func readPassages(in pngData: Data) async throws -> [TextPassage] { passages }
+}
+
+private struct PlainRenderer: ScreenshotRendering {
+  func render(
+    sourcePNG: Data, cropRect: CGRect, annotations: [EditorAnnotation]
+  ) async throws -> Data { sourcePNG }
+}
+
+@MainActor
+private final class TextClipboardSpy: ClipboardServing {
+  private(set) var text: String?
+
+  func copyImage(pngData: Data) -> Bool { true }
+
+  func copyText(_ text: String) -> Bool {
+    self.text = text
+    return true
+  }
+
+  func copyTable(html: String, text: String) -> Bool { true }
+}
+
+@MainActor
+final class TranslationTests: XCTestCase {
+  private static let folder = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("fixtures/tables")
+
+  override func setUp() {
+    AppLanguage.current = .chinese
+  }
+
+  /// Lines as (text, x, y, width), 20 pixels high in a picture of 1000 × 1000.
+  private func passages(_ lines: [(String, CGFloat, CGFloat, CGFloat)]) -> [TextPassage] {
+    TextPassages.make(
+      from: lines.map { text, x, y, width in
+        OCRLine(
+          text: text,
+          boundingBox: CGRect(
+            x: x / 1000, y: 1 - (y + 20) / 1000, width: width / 1000, height: 0.02))
+      },
+      imageSize: CGSize(width: 1000, height: 1000))
+  }
+
+  func testJoinsWrappedLinesIntoParagraphs() {
+    let result = passages([
+      ("The quick brown fox jumps over the", 100, 100, 340),
+      ("lazy dog and keeps running until", 100, 130, 320),
+      ("night.", 100, 160, 60),
+      ("A new paragraph starts after a gap.", 100, 220, 350),
+    ])
+    XCTAssertEqual(
+      result.map(\.text),
+      [
+        "The quick brown fox jumps over the lazy dog and keeps running until night.",
+        "A new paragraph starts after a gap.",
+      ])
+    XCTAssertEqual(result.map(\.row), [0, 1])
+  }
+
+  func testKeepsListsAndShortLinesApart() {
+    let list = passages([
+      ("1. Open the settings window and choose", 100, 100, 380),
+      ("the language that you want", 124, 130, 260),
+      ("2. Restart the application right away", 100, 160, 370),
+      ("• Save", 100, 190, 60),
+    ])
+    XCTAssertEqual(
+      list.map(\.text),
+      [
+        "1. Open the settings window and choose the language that you want",
+        "2. Restart the application right away", "• Save",
+      ])
+    let menu = passages([
+      ("Copy", 100, 100, 50), ("Paste", 100, 128, 55), ("Select All", 100, 156, 90),
+    ])
+    XCTAssertEqual(menu.map(\.text), ["Copy", "Paste", "Select All"])
+  }
+
+  func testKeepsColumnsApartAndInRows() {
+    let result = passages([
+      ("Name", 100, 100, 50), ("Status", 500, 102, 60),
+      ("Export", 100, 160, 60), ("Done", 500, 160, 50),
+    ])
+    XCTAssertEqual(TextPassages.layout(result), "Name\tStatus\nExport\tDone")
+  }
+
+  func testReadsParagraphsFromPictures() async throws {
+    func read(_ name: String) async throws -> [String] {
+      let data = try Data(contentsOf: Self.folder.appendingPathComponent(name + ".png"))
+      return try await VisionOCRService().readPassages(in: data).map(\.text)
+    }
+    let paragraphs = try await read("paragraph")
+    XCTAssertEqual(paragraphs.count, 2, "\(paragraphs)")
+    XCTAssertTrue(paragraphs[0].contains("整理工作"), paragraphs[0])
+    let table = try await read("wrapped")
+    XCTAssertTrue(table.contains { $0.contains("打不开") }, "\(table)")
+    XCTAssertTrue(table.contains("登录页偶尔空白"), "\(table)")
+    let chat = try await read("chat")
+    XCTAssertEqual(chat.count, 6, "\(chat)")
+  }
+
+  func testPicksTheDirection() {
+    func direction(_ texts: String...) -> TranslationDirection {
+      .automatic(for: texts.map { TextPassage(text: $0, row: 0) })
+    }
+    XCTAssertEqual(direction("今天上午我们讨论了 SnapClip 的计划"), .toEnglish)
+    XCTAssertEqual(direction("The settings of 微信 are here"), .toChinese)
+    XCTAssertTrue(TranslationDirection.toChinese.needsTranslation("Save changes"))
+    XCTAssertFalse(TranslationDirection.toChinese.needsTranslation("A3-128 28.54%"))
+    XCTAssertFalse(TranslationDirection.toChinese.needsTranslation("打开 Settings"))
+    XCTAssertFalse(TranslationDirection.toEnglish.needsTranslation("Settings"))
+  }
+
+  func testTraditionalChineseHasItsOwnLanguage() {
+    func source(_ text: String) -> Locale.Language {
+      TranslationJob(passages: [TextPassage(text: text, row: 0)], direction: .toEnglish)
+        .languages.source
+    }
+    XCTAssertEqual(source("這個檔案無法開啟，請聯絡管理員"), .init(identifier: "zh-Hant"))
+    XCTAssertEqual(source("这个文件无法打开，请联系管理员"), .init(identifier: "zh-Hans"))
+  }
+
+  func testTranslatesCopiesAndForgets() async throws {
+    let clipboard = TextClipboardSpy()
+    let core = EditorSessionCore(
+      canvas: EditorCanvasView(
+        frame: CGRect(x: 0, y: 0, width: 400, height: 300),
+        sourcePixelSize: CGSize(width: 464, height: 318),
+        styleStore: EditorToolStyleStore()
+      ),
+      renderer: PlainRenderer(),
+      passageReader: StubPassageReader(passages: [
+        TextPassage(text: "Total amount", row: 0), TextPassage(text: "28.54", row: 0),
+        TextPassage(text: "Save changes", row: 1),
+      ]),
+      clipboardService: clipboard
+    )
+    let data = try Data(contentsOf: Self.folder.appendingPathComponent("list.png"))
+    try core.begin(
+      pngData: data, pixelSize: CGSize(width: 464, height: 318), capturedAt: Date(),
+      target: .newCapture(capturedAt: Date()), sourceRevision: 0, pointsToImageScale: 2)
+    core.handleToolSelection(.ocr)
+    core.handleStyleAction(.translate(nil))
+    guard #available(macOS 15, *) else {
+      guard case .failed = core.toolbarModel.translation else { return XCTFail("needs macOS 15") }
+      return
+    }
+    for _ in 0..<200 where core.toolbarModel.translation.job == nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    guard case .working(let job) = core.toolbarModel.translation else {
+      return XCTFail("\(core.toolbarModel.translation)")
+    }
+    XCTAssertEqual(job.direction, .toChinese)
+    XCTAssertEqual(job.pending, [0, 2])
+
+    // An answer to an older request is ignored.
+    core.handleStyleAction(.finishTranslation(UUID(), ["旧", "旧"]))
+    XCTAssertEqual(core.toolbarModel.translation, .working(job))
+    core.handleStyleAction(.finishTranslation(job.id, ["总金额", "保存更改"]))
+    core.handleStyleAction(.copyTranslation)
+    XCTAssertEqual(clipboard.text, "总金额\t28.54\n保存更改")
+
+    core.handleStyleAction(.translate(.toEnglish))
+    guard case .failed(_, let reversed?) = core.toolbarModel.translation else {
+      return XCTFail("English needs no translation to English")
+    }
+    XCTAssertEqual(reversed.direction, .toEnglish)
+
+    core.handleToolSelection(.rectangle)
+    XCTAssertEqual(core.toolbarModel.translation, .none)
+    core.shutdown()
+  }
+
+  func testPanelShowsTheTranslation() throws {
+    let passages = (0..<30).map { TextPassage(text: "Line \($0) of the text", row: $0) }
+    let job = TranslationJob(passages: passages, direction: .toChinese)
+    let model = EditorToolbarViewModel(
+      model: EditorToolbarModel(
+        tool: .ocr, canUndo: false, isFrozen: false, isSaving: false, hasCropDraft: false))
+    func size(_ count: Int) -> CGSize {
+      model.translation = .done(job, Array(passages.prefix(count)))
+      return NSHostingView(
+        rootView: RecognitionPanelView(viewModel: model, onAction: { _ in }, onClose: {})
+      ).fittingSize
+    }
+    XCTAssertEqual(size(2).width, 400)
+    XCTAssertGreaterThan(size(5).height, size(2).height)
+    // A long text scrolls.
+    XCTAssertEqual(size(30).height, size(20).height)
+  }
+}

@@ -126,6 +126,7 @@ struct RecognitionPanelView: View {
         model: viewModel.model,
         tool: .ocr,
         tableSearch: viewModel.tableSearch,
+        translation: viewModel.translation,
         onAction: onAction,
         onDismiss: {},
         onPalette: {}

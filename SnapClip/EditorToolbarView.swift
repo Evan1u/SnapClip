@@ -43,6 +43,11 @@ enum EditorStyleMenuAction: Equatable {
   case textRotation(Double)
   case textColor(RGBAColor)
   case copyAllOCRText
+  /// Without a direction, the text decides.
+  case translate(TranslationDirection?)
+  case finishTranslation(UUID, [String])
+  case failTranslation(UUID, String)
+  case copyTranslation
   case copyTable
   case copyTableAsMarkdown
   case previewStrokeColor(RGBAColor)
@@ -55,6 +60,7 @@ final class EditorToolbarViewModel: ObservableObject {
   @Published var model: EditorToolbarModel
   @Published var styleMenuPresentedTool: EditorTool?
   @Published var tableSearch: TableSearchState = .none
+  @Published var translation: TranslationState = .none
 
   init(model: EditorToolbarModel) {
     self.model = model
@@ -157,6 +163,7 @@ struct EditorToolbarView: View {
         model: viewModel.model,
         tool: tool,
         tableSearch: viewModel.tableSearch,
+        translation: viewModel.translation,
         onAction: onStyleAction,
         onDismiss: {
           viewModel.styleMenuPresentedTool = nil
@@ -306,6 +313,7 @@ struct EditorToolStylePanel: View {
   let model: EditorToolbarModel
   let tool: EditorTool
   var tableSearch: TableSearchState = .none
+  var translation: TranslationState = .none
   let onAction: (EditorStyleMenuAction) -> Void
   let onDismiss: () -> Void
   let onPalette: () -> Void
@@ -345,6 +353,7 @@ struct EditorToolStylePanel: View {
 
   private var panelWidth: CGFloat {
     if tool == .ocr, case .found = tableSearch { return 500 }
+    if tool == .ocr, translation != .none { return 400 }
     return 320
   }
 
@@ -515,16 +524,29 @@ struct EditorToolStylePanel: View {
 
   private var ocrMenu: some View {
     VStack(spacing: 10) {
-      Button {
-        onAction(.copyAllOCRText)
-      } label: {
-        Label(tr("复制全部文字", "Copy All Text"), systemImage: "doc.on.doc")
-          .frame(maxWidth: .infinity)
+      HStack {
+        Button {
+          onAction(.copyAllOCRText)
+        } label: {
+          Label(tr("复制全部文字", "Copy All Text"), systemImage: "doc.on.doc")
+            .frame(maxWidth: .infinity)
+        }
+        .disabled(model.isOCRWorking)
+        Button {
+          onAction(.translate(nil))
+        } label: {
+          Label(tr("翻译", "Translate"), systemImage: "globe")
+            .frame(maxWidth: .infinity)
+        }
+        .disabled(translation.isBusy)
       }
-      .disabled(model.isOCRWorking)
       if model.isOCRWorking {
         ProgressView()
           .controlSize(.small)
+      }
+      if translation != .none {
+        Divider()
+        TranslationSection(state: translation, width: panelWidth - 24, onAction: onAction)
       }
       switch tableSearch {
       case .none:
