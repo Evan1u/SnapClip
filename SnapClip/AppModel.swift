@@ -104,8 +104,8 @@ final class AppModel: ObservableObject {
     self.hotKeyServiceFactory = hotKeyServiceFactory
     self.showWhatsNew = showWhatsNew
     hiddenFeatures = EditorFeature.stored(in: userDefaults)
-    historyLimit = HistoryLimit.stored(in: userDefaults)
-    history.limit = historyLimit
+    history.limit = HistoryLimit.stored(in: userDefaults)
+    historyLimit = history.limit
     isNewComputer = userDefaults.object(forKey: PreferenceKey.shortcutDefaultsVersion) == nil
 
     let storedInteractive = Self.loadShortcut(
