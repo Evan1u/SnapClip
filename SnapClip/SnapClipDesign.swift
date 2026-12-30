@@ -154,14 +154,19 @@ struct SnapClipSectionLabel: View {
   let systemImage: String
 
   var body: some View {
-    Label(title.uppercased(), systemImage: systemImage)
-      .font(SnapClipDesign.metadata)
-      .tracking(0.7)
-      .foregroundStyle(
-        colorScheme == .dark
-          ? SnapClipDesign.textSecondary(for: colorScheme)
-          : SnapClipDesign.graphite
-      )
+    // The symbols differ in width. A fixed column keeps the titles aligned.
+    Label {
+      Text(title.uppercased())
+    } icon: {
+      Image(systemName: systemImage).frame(width: 16)
+    }
+    .font(SnapClipDesign.metadata)
+    .tracking(0.7)
+    .foregroundStyle(
+      colorScheme == .dark
+        ? SnapClipDesign.textSecondary(for: colorScheme)
+        : SnapClipDesign.graphite
+    )
   }
 }
 
