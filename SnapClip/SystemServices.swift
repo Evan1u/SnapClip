@@ -219,6 +219,38 @@ struct VisionOCRService: OCRServing, TextPassageReading {
     }
   }
 
+  /// The very first recognition by a new version takes the system about half a
+  /// minute, so it happens in the background instead of on the first use.
+  @MainActor
+  static func prepareOnce(userDefaults: UserDefaults = .standard) {
+    let info = Bundle.main.infoDictionary
+    let version = [
+      info?["CFBundleShortVersionString"] as? String, info?["CFBundleVersion"] as? String,
+      ProcessInfo.processInfo.operatingSystemVersionString,
+    ].compactMap { $0 }.joined(separator: " ")
+    let key = "preparedTextRecognition"
+    guard NSClassFromString("XCTestCase") == nil, userDefaults.string(forKey: key) != version
+    else { return }
+
+    // Without Chinese, the picture is read with both settings.
+    let image = NSImage(size: CGSize(width: 240, height: 60), flipped: true) { rect in
+      NSColor.white.setFill()
+      rect.fill()
+      ("Hello world" as NSString).draw(
+        at: CGPoint(x: 20, y: 15),
+        withAttributes: [.font: NSFont.systemFont(ofSize: 24), .foregroundColor: NSColor.black])
+      return true
+    }
+    guard
+      let png = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?
+        .representation(using: .png, properties: [:])
+    else { return }
+    Task(priority: .utility) {
+      guard (try? await VisionOCRService().recognizeText(in: png)) != nil else { return }
+      userDefaults.set(version, forKey: key)
+    }
+  }
+
   static func joinLines(_ lines: [OCRLine]) throws -> String {
     let topToBottom = lines.sorted { left, right in
       if left.boundingBox.midY != right.boundingBox.midY {
