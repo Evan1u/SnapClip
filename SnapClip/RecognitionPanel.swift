@@ -9,6 +9,10 @@ final class RecognitionPanelController {
   private var panel: RecognitionPanel?
   private var changes: AnyCancellable?
   private var places: (() -> (picture: CGRect, toolbar: CGRect, screen: CGRect))?
+  private var staysApart: (() -> Bool)?
+  private weak var host: NSWindow?
+  /// Where the panel left the window that it belongs to.
+  private var frameBeforeLeaving: CGRect?
   /// Where the panel was put. It is somewhere else once it was dragged.
   private var placedFrame = CGRect.zero
 
@@ -18,10 +22,13 @@ final class RecognitionPanelController {
     _ content: some View,
     updatingWith changes: AnyPublisher<Void, Never>,
     above window: NSWindow,
+    staysApart: @escaping () -> Bool = { false },
     places: @escaping () -> (picture: CGRect, toolbar: CGRect, screen: CGRect)
   ) {
     close()
     self.places = places
+    self.staysApart = staysApart
+    host = window
     let panel = RecognitionPanel(content: content)
     panel.level = window.level
     panel.collectionBehavior = window.collectionBehavior
@@ -29,12 +36,35 @@ final class RecognitionPanelController {
     resize()
     window.addChildWindow(panel, ordered: .above)
     // Values are published before they are set.
-    self.changes = changes.receive(on: DispatchQueue.main).sink { [weak self] in self?.resize() }
+    self.changes = changes.receive(on: DispatchQueue.main).sink { [weak self] in
+      self?.updateAttachment()
+      self?.resize()
+    }
+  }
+
+  /// The system may ask to download a language in a sheet on this panel, and
+  /// moves the panel to make room. An attached window would move along, which
+  /// is the whole screenshot, so the panel stands alone for that time.
+  private func updateAttachment() {
+    guard let panel, let host else { return }
+    if staysApart?() == true {
+      guard frameBeforeLeaving == nil else { return }
+      frameBeforeLeaving = panel.frame
+      host.removeChildWindow(panel)
+      panel.orderFrontRegardless()
+    } else if let frame = frameBeforeLeaving {
+      frameBeforeLeaving = nil
+      panel.setFrameTopLeftPoint(CGPoint(x: frame.minX, y: frame.maxY))
+      host.addChildWindow(panel, ordered: .above)
+    }
   }
 
   func close() {
     changes = nil
     places = nil
+    staysApart = nil
+    host = nil
+    frameBeforeLeaving = nil
     guard let panel else { return }
     self.panel = nil
     panel.parent?.removeChildWindow(panel)

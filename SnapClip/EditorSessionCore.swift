@@ -564,6 +564,9 @@ final class EditorSessionCore {
       ),
       updatingWith: changes.eraseToAnyPublisher(),
       above: window,
+      staysApart: { [weak self] in
+        if case .working = self?.toolbarModel.translation { true } else { false }
+      },
       places: { [weak self, weak window] in
         guard let self, let window else { return (.zero, .zero, .zero) }
         return (

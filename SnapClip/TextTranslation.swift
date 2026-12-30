@@ -40,6 +40,16 @@ struct TranslationJob: Equatable, Sendable {
     return result
   }
 
+  var missingLanguagesMessage: String {
+    languages.source == Locale.Language(identifier: "zh-Hant")
+      ? tr(
+        "还没有下载翻译用的语言。可以再点一次“翻译”，或在“系统设置 > 通用 > 语言与地区 > 翻译语言”里下载繁体中文和英文。",
+        "The translation languages are not downloaded. Click Translate again, or download Traditional Chinese and English in System Settings > General > Language & Region > Translation Languages.")
+      : tr(
+        "还没有下载翻译用的语言。可以再点一次“翻译”，或在“系统设置 > 通用 > 语言与地区 > 翻译语言”里下载简体中文和英文。",
+        "The translation languages are not downloaded. Click Translate again, or download Simplified Chinese and English in System Settings > General > Language & Region > Translation Languages.")
+  }
+
   private func glossaryTranslation(at index: Int) -> String? {
     TranslationGlossary.translation(of: passages[index].text, to: direction)
   }
@@ -209,9 +219,7 @@ private struct TranslationRunner: View {
                 ? tr(
                   "翻译失败：\(error.localizedDescription)",
                   "Translation failed: \(error.localizedDescription)")
-                : tr(
-                  "还没有下载翻译语言。可以再点一次“翻译”，或在“系统设置 > 通用 > 语言与地区 > 翻译语言”里下载中文和英文。",
-                  "The translation languages are not downloaded. Click Translate again, or download Chinese and English in System Settings > General > Language & Region > Translation Languages.")
+                : job.missingLanguagesMessage
             ))
         }
       }

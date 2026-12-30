@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 
@@ -228,6 +229,41 @@ final class TranslationTests: XCTestCase {
     core.handleToolSelection(.rectangle)
     XCTAssertEqual(core.toolbarModel.translation, .none)
     core.shutdown()
+  }
+
+  func testPanelStandsAloneWhileTranslating() async throws {
+    let screen = try XCTUnwrap(NSScreen.main).frame
+    let window = NSWindow(
+      contentRect: CGRect(x: screen.midX - 150, y: screen.midY, width: 300, height: 200),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    let changes = PassthroughSubject<Void, Never>()
+    let controller = RecognitionPanelController()
+    var isTranslating = false
+    controller.show(
+      Color.clear.frame(width: 320, height: 100), updatingWith: changes.eraseToAnyPublisher(),
+      above: window, staysApart: { isTranslating },
+      places: { (window.frame, .zero, screen) })
+    let panel = try XCTUnwrap(window.childWindows?.first)
+    let placed = panel.frame
+
+    isTranslating = true
+    changes.send()
+    for _ in 0..<100 where panel.parent != nil { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertNil(panel.parent)
+    XCTAssertTrue(panel.isVisible)
+
+    // The system made room for its question.
+    panel.setFrameOrigin(CGPoint(x: placed.minX, y: placed.minY + 60))
+    isTranslating = false
+    changes.send()
+    for _ in 0..<100 where panel.parent == nil { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(panel.parent, window)
+    XCTAssertEqual(panel.frame, placed)
+    controller.close()
+    XCTAssertFalse(panel.isVisible)
   }
 
   func testPanelShowsTheTranslation() throws {
