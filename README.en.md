@@ -97,16 +97,16 @@ Hide the ones you don't need in <b>Settings → Features</b>. The toolbar gets s
 <!-- downloads:start -->
 | Platform | Download | Requirements |
 |---|---|---|
-| **macOS** | [**SnapClip-v2.5.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.5.0/SnapClip-v2.5.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.5.0/SnapClip-v2.5.0-arm64.zip) | Apple silicon, macOS 14 or later |
-| **Windows** | [**SnapClip-v2.5.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.5.0/SnapClip-v2.5.0-windows-x64.exe) | x64, Windows 10 1809 or later |
+| **macOS** | [**SnapClip-v2.6.0-arm64.dmg**](https://github.com/Evan1u/SnapClip/releases/download/v2.6.0/SnapClip-v2.6.0-arm64.dmg) · [zip](https://github.com/Evan1u/SnapClip/releases/download/v2.6.0/SnapClip-v2.6.0-arm64.zip) | Apple silicon, macOS 14 or later |
+| **Windows** | [**SnapClip-v2.6.0-windows-x64.exe**](https://github.com/Evan1u/SnapClip/releases/download/v2.6.0/SnapClip-v2.6.0-windows-x64.exe) | x64, Windows 10 1809 or later |
 
 <details>
 <summary>SHA-256 checksums</summary>
 
 ```text
-63f267678c77696a11b87576779c00c3c8a6d29d08723f8fe1555359220860b5  SnapClip-v2.5.0-arm64.dmg
-6136830263c21db0e9d63f646ed40bfd151654c39ea4fdba03905665d913a4a6  SnapClip-v2.5.0-arm64.zip
-f8fb22bf51e35791f669e20c68fc970bebf21374286c6688f7cd4637b57be28e  SnapClip-v2.5.0-windows-x64.exe
+11b338a70b180e591098d66574c7118aae080dc03db7270d4826547b7fa849e0  SnapClip-v2.6.0-arm64.dmg
+88f2778dcbff154d60bd45763f89656b2e096a9aa88bebe72b269c8f41ed9409  SnapClip-v2.6.0-arm64.zip
+97f35307cbd2ec2cf4c7d5bbb4ea69caa464603243ba9eba69eb62584f730612  SnapClip-v2.6.0-windows-x64.exe
 ```
 
 </details>
