@@ -4,6 +4,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
   case shortcuts
   case features
   case general
+  case history
   case privacy
 
   var id: Self { self }
@@ -13,6 +14,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case .shortcuts: tr("快捷键", "Shortcuts")
     case .features: tr("功能", "Features")
     case .general: tr("通用", "General")
+    case .history: tr("历史截图", "History")
     case .privacy: tr("隐私与权限", "Privacy & Permissions")
     }
   }
@@ -22,6 +24,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case .shortcuts: "keyboard"
     case .features: "square.grid.2x2"
     case .general: "switch.2"
+    case .history: "photo.stack"
     case .privacy: "checkmark.shield"
     }
   }
@@ -88,6 +91,8 @@ struct PreferencesView: View {
       )
     case .general:
       generalPane
+    case .history:
+      HistorySettings(model: model)
     case .privacy:
       privacyPane
     }
@@ -251,10 +256,10 @@ struct PreferencesView: View {
 
       SettingsCallout(
         systemImage: "checkmark.shield.fill",
-        title: tr("仅在本机，且仅限当前会话", "Only on this Mac, only until you quit"),
+        title: tr("仅在本机", "Only on this Mac"),
         message: tr(
-          "截图历史和 OCR 不离开这台 Mac；SnapClip 只在检查和下载更新时访问 GitHub，退出后自动清空历史。",
-          "Screenshot history and text recognition never leave this Mac. SnapClip only contacts GitHub to check for and download updates, and clears the history when you quit.")
+          "截图历史和 OCR 不离开这台 Mac；SnapClip 只在检查和下载更新时访问 GitHub。历史截图存在只有你能访问的文件夹里，没有加密，可以随时清空。",
+          "Screenshot history and text recognition never leave this Mac. SnapClip only contacts GitHub to check for and download updates. The history is in a folder only you can open, not encrypted, and you can clear it at any time.")
       ) {
         EmptyView()
       }
@@ -282,6 +287,73 @@ struct PreferencesView: View {
         Button(tr("打开系统设置", "Open System Settings"), action: model.openAccessibilitySettings)
           .buttonStyle(SettingsSecondaryButtonStyle())
       }
+    }
+  }
+}
+
+/// How many screenshots to keep, and what they take.
+struct HistorySettings: View {
+  @ObservedObject var model: AppModel
+  @ObservedObject private var history: HistoryStore
+  @Environment(\.colorScheme) private var colorScheme
+
+  init(model: AppModel) {
+    self.model = model
+    _history = ObservedObject(wrappedValue: model.history)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: SnapClipDesign.spaceSM) {
+      SettingsSection(title: tr("历史截图", "History"), systemImage: "photo.stack") {
+        SettingsRow(
+          title: tr("保留张数", "Keep"),
+          subtitle: tr("超出后删掉最旧的。", "The oldest ones go first.")
+        ) {
+          Picker(
+            tr("保留张数", "Keep"),
+            selection: Binding(
+              get: { model.historyLimit },
+              set: { model.setHistoryLimit($0) }
+            )
+          ) {
+            ForEach(HistoryLimit.allCases) { limit in
+              Text(limit.title).tag(limit)
+            }
+          }
+          .pickerStyle(.segmented)
+          .labelsHidden()
+          .fixedSize()
+        }
+
+        SettingsRowDivider()
+
+        SettingsRow(
+          title: tr("已保存 \(history.items.count) 张", "Screenshots: \(history.items.count)"),
+          subtitle: tr("占用 \(history.sizeText)", "Using \(history.sizeText)")
+        ) {
+          HStack(spacing: SnapClipDesign.spaceS) {
+            Button(tr("打开截图仓库", "Open Library"), action: model.openLibrary)
+              .buttonStyle(SettingsSecondaryButtonStyle())
+            if !history.items.isEmpty {
+              Button(tr("清空…", "Clear…"), action: model.askToClearHistory)
+                .buttonStyle(SettingsSecondaryButtonStyle())
+                .disabled(model.isEditing)
+            }
+          }
+          .fixedSize()
+        }
+      }
+
+      Text(
+        tr(
+          "截图以图片文件存在这台 Mac 上，退出后还在。调小张数后，下次截图时才会删掉多出的。",
+          "Screenshots are kept as image files on this Mac, also after you quit. After you lower the number, extra ones are deleted at the next screenshot."
+        )
+      )
+      .font(SnapClipDesign.caption)
+      .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.horizontal, SnapClipDesign.spaceXS)
     }
   }
 }
@@ -388,8 +460,8 @@ private struct UpdateSettingsSection: View {
       ToggleRow(
         title: tr("自动更新", "Automatic Updates"),
         subtitle: tr(
-          "定期检查 GitHub 上的新版本，在没有截图记录和贴图且空闲时自动安装。",
-          "Regularly check GitHub for new versions, and install them when SnapClip is idle with no recent screenshots or pins."),
+          "定期检查 GitHub 上的新版本，在空闲且没有贴图时自动安装。",
+          "Regularly check GitHub for new versions, and install them when SnapClip is idle with no pins open."),
         isOn: Binding(
           get: { updater.automaticUpdatesEnabled },
           set: { updater.setAutomaticUpdates($0) }
@@ -828,7 +900,7 @@ private struct SettingsPrimaryButtonStyle: ButtonStyle {
   }
 }
 
-private struct SettingsSecondaryButtonStyle: ButtonStyle {
+struct SettingsSecondaryButtonStyle: ButtonStyle {
   @Environment(\.colorScheme) private var colorScheme
 
   func makeBody(configuration: Configuration) -> some View {

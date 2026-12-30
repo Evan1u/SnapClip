@@ -209,6 +209,21 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(EditorFeature.stored(in: defaults), [])
   }
 
+  func testTheHistoryLimitIsStored() throws {
+    let suiteName = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let model = makeModel(clipboard: StubClipboardService(), defaults: defaults)
+    XCTAssertEqual(model.historyLimit, .twenty)
+
+    model.setHistoryLimit(.unlimited)
+    XCTAssertEqual(model.history.limit, .unlimited)
+
+    let restarted = makeModel(clipboard: StubClipboardService(), defaults: defaults)
+    XCTAssertEqual(restarted.historyLimit, .unlimited)
+    XCTAssertEqual(restarted.history.limit, .unlimited)
+  }
+
   func testSuccessfulCaptureOpensInPlaceEditingWithoutWriting() async {
     let clipboard = StubClipboardService()
     let model = makeModel(clipboard: clipboard)

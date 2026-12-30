@@ -9,6 +9,7 @@
 use snapclip::core::editor::*;
 use snapclip::core::features::{Feature, Hidden, DRAWING, OTHERS};
 use snapclip::core::geom::*;
+use snapclip::core::history::Limit;
 use snapclip::core::image::Image;
 use snapclip::core::lang::Lang;
 use snapclip::core::{layout, table, table_export};
@@ -400,6 +401,8 @@ fn prepare() -> (MutexGuard<'static, ()>, R, Shots) {
     assert!(screen.w >= 1000.0 && screen.h >= 700.0);
     // What is new must not get in the way of the workflows.
     sys::save_last_version(snapclip::win::update::VERSION);
+    // Every workflow starts without screenshots.
+    history_files().iter().for_each(|f| std::fs::remove_file(f).unwrap());
     (turn, screen, Shots(dir, mon.rect))
 }
 
@@ -594,6 +597,104 @@ fn hides_features() {
     open();
     shots.take("85-all-features");
     close();
+    drop(app);
+    sys::Settings::default().save();
+}
+
+/// The kept screenshots, newest first.
+fn history_files() -> Vec<PathBuf> {
+    let files = std::fs::read_dir(sys::history_dir().unwrap()).into_iter().flatten().map(|f| f.unwrap().path());
+    let mut files: Vec<_> = files.filter(|f| f.extension().is_some_and(|e| e == "png")).collect();
+    files.sort_by(|a, b| b.cmp(a));
+    files
+}
+
+/// Screenshots are files that survive a restart. The panel lists five, and
+/// all of them are in the library.
+#[test]
+#[ignore = "takes over mouse, keyboard and clipboard"]
+fn keeps_history() {
+    let (_turn, _, shots) = prepare();
+    let run = || {
+        let app = App(Command::new(EXE).arg("--background").spawn().unwrap());
+        wait("tray window", || unsafe { FindWindowW(w!("SnapClipMain"), None) }.is_ok());
+        pump(400);
+        app
+    };
+    let show_panel = || {
+        assert!(Command::new(EXE).status().unwrap().success());
+        wait("panel", || overlay().is_some());
+        // The thumbnails come a moment later.
+        pump(800);
+        sys::rect_of(overlay().unwrap().1)
+    };
+    sys::Settings { lang: Lang::Chinese, ..Default::default() }.save();
+    let app = run();
+    // Each one can be told from the others by its width.
+    let width = |n: i32| 300 + 10 * n;
+    for n in 1..=8 {
+        chord(&[VK_CONTROL, VK_SHIFT, VK_A]);
+        wait("selection overlay", || overlay().is_some());
+        pump(300);
+        select(r(100.0, 100.0, width(n) as f32, 200.0));
+        chord(&[VK_RETURN]);
+        wait("picture", || clipboard_image().is_some_and(|i| i.w == width(n) as u32));
+    }
+    wait("files", || history_files().len() == 8);
+    let widths = || history_files().iter().map(|f| Image::from_png(&std::fs::read(f).unwrap()).unwrap().w as i32).collect::<Vec<_>>();
+    assert_eq!(widths(), (1..=8).rev().map(width).collect::<Vec<_>>());
+    println!("with 8 screenshots: {}", memory(&app.0));
+    drop(app);
+    pump(500);
+
+    let app = run();
+    let panel = show_panel();
+    shots.take("90-panel-with-five");
+    // Three rows and the button below them, or five where there is room.
+    assert!(panel.h > 600.0, "{panel:?}");
+    click(p(panel.center().x, panel.bottom() - 77.0));
+    wait("library", || overlay().is_some_and(|o| sys::rect_of(o.1).w > 700.0));
+    pump(800);
+    shots.take("91-library");
+    let origin = || {
+        let mut o = POINT::default();
+        let _ = unsafe { ClientToScreen(overlay().unwrap().0, &mut o) };
+        p(o.x as f32, o.y as f32)
+    };
+    let o = origin();
+    // Clicking a thumbnail copies: the second card, then the oldest at the end.
+    click(o.offset(390.0, 150.0));
+    wait("second newest", || clipboard_image().is_some_and(|i| i.w == width(7) as u32));
+    wheel(o.offset(390.0, 300.0), -20);
+    pump(600);
+    shots.take("92-library-end");
+    click(o.offset(390.0, 480.0));
+    wait("oldest", || clipboard_image().is_some_and(|i| i.w == width(1) as u32));
+    // Clearing asks first, and Cancel is the default.
+    click(o.offset(735.0, 30.0));
+    let question = || unsafe { FindWindowW(w!("#32770"), w!("清空历史截图")) }.is_ok();
+    wait("question", question);
+    shots.take("93-question");
+    chord(&[VK_RETURN]);
+    wait("question to close", || !question());
+    assert_eq!(history_files().len(), 8);
+    chord(&[VK_ESCAPE]);
+    wait("library to close", || overlay().is_none());
+
+    // The settings.
+    let panel = show_panel();
+    click(p(panel.x + 40.0, panel.bottom() - 26.0));
+    wait("settings window", || overlay().is_some_and(|o| (600.0..740.0).contains(&sys::rect_of(o.1).w)));
+    pump(400);
+    let o = origin();
+    click(o.offset(80.0, 213.0));
+    shots.take("94-settings-history");
+    // The last choice keeps all of them.
+    click(o.offset(655.0, 81.0));
+    assert_eq!(sys::Settings::load().0.limit, Limit(0));
+    chord(&[VK_ESCAPE]);
+    wait("settings to close", || overlay().is_none());
+    println!("after looking at 8: {}", memory(&app.0));
     drop(app);
     sys::Settings::default().save();
 }
@@ -1198,14 +1299,14 @@ fn whole_workflow() {
     }
     click(at(80.0, 175.0));
     shots.take("18-settings-general");
-    click(at(80.0, 213.0));
+    click(at(80.0, 251.0));
     shots.take("19-settings-privacy");
     // Each language applies at once, in every pane, and is remembered.
     for (x, lang, name) in [(648.0, Lang::English, "en"), (577.0, Lang::Chinese, "zh")] {
         click(at(80.0, 175.0));
         click(at(x, 205.0));
         assert_eq!(sys::Settings::load().0.lang, lang);
-        for (y, pane) in [(99.0, "shortcuts"), (137.0, "features"), (175.0, "general"), (213.0, "privacy")] {
+        for (y, pane) in [(99.0, "shortcuts"), (137.0, "features"), (175.0, "general"), (213.0, "history"), (251.0, "privacy")] {
             click(at(80.0, y));
             hover(at(300.0, 540.0));
             shots.take(&format!("30-settings-{pane}-{name}"));

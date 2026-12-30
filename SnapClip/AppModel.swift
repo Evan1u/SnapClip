@@ -38,6 +38,7 @@ final class AppModel: ObservableObject {
   @Published private(set) var soundEnabled: Bool
   @Published private(set) var language = AppLanguage.current
   @Published private(set) var hiddenFeatures: Set<EditorFeature>
+  @Published private(set) var historyLimit: HistoryLimit
   @Published private(set) var launchAtLoginEnabled = false
   @Published private(set) var loginItemRequiresApproval = false
   @Published private(set) var recognizingItemID: UUID?
@@ -103,6 +104,8 @@ final class AppModel: ObservableObject {
     self.hotKeyServiceFactory = hotKeyServiceFactory
     self.showWhatsNew = showWhatsNew
     hiddenFeatures = EditorFeature.stored(in: userDefaults)
+    history.limit = HistoryLimit.stored(in: userDefaults)
+    historyLimit = history.limit
     isNewComputer = userDefaults.object(forKey: PreferenceKey.shortcutDefaultsVersion) == nil
 
     let storedInteractive = Self.loadShortcut(
@@ -286,9 +289,26 @@ final class AppModel: ObservableObject {
     }
   }
 
+  func openLibrary() {
+    history.forgetMissing()
+    LibraryWindow.shared.show(model: self)
+  }
+
+  func setHistoryLimit(_ limit: HistoryLimit) {
+    userDefaults.set(limit.rawValue, forKey: HistoryLimit.preferenceKey)
+    history.limit = limit
+    historyLimit = limit
+  }
+
   func saveToDesktop(_ item: ScreenshotItem) {
     guard savingItemID == nil else {
       showError(tr("请等待当前图片保存完成。", "Wait for the current image to finish saving."))
+      return
+    }
+
+    let pngData = item.pngData
+    guard !pngData.isEmpty else {
+      showError(tr("无法读取这张截图。", "Couldn't read this screenshot."))
       return
     }
 
@@ -305,7 +325,7 @@ final class AppModel: ObservableObject {
 
       do {
         let destination = try await desktopExportService.savePNG(
-          item.pngData,
+          pngData,
           capturedAt: item.capturedAt
         )
         guard !Task.isCancelled else { return }
@@ -381,6 +401,21 @@ final class AppModel: ObservableObject {
         showError(error.localizedDescription)
       }
     }
+  }
+
+  /// The files are gone for good, so it asks first.
+  func askToClearHistory() {
+    let count = history.items.count
+    guard count > 0, !isEditing else { return }
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = tr(
+      "要删除全部 \(count) 张历史截图吗？", "Delete all screenshots in the history (\(count))?")
+    alert.informativeText = tr("删除后无法恢复。", "This can't be undone.")
+    alert.addButton(withTitle: tr("取消", "Cancel"))
+    alert.addButton(withTitle: tr("全部删除", "Delete All")).hasDestructiveAction = true
+    NSApp.activate(ignoringOtherApps: true)
+    if alert.runModal() == .alertSecondButtonReturn { clearHistory() }
   }
 
   func clearHistory() {
@@ -574,15 +609,15 @@ final class AppModel: ObservableObject {
     loginItemService.openSystemSettings()
   }
 
-  /// Restarting clears the in-memory history, the pinned screenshots and any
-  /// open editor or long capture, so an automatic update may only happen while
-  /// there is nothing to lose.
+  /// Restarting closes the pinned screenshots and any open editor or long
+  /// capture, so an automatic update may only happen while there is nothing to
+  /// lose. The history stays, except for what could not be written.
   private var canRestartSilently: Bool {
-    !hasWorkToLose && !NSApp.isActive
+    !hasWorkToLose && !NSApp.isActive && !LibraryWindow.shared.isOpen
   }
 
   var hasWorkToLose: Bool {
-    !history.items.isEmpty || pinCount > 0 || isCapturing || isEditing
+    history.hasUnsavedItems || pinCount > 0 || isCapturing || isEditing
       || captureSession.isPresenting || savingItemID != nil || recognizingItemID != nil
   }
 
@@ -763,10 +798,16 @@ extension AppModel: EditorSessionDelegate {
       if let message = deliver() {
         return .rejected(message: message)
       }
-      history.insert(pngData: output.pngData, capturedAt: capturedAt)
+      let item = history.insert(pngData: output.pngData, capturedAt: capturedAt)
       flashMenuBarIcon()
       isEditing = false
-      showFeedback(feedback ?? tr("已复制截图", "Screenshot copied"))
+      if history.isOnDisk, !item.isSaved {
+        showError(tr(
+          "已复制，但没能存进历史文件夹，可能是磁盘满了。退出后会丢失。",
+          "Copied, but not written to the history folder. The disk may be full. It is gone when you quit."))
+      } else {
+        showFeedback(feedback ?? tr("已复制截图", "Screenshot copied"))
+      }
       return .accepted
     case .historyItem(let id, _, let sourceRevision):
       guard let item = history.item(id: id), item.imageRevision == sourceRevision else {

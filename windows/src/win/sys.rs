@@ -3,7 +3,7 @@
 use crate::core::features::Hidden;
 use crate::core::game;
 use crate::core::geom::*;
-use crate::core::history::Stamp;
+use crate::core::history::{Limit, Stamp};
 use crate::core::hotkey::Hotkey;
 use crate::core::image::Image;
 use crate::core::lang::{self, tr, Lang};
@@ -461,6 +461,16 @@ pub fn desktop_dir() -> Option<PathBuf> {
     }
 }
 
+/// Only this user can read it, and it is not synced like the roaming one.
+pub fn history_dir() -> Option<PathBuf> {
+    unsafe {
+        let s = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
+        let path = PathBuf::from(String::from_utf16_lossy(s.as_wide()));
+        CoTaskMemFree(Some(s.0 as *const _));
+        Some(path.join("SnapClip").join("History"))
+    }
+}
+
 pub fn save_png(dir: &Path, png: &[u8], stamp: Stamp) -> std::result::Result<String, String> {
     let (mut f, path) = new_file(dir, stamp, "png")?;
     f.write_all(png).map(|_| file_name(&path)).map_err(|e| {
@@ -623,11 +633,13 @@ pub struct Settings {
     pub pause_in_games: bool,
     pub lang: Lang,
     pub hidden: Hidden,
+    /// How many screenshots to keep.
+    pub limit: Limit,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true, auto_update: true, pause_in_games: true, lang: Lang::System, hidden: Hidden::default() }
+        Settings { region: Hotkey::REGION, screen: Hotkey::SCREEN, sound: true, auto_update: true, pause_in_games: true, lang: Lang::System, hidden: Hidden::default(), limit: Limit::default() }
     }
 }
 
@@ -644,6 +656,7 @@ impl Settings {
             pause_in_games: read_dword(KEY, w!("PauseInGames")).unwrap_or(1) != 0,
             lang: read_dword(KEY, w!("Language")).map(Lang::from_number).unwrap_or_default(),
             hidden: Hidden(read_dword(KEY, w!("HiddenFeatures")).unwrap_or(0)),
+            limit: read_dword(KEY, w!("HistoryLimit")).and_then(Limit::from_number).unwrap_or_default(),
         };
         // The first test build stored its defaults. Move on from them once.
         if read_dword(KEY, w!("Version")).is_none() {
@@ -666,6 +679,7 @@ impl Settings {
         write_dword(w!("PauseInGames"), self.pause_in_games as u32);
         write_dword(w!("Language"), self.lang as u32);
         write_dword(w!("HiddenFeatures"), self.hidden.0);
+        write_dword(w!("HistoryLimit"), self.limit.0);
     }
 }
 
