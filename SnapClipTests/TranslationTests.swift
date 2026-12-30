@@ -209,8 +209,10 @@ final class TranslationTests: XCTestCase {
     try core.begin(
       pngData: data, pixelSize: CGSize(width: 464, height: 318), capturedAt: Date(),
       target: .newCapture(capturedAt: Date()), sourceRevision: 0, pointsToImageScale: 2)
+    // Reading the text and translating it are separate tools.
     core.handleToolSelection(.ocr)
-    core.handleStyleAction(.translate(nil))
+    XCTAssertEqual(core.toolbarModel.translation, .none)
+    core.handleToolSelection(.translate)
     guard #available(macOS 15, *) else {
       guard case .failed = core.toolbarModel.translation else { return XCTFail("needs macOS 15") }
       return
@@ -327,11 +329,12 @@ final class TranslationTests: XCTestCase {
     let job = TranslationJob(passages: passages, direction: .toChinese)
     let model = EditorToolbarViewModel(
       model: EditorToolbarModel(
-        tool: .ocr, canUndo: false, isFrozen: false, isSaving: false, hasCropDraft: false))
+        tool: .translate, canUndo: false, isFrozen: false, isSaving: false, hasCropDraft: false))
     func size(_ count: Int) -> CGSize {
       model.translation = .done(job, Array(passages.prefix(count)))
       return NSHostingView(
-        rootView: RecognitionPanelView(viewModel: model, onAction: { _ in }, onClose: {})
+        rootView: RecognitionPanelView(
+          viewModel: model, tool: .translate, onAction: { _ in }, onClose: {})
       ).fittingSize
     }
     XCTAssertEqual(size(2).width, 400)

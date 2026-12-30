@@ -367,10 +367,10 @@ final class EditorSessionCore {
     if state.activeTool != .ocr || state.contentRevision != tableRevision {
       invalidateTable()
     }
-    if state.activeTool != .ocr || state.contentRevision != translationRevision {
+    if state.activeTool != .translate || state.contentRevision != translationRevision {
       invalidateTranslation()
     }
-    if state.activeTool != .ocr {
+    if state.activeTool != .ocr, state.activeTool != .translate {
       recognitionPanel.close()
     }
     var selectedIsText = false
@@ -517,15 +517,19 @@ final class EditorSessionCore {
         canvas.snapshotInteractionState().selectedObjectID != nil ? .selection : nil
     case .rectangle, .ellipse, .line, .arrow, .step, .brush, .text, .mosaic, .highlight:
       toolbarModel.styleMenuPresentedTool = tool
-    case .crop, .ocr, .qrCode:
+    case .crop, .ocr, .translate, .qrCode:
       toolbarModel.styleMenuPresentedTool = nil
     }
     if tool == .mosaic {
       canvas.refreshMosaicCursor()
     }
     if tool == .ocr {
-      showRecognitionPanel()
+      showRecognitionPanel(for: .ocr)
       prepareOCRSelection()
+    }
+    if tool == .translate {
+      translate(to: nil)
+      showRecognitionPanel(for: .translate)
     }
     if tool == .qrCode {
       recognizeQRCodes()
@@ -551,7 +555,7 @@ final class EditorSessionCore {
 
   var recognitionPanelFrame: CGRect? { recognitionPanel.frame }
 
-  private func showRecognitionPanel() {
+  private func showRecognitionPanel(for tool: EditorTool) {
     guard session != nil, let window = canvas.window else { return }
     let changes = toolbarModel.$tableSearch.map { _ in () }
       .merge(with: toolbarModel.$translation.map { _ in () })
@@ -559,6 +563,7 @@ final class EditorSessionCore {
     recognitionPanel.show(
       RecognitionPanelView(
         viewModel: toolbarModel,
+        tool: tool,
         onAction: { [weak self] in self?.handleStyleAction($0) },
         onClose: { [weak self] in self?.recognitionPanel.close() }
       ),

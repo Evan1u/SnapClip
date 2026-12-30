@@ -28,6 +28,7 @@ enum EditorTool: Equatable, Sendable {
   case highlight
   case crop
   case ocr
+  case translate
   case qrCode
 }
 
@@ -1400,7 +1401,7 @@ struct EditorInteractionState: Equatable, Sendable {
       guard crop.appliedCropRect.contains(point) else { return }
       creationDraft = .highlight(
         start: point, current: point, style: styleSnapshot.highlight)
-    case .text, .crop, .ocr, .qrCode:
+    case .text, .crop, .ocr, .translate, .qrCode:
       break
     }
   }

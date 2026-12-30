@@ -125,6 +125,7 @@ private final class RecognitionPanel: NSPanel {
 
 struct RecognitionPanelView: View {
   @ObservedObject var viewModel: EditorToolbarViewModel
+  var tool = EditorTool.ocr
   let onAction: (EditorStyleMenuAction) -> Void
   let onClose: () -> Void
 
@@ -133,7 +134,10 @@ struct RecognitionPanelView: View {
       HStack(spacing: 6) {
         Image(systemName: "line.3.horizontal")
           .foregroundStyle(.secondary)
-        Text(tr("文字识别", "Text Recognition"))
+        Text(
+          tool == .translate
+            ? tr("翻译", "Translate") : tr("文字识别", "Text Recognition")
+        )
           .fontWeight(.semibold)
         Spacer()
         Image(systemName: "xmark").hidden()
@@ -160,7 +164,7 @@ struct RecognitionPanelView: View {
       Divider()
       EditorToolStylePanel(
         model: viewModel.model,
-        tool: .ocr,
+        tool: tool,
         tableSearch: viewModel.tableSearch,
         translation: viewModel.translation,
         onAction: onAction,
