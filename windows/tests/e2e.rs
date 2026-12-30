@@ -9,7 +9,7 @@
 use snapclip::core::editor::*;
 use snapclip::core::features::{Feature, Hidden, DRAWING, OTHERS};
 use snapclip::core::geom::*;
-use snapclip::core::history::Limit;
+use snapclip::core::history::{HistoryFolder, Limit};
 use snapclip::core::image::Image;
 use snapclip::core::lang::Lang;
 use snapclip::core::{layout, table, table_export};
@@ -401,7 +401,8 @@ fn prepare() -> (MutexGuard<'static, ()>, R, Shots) {
     assert!(screen.w >= 1000.0 && screen.h >= 700.0);
     // What is new must not get in the way of the workflows.
     sys::save_last_version(snapclip::win::update::VERSION);
-    // Every workflow starts without screenshots.
+    // Every workflow starts without screenshots, in the default folder.
+    assert!(sys::save_history_folder(&HistoryFolder { path: sys::history_dir().unwrap(), chosen: false }));
     history_files().iter().for_each(|f| std::fs::remove_file(f).unwrap());
     (turn, screen, Shots(dir, mon.rect))
 }
@@ -601,6 +602,35 @@ fn hides_features() {
     sys::Settings::default().save();
 }
 
+/// Names a folder in the system's dialog and accepts it. On Windows the keys
+/// may go to its list or its suggestions, so the controls are used directly.
+fn enter_folder(dialog: HWND, path: &str, shoot: impl FnOnce() -> Image) {
+    let find = |id| {
+        let mut last = None;
+        while let Ok(h) = unsafe { FindWindowExW(Some(dialog), last, None, None) } {
+            let mut class = [0u16; 64];
+            let n = unsafe { GetClassNameW(h, &mut class) } as usize;
+            println!("dialog control {} {}", unsafe { GetDlgCtrlID(h) }, String::from_utf16_lossy(&class[..n]));
+            if unsafe { GetDlgCtrlID(h) } == id {
+                return Some(h);
+            }
+            last = Some(h);
+        }
+        None
+    };
+    if is_wine() {
+        type_text(path);
+        shoot();
+        return chord(&[VK_RETURN]);
+    }
+    let (edit, ok) = (find(1152).expect("name field"), find(1).expect("button"));
+    let text = sys::wide(path);
+    unsafe { SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(text.as_ptr() as isize))) };
+    pump(300);
+    shoot();
+    let _ = unsafe { PostMessageW(Some(ok), BM_CLICK, WPARAM(0), LPARAM(0)) };
+}
+
 /// The kept screenshots, newest first.
 fn history_files() -> Vec<PathBuf> {
     let files = std::fs::read_dir(sys::history_dir().unwrap()).into_iter().flatten().map(|f| f.unwrap().path());
@@ -650,9 +680,10 @@ fn keeps_history() {
     let app = run();
     let panel = show_panel();
     shots.take("90-panel-with-five");
-    // Three rows and the button below them, or five where there is room.
-    assert!(panel.h > 600.0, "{panel:?}");
-    click(p(panel.center().x, panel.bottom() - 77.0));
+    // Three rows, or five where there is room.
+    assert!(panel.h > 550.0, "{panel:?}");
+    let library_button = |panel: R| p(panel.right() - 46.0, panel.y + 202.0);
+    click(library_button(panel));
     wait("library", || overlay().is_some_and(|o| sys::rect_of(o.1).w > 700.0));
     pump(800);
     shots.take("91-library");
@@ -692,8 +723,50 @@ fn keeps_history() {
     // The last choice keeps all of them.
     click(o.offset(655.0, 81.0));
     assert_eq!(sys::Settings::load().0.limit, Limit(0));
+    // Another folder, which has a file of its own.
+    let there = sys::history_dir().unwrap().parent().unwrap().with_file_name("snapclip-e2e-folder");
+    let _ = std::fs::remove_dir_all(&there);
+    std::fs::create_dir(&there).unwrap();
+    std::fs::write(there.join("mine.txt"), "mine").unwrap();
+    let moved = || std::fs::read_dir(there.join("SnapClip")).map_or(0, |d| d.count());
+    let title = w!("截图仓库的保存位置");
+    let dialog = || unsafe { FindWindowW(w!("#32770"), title) }.is_ok();
+    click(o.offset(660.0, 205.0));
+    wait("folder dialog", dialog);
+    pump(1500);
+    enter_folder(unsafe { FindWindowW(w!("#32770"), title) }.unwrap(), there.to_str().unwrap(), || shots.take("95-folder-dialog"));
+    wait("folder dialog to close", || !dialog());
+    wait("files in the new folder", || moved() == 8 && history_files().is_empty());
+    pump(400);
+    shots.take("96-settings-new-folder");
+    assert_eq!(sys::history_folder().unwrap().path, there.join("SnapClip"));
+    // And back.
+    click(o.offset(590.0, 205.0));
+    wait("files in the old folder", || moved() == 0 && history_files().len() == 8);
+    assert!(!sys::history_folder().unwrap().chosen);
+    assert!(there.join("mine.txt").exists());
+    let _ = std::fs::remove_dir_all(&there);
     chord(&[VK_ESCAPE]);
     wait("settings to close", || overlay().is_none());
+
+    // The library can be opened without any screenshots, too.
+    let panel = show_panel();
+    click(library_button(panel));
+    wait("library", || overlay().is_some_and(|o| sys::rect_of(o.1).w > 700.0));
+    pump(400);
+    click(origin().offset(735.0, 30.0));
+    wait("question", question);
+    chord(&[VK_LEFT]);
+    chord(&[VK_RETURN]);
+    wait("no files", || history_files().is_empty());
+    chord(&[VK_ESCAPE]);
+    wait("library to close", || overlay().is_none());
+    let panel = show_panel();
+    shots.take("97-panel-empty");
+    click(library_button(panel));
+    wait("empty library", || overlay().is_some_and(|o| sys::rect_of(o.1).w > 700.0));
+    chord(&[VK_ESCAPE]);
+    wait("library to close", || overlay().is_none());
     println!("after looking at 8: {}", memory(&app.0));
     drop(app);
     sys::Settings::default().save();

@@ -257,7 +257,10 @@ struct PreferencesView: View {
       SettingsCallout(
         systemImage: "checkmark.shield.fill",
         title: tr("仅在本机", "Only on this Mac"),
-        message: tr(
+        message: model.history.folder?.isChosen == true ? tr(
+          "SnapClip 不上传任何截图，只在检查和下载更新时访问 GitHub。历史截图存在你选的文件夹里，没有加密；同步或共享的文件夹里，别人也可能看到。",
+          "SnapClip uploads no screenshots and only contacts GitHub to check for and download updates. The history is in the folder you chose, not encrypted. If it is synced or shared, others may see it.")
+        : tr(
           "截图历史和 OCR 不离开这台 Mac；SnapClip 只在检查和下载更新时访问 GitHub。历史截图存在只有你能访问的文件夹里，没有加密，可以随时清空。",
           "Screenshot history and text recognition never leave this Mac. SnapClip only contacts GitHub to check for and download updates. The history is in a folder only you can open, not encrypted, and you can clear it at any time.")
       ) {
@@ -342,12 +345,28 @@ struct HistorySettings: View {
           }
           .fixedSize()
         }
+
+        SettingsRowDivider()
+
+        SettingsRow(title: tr("保存位置", "Location"), subtitle: location) {
+          HStack(spacing: SnapClipDesign.spaceS) {
+            if history.folder?.isChosen == true {
+              Button(tr("恢复默认", "Use Default"), action: model.useStandardHistoryFolder)
+                .buttonStyle(SettingsSecondaryButtonStyle())
+            }
+            Button(tr("更改…", "Change…"), action: model.chooseHistoryFolder)
+              .buttonStyle(SettingsSecondaryButtonStyle())
+          }
+          .fixedSize()
+          .disabled(model.isMovingHistory || model.isEditing)
+        }
       }
+      .onAppear { history.sync() }
 
       Text(
         tr(
-          "截图以图片文件存在这台 Mac 上，退出后还在。调小张数后，下次截图时才会删掉多出的。",
-          "Screenshots are kept as image files on this Mac, also after you quit. After you lower the number, extra ones are deleted at the next screenshot."
+          "截图是没有加密的图片文件，退出后还在。更换位置时，已有的截图会一起搬过去。调小张数后，下次截图时才会删掉多出的。",
+          "Screenshots are image files, not encrypted, and stay after you quit. They move along when you change the location. After you lower the number, extra ones are deleted at the next screenshot."
         )
       )
       .font(SnapClipDesign.caption)
@@ -355,6 +374,14 @@ struct HistorySettings: View {
       .fixedSize(horizontal: false, vertical: true)
       .padding(.horizontal, SnapClipDesign.spaceXS)
     }
+  }
+}
+
+extension HistorySettings {
+  fileprivate var location: String {
+    if model.isMovingHistory { return tr("正在搬移截图…", "Moving the screenshots…") }
+    let path = history.folder?.path ?? ""
+    return history.isLost ? tr("找不到 \(path)", "Not found: \(path)") : path
   }
 }
 

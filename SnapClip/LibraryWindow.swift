@@ -59,7 +59,9 @@ struct LibraryView: View {
         .frame(height: 1)
       if history.items.isEmpty {
         ContentUnavailableView(
-          tr("还没有截图", "No screenshots yet"), systemImage: "photo.stack")
+          history.isLost ? LostHistory.title : tr("还没有截图", "No screenshots yet"),
+          systemImage: "photo.stack",
+          description: history.isLost ? Text(LostHistory.hint) : nil)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         ScrollView {

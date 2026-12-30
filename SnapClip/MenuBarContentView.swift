@@ -167,44 +167,27 @@ struct MenuBarContentView: View {
         Spacer()
 
         if !history.items.isEmpty {
-          Text(tr("\(history.items.count) 张", "\(history.items.count)"))
+          Text(tr("共 \(history.items.count) 张", "\(history.items.count)"))
             .font(SnapClipDesign.caption)
             .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
-
-          Button {
-            model.askToClearHistory()
-          } label: {
-            Label(tr("清空…", "Clear…"), systemImage: "trash")
-              .labelStyle(.titleAndIcon)
-          }
-          .disabled(model.isEditing)
-          .buttonStyle(.plain)
-          .font(SnapClipDesign.caption.weight(.semibold))
-          .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
-          .accessibilityLabel(tr("清空截图历史", "Clear screenshot history"))
         }
+
+        Button(tr("截图仓库", "Library"), action: model.openLibrary)
+          .buttonStyle(SnapClipCompactButtonStyle())
+          .help(tr("查看全部截图", "Show all screenshots"))
       }
 
       if history.items.isEmpty {
-        EmptyHistoryView()
+        EmptyHistoryView(isLost: history.isLost)
       } else {
         let shown = Self.listed(
           of: history.items.count, screenHeight: NSScreen.main?.frame.height ?? 900)
         ForEach(Array(history.items.prefix(shown).enumerated()), id: \.element.id) { index, item in
           HistoryItemView(item: item, position: index + 1, model: model)
         }
-        if shown < history.items.count {
-          Button {
-            model.openLibrary()
-          } label: {
-            Text(tr("查看全部 \(history.items.count) 张", "View All \(history.items.count)"))
-              .frame(maxWidth: .infinity)
-          }
-          .buttonStyle(SettingsSecondaryButtonStyle())
-        }
       }
     }
-    .onAppear { history.forgetMissing() }
+    .onAppear { history.sync() }
   }
 
   /// At most five, and fewer where the menu would not fit on the screen.
@@ -388,7 +371,16 @@ private struct UpdateBanner: View {
   }
 }
 
+/// Shown instead of an empty history while its folder is out of reach.
+enum LostHistory {
+  static var title: String { tr("找不到截图的保存位置", "Can't find the screenshots") }
+  static var hint: String {
+    tr("请接上硬盘，或在设置里更换位置。", "Connect the drive, or change the location in Settings.")
+  }
+}
+
 private struct EmptyHistoryView: View {
+  let isLost: Bool
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
@@ -407,10 +399,10 @@ private struct EmptyHistoryView: View {
           .foregroundStyle(SnapClipDesign.accent)
       }
 
-      Text(tr("等待第一张截图", "No screenshots yet"))
+      Text(isLost ? LostHistory.title : tr("等待第一张截图", "No screenshots yet"))
         .font(SnapClipDesign.heading)
 
-      Text(tr(
+      Text(isLost ? LostHistory.hint : tr(
         "截图会自动复制，并保留在这里。",
         "Screenshots are copied automatically and kept here."))
         .font(SnapClipDesign.caption)
@@ -577,7 +569,7 @@ private struct HistoryThumbnail: View {
         RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous)
           .stroke(SnapClipDesign.materialEdge(for: colorScheme), lineWidth: 1)
       }
-      .task(id: "\(item.id) \(item.imageRevision)") {
+      .task(id: "\(item.id) \(item.imageRevision) \(item.file?.path ?? "")") {
         let size = isLarge ? CGSize(width: 512, height: 320) : CGSize(width: 224, height: 140)
         let decoded = await ThumbnailDecoder.shared.image(of: item, filling: size)
         guard !Task.isCancelled else { return }
