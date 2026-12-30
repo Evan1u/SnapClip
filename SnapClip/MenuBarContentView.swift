@@ -166,13 +166,13 @@ struct MenuBarContentView: View {
 
         Spacer()
 
-        Text(String(format: "%02d / 03", history.items.count))
-          .font(SnapClipDesign.metadata)
-          .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
-
         if !history.items.isEmpty {
+          Text(tr("\(history.items.count) 张", "\(history.items.count)"))
+            .font(SnapClipDesign.caption)
+            .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
+
           Button {
-            model.clearHistory()
+            model.askToClearHistory()
           } label: {
             Label(tr("清空", "Clear"), systemImage: "trash")
               .labelStyle(.titleAndIcon)
@@ -188,11 +188,30 @@ struct MenuBarContentView: View {
       if history.items.isEmpty {
         EmptyHistoryView()
       } else {
-        ForEach(Array(history.items.enumerated()), id: \.element.id) { index, item in
+        let shown = Self.listed(
+          of: history.items.count, screenHeight: NSScreen.main?.frame.height ?? 900)
+        ForEach(Array(history.items.prefix(shown).enumerated()), id: \.element.id) { index, item in
           HistoryItemView(item: item, position: index + 1, model: model)
+        }
+        if shown < history.items.count {
+          Button {
+            model.openLibrary()
+          } label: {
+            Text(tr("查看全部 \(history.items.count) 张", "View All \(history.items.count)"))
+              .frame(maxWidth: .infinity)
+          }
+          .buttonStyle(SettingsSecondaryButtonStyle())
         }
       }
     }
+    .onAppear { history.forgetMissing() }
+  }
+
+  /// At most five, and fewer where the menu would not fit on the screen.
+  static func listed(of count: Int, screenHeight: CGFloat) -> Int {
+    // A row takes 94 points, everything else about 410 with the menu bar.
+    let fitting = Int((screenHeight - 410) / 94)
+    return min(count, HistoryStore.menuCapacity, max(1, fitting))
   }
 
   private var footer: some View {
@@ -357,8 +376,8 @@ private struct UpdateBanner: View {
             "正在更新到 v\(version)，完成后会自动重新打开。",
             "Updating to v\(version). SnapClip will reopen when it's done.")
           : tr(
-            "新版本 v\(version) 可用。更新会重启 SnapClip，清空最近截图并关闭贴图。",
-            "Version \(version) is available. Updating restarts SnapClip, clears recent screenshots and closes pins."),
+            "新版本 v\(version) 可用。更新会重启 SnapClip 并关闭贴图。",
+            "Version \(version) is available. Updating restarts SnapClip and closes pins."),
         primaryTitle: updater.isInstalling
           ? tr("正在更新…", "Updating…")
           : tr("更新并重启", "Update and Restart"),
@@ -392,8 +411,8 @@ private struct EmptyHistoryView: View {
         .font(SnapClipDesign.heading)
 
       Text(tr(
-        "截图会自动复制，并在当前会话保留最近三张。",
-        "Screenshots are copied automatically.\nThe last three stay here until you quit."))
+        "截图会自动复制，并保留在这里。",
+        "Screenshots are copied automatically and kept here."))
         .font(SnapClipDesign.caption)
         .foregroundStyle(SnapClipDesign.textSecondary(for: colorScheme))
         .multilineTextAlignment(.center)
@@ -405,20 +424,26 @@ private struct EmptyHistoryView: View {
   }
 }
 
-private struct HistoryItemView: View {
+/// A row in the menu or, `isCard`, a card in the library.
+struct HistoryItemView: View {
   @State private var isHovered = false
 
   let item: ScreenshotItem
   let position: Int
+  var isCard = false
   @ObservedObject var model: AppModel
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    HStack(spacing: SnapClipDesign.spaceSM) {
+    let layout =
+      isCard
+      ? AnyLayout(VStackLayout(spacing: SnapClipDesign.spaceS))
+      : AnyLayout(HStackLayout(spacing: SnapClipDesign.spaceSM))
+    layout {
       Button {
         model.copyImage(item)
       } label: {
-        HistoryThumbnail(item: item)
+        HistoryThumbnail(item: item, isLarge: isCard)
           .overlay(alignment: .bottomTrailing) {
             Image(systemName: "doc.on.doc")
               .font(.system(size: 9, weight: .bold))
@@ -494,7 +519,7 @@ private struct HistoryItemView: View {
             .lineLimit(2)
         }
       }
-      .frame(maxWidth: .infinity, minHeight: 70, alignment: .center)
+      .frame(maxWidth: .infinity, minHeight: isCard ? 56 : 70, alignment: .center)
     }
     .padding(SnapClipDesign.spaceS)
     .snapClipSurface(isHovered: isHovered)
@@ -506,7 +531,10 @@ private struct HistoryItemView: View {
   }
 
   private var timeText: String {
-    item.capturedAt.formatted(date: .omitted, time: .standard)
+    Calendar.current.isDateInToday(item.capturedAt)
+      ? item.capturedAt.formatted(date: .omitted, time: .standard)
+      : item.capturedAt.formatted(
+        .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
   }
 
   private var ocrButtonTitle: String {
@@ -523,56 +551,96 @@ private struct HistoryItemView: View {
 
 private struct HistoryThumbnail: View {
   let item: ScreenshotItem
-  @State private var image: NSImage?
+  let isLarge: Bool
+  @State private var image: CGImage?
   @State private var didDecode = false
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    Group {
-      if let image {
-        Image(nsImage: image)
-          .resizable()
-          .scaledToFill()
-      } else if didDecode {
-        Image(systemName: "exclamationmark.triangle")
-          .foregroundStyle(SnapClipDesign.accentStrong)
-      } else {
-        ProgressView()
-          .controlSize(.small)
+    Color.clear
+      .overlay {
+        if let image {
+          Image(decorative: image, scale: 2)
+            .resizable()
+            .scaledToFill()
+        } else if didDecode {
+          Image(systemName: "exclamationmark.triangle")
+            .foregroundStyle(SnapClipDesign.accentStrong)
+        }
       }
-    }
-    .frame(width: 112, height: 70)
-    .background(SnapClipDesign.background(for: colorScheme))
-    .clipShape(RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous))
-    .overlay {
-      RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous)
-        .stroke(SnapClipDesign.materialEdge(for: colorScheme), lineWidth: 1)
-    }
-    .task(id: item.id) {
-      image = ThumbnailDecoder.image(from: item.pngData, maximumPixelSize: 224)
-      didDecode = true
-    }
+      .frame(width: isLarge ? nil : 112, height: isLarge ? nil : 70)
+      .aspectRatio(1.6, contentMode: .fit)
+      .background(SnapClipDesign.background(for: colorScheme))
+      .clipShape(RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous))
+      .contentShape(Rectangle())
+      .overlay {
+        RoundedRectangle(cornerRadius: SnapClipDesign.radiusS, style: .continuous)
+          .stroke(SnapClipDesign.materialEdge(for: colorScheme), lineWidth: 1)
+      }
+      .task(id: "\(item.id) \(item.imageRevision)") {
+        let size = isLarge ? CGSize(width: 512, height: 320) : CGSize(width: 224, height: 140)
+        let decoded = await ThumbnailDecoder.shared.image(of: item, filling: size)
+        guard !Task.isCancelled else { return }
+        image = decoded
+        didDecode = true
+      }
+      // A long library would otherwise collect every thumbnail it has shown.
+      .onDisappear {
+        image = nil
+        didDecode = false
+      }
   }
 }
 
-private enum ThumbnailDecoder {
-  static func image(from pngData: Data, maximumPixelSize: Int) -> NSImage? {
+/// Decodes one picture at a time, away from the main thread.
+actor ThumbnailDecoder {
+  static let shared = ThumbnailDecoder()
+
+  func image(of item: ScreenshotItem, filling size: CGSize) -> CGImage? {
+    // Scrolled past while waiting.
+    guard !Task.isCancelled else { return nil }
+    return Self.image(from: item.pngData, filling: size)
+  }
+
+  /// Covers the size and has its shape. Of tall pictures it shows the top,
+  /// because all of it would shrink to a sliver.
+  static func image(from pngData: Data, filling size: CGSize) -> CGImage? {
     guard
-      let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+      let source = CGImageSourceCreateWithData(
+        pngData as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+      let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
+      width > 0, height > 0
+    else { return nil }
+    let scale = min(1, max(size.width / width, size.height / height))
+    guard
       let thumbnail = CGImageSourceCreateThumbnailAtIndex(
-        source,
-        0,
+        source, 0,
         [
           kCGImageSourceCreateThumbnailFromImageAlways: true,
-          kCGImageSourceCreateThumbnailWithTransform: true,
-          kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
+          kCGImageSourceThumbnailMaxPixelSize: ceil(max(width, height) * scale),
           kCGImageSourceShouldCacheImmediately: true,
-        ] as CFDictionary
-      )
-    else {
-      return nil
-    }
+        ] as CFDictionary)
+    else { return nil }
 
-    return NSImage(cgImage: thumbnail, size: .zero)
+    // Drawn anew, because a cropped image keeps all of the original alive.
+    let (w, h) = (CGFloat(thumbnail.width), CGFloat(thumbnail.height))
+    let shape = size.width / size.height
+    let crop = CGSize(width: min(w, (h * shape).rounded(.up)), height: min(h, (w / shape).rounded(.up)))
+    let isTall = height > width * 2 / shape
+    guard
+      let context = CGContext(
+        data: nil, width: Int(crop.width), height: Int(crop.height), bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    context.draw(
+      thumbnail,
+      in: CGRect(
+        x: ((crop.width - w) / 2).rounded(),
+        y: isTall ? crop.height - h : ((crop.height - h) / 2).rounded(),
+        width: w, height: h))
+    return context.makeImage()
   }
 }
