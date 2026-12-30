@@ -209,10 +209,15 @@ final class TranslationTests: XCTestCase {
     try core.begin(
       pngData: data, pixelSize: CGSize(width: 464, height: 318), capturedAt: Date(),
       target: .newCapture(capturedAt: Date()), sourceRevision: 0, pointsToImageScale: 2)
-    // Reading the text and translating it are separate tools.
+    // The text panel translates on request, the tool of its own at once.
+    core.handleToolSelection(.ocr)
+    XCTAssertEqual(core.toolbarModel.translation, .none)
+    core.handleStyleAction(.translate(nil))
+    XCTAssertNotEqual(core.toolbarModel.translation, .none)
     core.handleToolSelection(.ocr)
     XCTAssertEqual(core.toolbarModel.translation, .none)
     core.handleToolSelection(.translate)
+    XCTAssertNotEqual(core.toolbarModel.translation, .none)
     guard #available(macOS 15, *) else {
       guard case .failed = core.toolbarModel.translation else { return XCTFail("needs macOS 15") }
       return

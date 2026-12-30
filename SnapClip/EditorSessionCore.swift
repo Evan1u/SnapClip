@@ -367,10 +367,11 @@ final class EditorSessionCore {
     if state.activeTool != .ocr || state.contentRevision != tableRevision {
       invalidateTable()
     }
-    if state.activeTool != .translate || state.contentRevision != translationRevision {
+    let showsPanel = state.activeTool == .ocr || state.activeTool == .translate
+    if !showsPanel || state.contentRevision != translationRevision {
       invalidateTranslation()
     }
-    if state.activeTool != .ocr, state.activeTool != .translate {
+    if !showsPanel {
       recognitionPanel.close()
     }
     var selectedIsText = false
@@ -524,6 +525,8 @@ final class EditorSessionCore {
       canvas.refreshMosaicCursor()
     }
     if tool == .ocr {
+      // The panel starts with the text alone.
+      invalidateTranslation()
       showRecognitionPanel(for: .ocr)
       prepareOCRSelection()
     }
